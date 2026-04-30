@@ -1,0 +1,340 @@
+use crate::{
+    error::{Error, Result, require},
+    models::*,
+    platform::windows::paths,
+};
+use std::{
+    collections::HashSet,
+    fs::{self, File, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
+pub struct Storage {
+    pub data: PathBuf,
+}
+impl Storage {
+    pub fn new(data: PathBuf) -> Result<Self> {
+        fs::create_dir_all(&data)?;
+        Ok(Self { data })
+    }
+    pub fn lock(&self) -> Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.data.join("engine.lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
+    pub fn read(&self) -> Result<Config> {
+        let path = self.data.join("config.json");
+        if !path.exists() {
+            return Ok(Config {
+                version: 1,
+                revision: 0,
+                profiles: Vec::new(),
+                settings: Settings {
+                    default_root: std::env::var_os("LOCALAPPDATA")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| self.data.clone())
+                        .join("MultiAWE/Profiles")
+                        .to_string_lossy()
+                        .into_owned(),
+                    default_proxy: ProxyConfig {
+                        mode: "system".into(),
+                        url: String::new(),
+                    },
+                    close_behavior: "tray".into(),
+                    theme: "auto".into(),
+                },
+            });
+        }
+        let read = (|| {
+            let config: Config = read_json(&path)?;
+            validate_config_at(&config, Some(&self.data))?;
+            Ok(config)
+        })();
+        read.map_err(|_: Error| Error {
+            code: "CONFIG_CORRUPT".into(),
+            message: "配置无法读取，请从备份恢复。原文件将被保留。".into(),
+            backup_available: self.data.join("config.backup.json").is_file(),
+        })
+    }
+    pub fn save(&self, config: &mut Config) -> Result<()> {
+        validate_config_at(config, Some(&self.data))?;
+        config.revision = config
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| Error::new("配置版本计数超出范围。"))?;
+        write_json(
+            &self.data.join("config.json"),
+            config,
+            Some(&self.data.join("config.backup.json")),
+        )
+    }
+    pub fn restore(&self) -> Result<Config> {
+        let backup: Config = read_json(&self.data.join("config.backup.json"))?;
+        validate_config_at(&backup, Some(&self.data))?;
+        let path = self.data.join("config.json");
+        if path.is_file() {
+            fs::copy(
+                &path,
+                self.data
+                    .join(format!("config.corrupt-{}.json", uuid::Uuid::new_v4())),
+            )?;
+        }
+        write_json(&path, &backup, None)?;
+        Ok(backup)
+    }
+    pub fn runtime(&self, id: &str) -> RuntimeRecord {
+        if uuid::Uuid::parse_str(id).is_err() {
+            return RuntimeRecord::default();
+        }
+        read_json::<RuntimeRecord>(&self.runtime_path(id)).unwrap_or_default()
+    }
+    fn runtime_path(&self, id: &str) -> PathBuf {
+        self.data.join("runtime").join(format!("{id}.json"))
+    }
+    pub fn write_runtime(&self, id: &str, record: &RuntimeRecord) -> Result<()> {
+        require(uuid::Uuid::parse_str(id).is_ok(), "实例 ID 无效。")?;
+        write_json(&self.runtime_path(id), record, None)
+    }
+}
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    let bytes = fs::read(path)?;
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    Ok(serde_json::from_slice(bytes)?)
+}
+pub fn write_json(path: &Path, value: &impl serde::Serialize, backup: Option<&Path>) -> Result<()> {
+    fs::create_dir_all(path.parent().unwrap())?;
+    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)?;
+        file.write_all(&serde_json::to_vec_pretty(value)?)?;
+        file.sync_all()?;
+        drop(file);
+        paths::replace(&temp, path, backup)
+    })();
+    if temp.exists() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+pub fn validate_profile(input: &ProfileInput) -> Result<()> {
+    require(
+        ["chatgpt", "opencode"].contains(&input.app.as_str()),
+        "应用类型无效。",
+    )?;
+    require(
+        !input.name.trim().is_empty()
+            && input.name.chars().count() <= 40
+            && !input.name.chars().any(char::is_control),
+        "名称须为 1 到 40 个字符，不能含控制字符。",
+    )?;
+    require(input.note.chars().count() <= 200, "备注最多 200 字。")?;
+    require(
+        input.color.len() == 7
+            && input.color.starts_with('#')
+            && input.color[1..].bytes().all(|c| c.is_ascii_hexdigit()),
+        "请输入六位 HEX 颜色。",
+    )?;
+    require(
+        ["default", "managed", "imported"].contains(&input.source.as_str()),
+        "实例来源无效。",
+    )?;
+    crate::proxy::validate(&input.proxy)
+}
+pub fn validate_settings(settings: &Settings) -> Result<()> {
+    require(
+        Path::new(&settings.default_root).is_absolute() && !settings.default_root.contains('"'),
+        "请选择绝对路径作为默认资料位置。",
+    )?;
+    require(
+        ["tray", "exit"].contains(&settings.close_behavior.as_str())
+            && ["auto", "light", "dark"].contains(&settings.theme.as_str()),
+        "设置值无效。",
+    )?;
+    crate::proxy::validate(&settings.default_proxy)
+}
+pub fn validate_config(config: &Config) -> Result<()> {
+    validate_config_at(config, None)
+}
+fn validate_config_at(config: &Config, data: Option<&Path>) -> Result<()> {
+    require(config.version == 1, "不支持的配置版本。")?;
+    let mut ids = HashSet::new();
+    let mut defaults = HashSet::new();
+    for profile in &config.profiles {
+        require(
+            uuid::Uuid::parse_str(&profile.id).is_ok() && ids.insert(profile.id.clone()),
+            "实例 ID 无效或重复。",
+        )?;
+        validate_profile(profile)?;
+        if profile.source == "default" {
+            require(defaults.insert(profile.app.clone()), "系统默认实例重复。")?;
+            require(
+                profile.root.is_empty(),
+                "系统默认实例不能指定独立资料位置。",
+            )?;
+        } else {
+            validate_root_at(profile, config, data, false)?;
+        }
+    }
+    validate_settings(&config.settings)
+}
+pub fn validate_root(
+    profile: &Profile,
+    config: &Config,
+    data: &Path,
+    new: bool,
+) -> Result<PathBuf> {
+    validate_root_at(profile, config, Some(data), new)
+}
+fn validate_root_at(
+    profile: &Profile,
+    config: &Config,
+    data: Option<&Path>,
+    new: bool,
+) -> Result<PathBuf> {
+    let root = paths::real(Path::new(&profile.root))?;
+    for other in &config.profiles {
+        if other.id == profile.id || other.source == "default" {
+            continue;
+        }
+        require(
+            !paths::overlap(&root, &paths::real(Path::new(&other.root))?),
+            "资料目录与其他实例重复或嵌套。",
+        )?;
+    }
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .ok_or_else(|| Error::new("用户资料路径不可用。"))?;
+    let mut reserved_paths = vec![
+        home.join(".codex"),
+        home.join(".config/opencode"),
+        home.join(".local/share/opencode"),
+        home.join(".local/state/opencode"),
+        home.join(".cache/opencode"),
+    ];
+    if let Some(data) = data {
+        reserved_paths.push(data.to_owned());
+    }
+    if let Some(roaming) = std::env::var_os("APPDATA") {
+        let roaming = PathBuf::from(roaming);
+        reserved_paths.push(roaming.join("ai.opencode.desktop"));
+        reserved_paths.push(roaming.join("ChatGPT"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        reserved_paths.push(
+            PathBuf::from(local)
+                .join("Packages")
+                .join(crate::platform::windows::installation::FAMILY),
+        );
+    }
+    for key in ["CODEX_HOME", "CODEX_ELECTRON_USER_DATA_PATH"] {
+        if let Some(path) = std::env::var_os(key).filter(|value| !value.is_empty()) {
+            reserved_paths.push(PathBuf::from(path));
+        }
+    }
+    for key in [
+        "XDG_DATA_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+    ] {
+        if let Some(base) = std::env::var_os(key) {
+            reserved_paths.push(PathBuf::from(base).join("opencode"));
+        }
+    }
+    for reserved in reserved_paths {
+        require(
+            !paths::overlap(&root, &paths::real(&reserved)?),
+            "资料目录与管理器或系统默认资料冲突。",
+        )?;
+    }
+    if new && profile.source == "managed" && root.exists() {
+        require(
+            fs::read_dir(&root)?.next().is_none(),
+            "新实例要求空目录，已有资料请使用接入流程。",
+        )?;
+    }
+    let mut children: Vec<PathBuf> = Vec::new();
+    for child in profile_directories(&profile.app) {
+        let path = root.join(child);
+        if profile.source == "imported" {
+            require(path.is_dir(), &format!("已有资料缺少 {child} 子目录。"))?;
+        }
+        let resolved = paths::real(&path)?;
+        require(
+            resolved
+                .to_string_lossy()
+                .to_lowercase()
+                .starts_with(&(root.to_string_lossy().to_lowercase() + "\\")),
+            "资料子目录链接到外部位置，无法确认隔离。",
+        )?;
+        require(
+            !children
+                .iter()
+                .any(|other| paths::overlap(&resolved, other)),
+            "实例资料子目录不能重合或嵌套。",
+        )?;
+        children.push(resolved);
+    }
+    Ok(root)
+}
+pub fn profile_directories(app: &str) -> &'static [&'static str] {
+    if app == "opencode" {
+        &[
+            "desktop",
+            "session",
+            "data",
+            "config",
+            "cache",
+            "state",
+            ".local/state",
+            "documents",
+        ]
+    } else {
+        &["desktop-data", "codex-home"]
+    }
+}
+pub fn initialize_app_root(app: &str, root: &Path, new_credentials: bool) -> Result<()> {
+    if app == "chatgpt" {
+        return initialize_root(root, new_credentials);
+    }
+    for child in profile_directories(app) {
+        let dir = root.join(child);
+        fs::create_dir_all(&dir)?;
+        let probe = dir.join(format!(".multiawe-write-{}", uuid::Uuid::new_v4()));
+        File::create(&probe)?;
+        fs::remove_file(probe)?;
+    }
+    Ok(())
+}
+pub fn initialize_root(root: &Path, new_credentials: bool) -> Result<()> {
+    for dir in [
+        root.to_owned(),
+        root.join("desktop-data"),
+        root.join("codex-home"),
+    ] {
+        fs::create_dir_all(&dir)?;
+        let probe = dir.join(format!(".multiawe-write-{}", uuid::Uuid::new_v4()));
+        File::create(&probe)?;
+        fs::remove_file(probe)?;
+    }
+    // Existing profiles may rely on Codex's default credential store when this file is absent.
+    // Changing that default while importing or reopening can make an existing login disappear.
+    if !new_credentials {
+        return Ok(());
+    }
+    let config = root.join("codex-home/config.toml");
+    match OpenOptions::new().create_new(true).write(true).open(config) {
+        Ok(mut file) => file.write_all(b"cli_auth_credentials_store = \"keyring\"\n")?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}

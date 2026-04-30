@@ -1,0 +1,34 @@
+[package]
+name = "multi-awe"
+default-run = "multi-awe"
+version = "1.1.1"
+description = "MultiAWE desktop application"
+edition = "2024"
+rust-version = "1.90"
+
+[[bin]]
+name = "multi-awe"
+path = "src/main.rs"
+
+# Compatibility entry for existing workspace shortcuts and taskbar relaunch commands.
+[[bin]]
+name = "multi-gpt"
+path = "src/legacy.rs"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "multi_awe_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.4", features = [] }
+
+[dependencies]
+multi-awe-engine = { path = "../../../packages/engine" }
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+tauri = { version = "2.12.5", features = ["tray-icon"] }
+tauri-plugin-log = "2"
+tauri-plugin-single-instance = "2"
