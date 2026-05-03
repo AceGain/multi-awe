@@ -1,0 +1,230 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { BoxesIcon, ChevronRightIcon, SearchIcon, SettingsIcon } from '@lucide/vue'
+import InstanceStatus from '@/components/InstanceStatus.vue'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSkeleton,
+  SidebarRail,
+  useSidebar,
+} from '@/components/ui/sidebar'
+import ProfileIcon from '@/components/ProfileIcon.vue'
+import { useManagerStore } from '@/stores/manager'
+
+const route = useRoute()
+const router = useRouter()
+const manager = useManagerStore()
+const { isMobile, state, setOpenMobile } = useSidebar()
+const commandOpen = ref(false)
+const groupOpen = ref<Record<string, boolean>>({})
+const isIconSidebar = computed(() => !isMobile.value && state.value === 'collapsed')
+// Keep empty application groups out of navigation.
+const profileGroups = computed(() =>
+  [{ id: 'chatgpt', label: 'ChatGPT' }, { id: 'opencode', label: 'OpenCode' }]
+    .map((group) => ({ ...group, profiles: manager.profiles.filter((p) => p.app === group.id) })).filter(
+    (group) => group.profiles.length > 0,
+  ),
+)
+const navigation = [
+  { to: '/instances', name: 'instances', label: '实例', icon: BoxesIcon },
+  { to: '/settings', name: 'settings', label: '设置', icon: SettingsIcon },
+]
+function navigate() {
+  setOpenMobile(false)
+}
+function openCommand() {
+  setOpenMobile(false)
+  commandOpen.value = true
+}
+function selectCommand(to: string) {
+  commandOpen.value = false
+  navigate()
+  void router.push(to)
+}
+function commandShortcut(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    if (commandOpen.value) commandOpen.value = false
+    else openCommand()
+  }
+}
+onMounted(() => window.addEventListener('keydown', commandShortcut))
+onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
+</script>
+
+<template>
+  <Sidebar collapsible="icon" aria-label="工作空间导航">
+    <SidebarHeader class="h-12 justify-center border-b">
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            as-child
+            tooltip="MultiAWE 工作空间"
+            class="group-data-[collapsible=icon]:justify-center"
+          >
+            <RouterLink to="/instances" @click="navigate">
+              <BoxesIcon />
+              <div class="grid flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden">
+                <span class="truncate font-semibold">MultiAWE</span>
+              </div>
+            </RouterLink>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarHeader>
+    <div class="shrink-0 px-2 pt-2">
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            variant="outline"
+            tooltip="搜索实例或命令（Ctrl+K）"
+            aria-label="搜索实例或命令"
+            aria-haspopup="dialog"
+            :aria-expanded="commandOpen"
+            @click="openCommand"
+          >
+            <SearchIcon />
+            <span>搜索实例或命令…</span>
+            <kbd class="ml-auto text-xs text-muted-foreground group-data-[collapsible=icon]:hidden"
+              >Ctrl K</kbd
+            >
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </div>
+    <div class="shrink-0 p-2">
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton as-child :is-active="route.name === 'instances'" tooltip="实例">
+            <RouterLink to="/instances" @click="navigate"
+              ><BoxesIcon /><span>实例</span></RouterLink
+            >
+          </SidebarMenuButton>
+          <SidebarMenuBadge>{{ manager.profiles.length }}</SidebarMenuBadge>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </div>
+    <SidebarContent class="gap-0 group-data-[collapsible=icon]:overflow-y-auto">
+      <SidebarGroup v-if="manager.loading && !manager.config">
+        <SidebarGroupContent>
+          <SidebarMenu>
+            <SidebarMenuItem v-for="item in 2" :key="item"
+              ><SidebarMenuSkeleton show-icon
+            /></SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+      <Collapsible
+        v-for="group in profileGroups"
+        :key="group.id"
+        :title="group.label"
+        class="group/collapsible shrink-0"
+        :open="isIconSidebar || groupOpen[group.id] !== false"
+        :disabled="isIconSidebar"
+        @update:open="groupOpen[group.id] = $event"
+      >
+        <SidebarGroup>
+          <SidebarGroupLabel
+            as-child
+            class="group/label text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          >
+            <CollapsibleTrigger class="w-full" :tabindex="isIconSidebar ? -1 : 0">
+              <span>{{ group.label }}</span>
+              <ChevronRightIcon
+                class="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90"
+              />
+            </CollapsibleTrigger>
+          </SidebarGroupLabel>
+          <CollapsibleContent>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                <SidebarMenuItem v-for="profile in group.profiles" :key="profile.id">
+                  <SidebarMenuButton
+                    as-child
+                    :is-active="route.params.id === profile.id"
+                    :tooltip="profile.name"
+                  >
+                    <RouterLink :to="`/instances/${profile.id}`" @click="navigate">
+                      <ProfileIcon :app="profile.app"
+                        size="sm"
+                        :color="profile.source === 'default' ? undefined : profile.color"
+                      />
+                      <span class="pr-12">{{ profile.name }}</span>
+                    </RouterLink>
+                  </SidebarMenuButton>
+                  <SidebarMenuBadge
+                    ><InstanceStatus :profile-id="profile.id" /></SidebarMenuBadge
+                  >
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </CollapsibleContent>
+        </SidebarGroup>
+      </Collapsible>
+    </SidebarContent>
+    <SidebarFooter>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton as-child :is-active="route.name === 'settings'" tooltip="设置">
+            <RouterLink to="/settings" @click="navigate"
+              ><SettingsIcon /><span>设置</span></RouterLink
+            >
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarFooter>
+    <SidebarRail aria-label="展开或折叠侧栏" title="展开或折叠侧栏" />
+  </Sidebar>
+  <CommandDialog
+    v-model:open="commandOpen"
+    title="搜索实例或命令"
+    description="搜索实例名称、备注或页面，使用方向键选择并按 Enter 打开。"
+  >
+    <CommandInput placeholder="搜索实例或命令…" aria-label="搜索实例或命令" />
+    <CommandList>
+      <CommandEmpty>没有匹配的实例或命令</CommandEmpty>
+      <CommandGroup heading="导航">
+        <CommandItem
+          v-for="item in navigation"
+          :key="item.to"
+          :value="item.to"
+          @select="selectCommand(item.to)"
+        >
+          <component :is="item.icon" /><span>{{ item.label }}</span>
+        </CommandItem>
+      </CommandGroup>
+      <CommandGroup v-for="group in profileGroups" :key="group.id" :heading="group.label">
+        <CommandItem
+          v-for="profile in group.profiles"
+          :key="profile.id"
+          :value="profile.id"
+          @select="selectCommand(`/instances/${profile.id}`)"
+        >
+          <ProfileIcon :app="profile.app" size="sm" :color="profile.source === 'default' ? undefined : profile.color" />
+          <span class="truncate">{{ profile.name }}</span>
+          <span class="sr-only">{{ group.label }} {{ profile.note }}</span>
+        </CommandItem>
+      </CommandGroup>
+    </CommandList>
+  </CommandDialog>
+</template>
