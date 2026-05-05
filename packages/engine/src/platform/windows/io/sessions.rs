@@ -63,7 +63,7 @@ pub(super) fn reap_orphans() -> usize {
             let offset = buffer.properties.LoggerNameOffset as usize;
             if offset < size_of::<EVENT_TRACE_PROPERTIES>()
                 || offset >= size_of::<QueryProperties>()
-                || offset % 2 != 0
+                || !offset.is_multiple_of(2)
             {
                 continue;
             }
