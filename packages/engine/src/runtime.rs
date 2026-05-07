@@ -188,7 +188,12 @@ pub(crate) fn sample(
             state = "error";
             error = record.error.clone();
         }
-        if !apps.is_empty() && record.phase == "stopping" {
+        if !apps.is_empty()
+            && record.phase == "stopping"
+            && chrono::DateTime::parse_from_rfc3339(&record.requested_at).is_ok_and(|t| {
+                (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() < 60
+            })
+        {
             state = "stopping";
         }
         let mut appearance_error = crate::storage::read_json::<serde_json::Value>(

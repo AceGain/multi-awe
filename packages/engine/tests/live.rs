@@ -42,7 +42,10 @@ fn real_msix_launch_and_preservation() {
         .join("com.acegain.multigpt/config.json");
     let config_before = std::fs::read(&data_before).ok();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.local-tests")
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join(".local-tests")
         .join(format!("rust-live-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let host = PathBuf::from(env!("CARGO_BIN_EXE_engine-test-host"));
@@ -166,11 +169,10 @@ fn real_msix_launch_and_preservation() {
         std::thread::sleep(Duration::from_millis(300));
     }
     assert_eq!(window::app_id(pid).unwrap(), format!("Local.MultiGPT.{id}"));
-    engine.execute(Request::Stop { id: id.clone() }).unwrap();
-    engine
-        .execute(Request::ForceStop { id: id.clone() })
-        .unwrap();
-    wait(&engine, &id, |_, p| p.state == "stopped");
+    let stopped = engine.execute(Request::Stop { id: id.clone() }).unwrap();
+    assert_eq!(stopped["message"], "实例已停止。");
+    assert_eq!(engine.refresh().unwrap().profiles[0].state, "stopped");
+    assert!(!profiles::alive(backend.pid, &backend.created_at));
     engine.execute(Request::Restart { id: id.clone() }).unwrap();
     let reopened = wait(&engine, &id, |_, p| p.state == "running" && p.visible);
     assert_ne!(reopened.profiles[0].main_pid, Some(pid));
@@ -222,7 +224,10 @@ fn real_opencode_two_instances() {
         .join("com.acegain.multigpt/config.json");
     let config_before = std::fs::read(&config_path).ok();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.local-tests")
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join(".local-tests")
         .join(format!("opencode-live-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let engine = Engine::new(
