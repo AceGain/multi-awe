@@ -49,7 +49,9 @@ async function launch(args: string[]) {
     return
   }
   await router.push(`/instances/${id}`)
-  await manager.action(id!, 'start')
+  const focus = args.includes('--focus')
+  const state = manager.runtime(id!)?.state
+  await manager.action(id!, focus && state === 'running' ? 'focus' : 'start')
 }
 onMounted(async () => {
   if (isDesktop) {

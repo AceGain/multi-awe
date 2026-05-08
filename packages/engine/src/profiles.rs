@@ -211,6 +211,7 @@ pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<V
     if !apps.is_empty() {
         let mut record = engine.storage.runtime(id);
         record.phase = "stopping".into();
+        record.requested_at = chrono::Utc::now().to_rfc3339();
         engine.storage.write_runtime(id, &record)?;
     }
     Ok(json!({"message":"已请求关闭；仍在后台运行时可强制结束。"}))

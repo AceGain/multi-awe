@@ -1,17 +1,35 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { formatBytes, formatRate, type IoSampling, type ProcessInfo } from '@multi-awe/shared'
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from '@/components/ui/table'
 import { visibleProcessRows } from '@/lib/processes'
 
 const props = defineProps<{ processes: ProcessInfo[]; sampling?: IoSampling }>()
-const rows = computed(() => visibleProcessRows(props.processes))
+const collapsed = ref(new Set<number>())
+const allRows = computed(() => visibleProcessRows(props.processes))
+const parentIds = computed(() => new Set(allRows.value.map(({ process }) => process.parentPid)))
+const rows = computed(() => {
+  const result: typeof allRows.value = []
+  const ancestors: number[] = []
+  for (const row of allRows.value) {
+    while (ancestors.length > row.depth) ancestors.pop()
+    if (row.depth === 0 || ancestors.every((pid) => !collapsed.value.has(pid))) result.push(row)
+    ancestors[row.depth] = row.process.pid
+  }
+  return result
+})
 const samplingHint = computed(() => props.sampling?.message || '首次采样正在建立基线，请稍候。')
 function ioValue(value: number | null | undefined) {
   if (value != null) return formatRate(value)
   if (props.sampling?.state === 'permissionRequired') return '需权限'
   if (props.sampling?.state === 'error') return '不可用'
   return '采样中'
+}
+function toggle(pid: number) {
+  const next = new Set(collapsed.value)
+  if (next.has(pid)) next.delete(pid)
+  else next.add(pid)
+  collapsed.value = next
 }
 </script>
 
@@ -30,12 +48,20 @@ function ioValue(value: number | null | undefined) {
     <TableBody>
       <TableRow v-for="{ process, depth } in rows" :key="`${process.pid}:${process.createdAt}`">
         <TableCell>
+          <button
+            v-if="parentIds.has(process.pid)"
+            type="button"
+            class="mr-1 inline-block w-4 text-center text-muted-foreground"
+            :aria-label="collapsed.has(process.pid) ? '展开子进程' : '折叠子进程'"
+            @click="toggle(process.pid)"
+          >{{ collapsed.has(process.pid) ? '▸' : '▾' }}</button>
+          <span v-else class="mr-1 inline-block w-4" />
           <span
             :style="{ paddingLeft: `${depth * 16}px` }"
             :title="process.name"
             class="block truncate font-mono text-xs"
           >
-            {{ depth ? '└ ' : '' }}{{ process.name }}
+            {{ process.name }}
           </span>
         </TableCell>
         <TableCell class="text-left font-mono text-xs tabular-nums">{{ process.pid }}</TableCell>
