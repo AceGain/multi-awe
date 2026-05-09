@@ -47,6 +47,20 @@ watch(() => manager.monitorError, (message) => {
     toast.dismiss('monitor-error')
   }
 }, { immediate: true })
+watch(() => manager.snapshot?.profiles, (profiles) => {
+  for (const profile of profiles ?? []) {
+    const id = `stop-timeout-${profile.id}`
+    if (profile.state === 'stopped') toast.dismiss(id)
+    if (!profile.error?.includes('停止超时')) continue
+    const name = manager.profiles.find((item) => item.id === profile.id)?.name ?? '实例'
+    toast.error(`${name} 停止超时`, {
+      id,
+      description: '实例仍在后台运行，请强制结束后再重新打开。',
+      duration: Infinity,
+      action: { label: '强制结束', onClick: () => { void manager.action(profile.id, 'forceStop') } },
+    })
+  }
+}, { deep: true, immediate: true })
 onMounted(() => {
   if (!desktop) toast.info('浏览器预览', {
     description: '请运行 MultiAWE 桌面应用，使用资料管理、启动和监控功能。',
