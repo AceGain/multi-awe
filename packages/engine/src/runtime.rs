@@ -153,6 +153,7 @@ pub(crate) fn sample(
         }
         p.cpu = cpu_usage(p, previous, elapsed, cores);
     }
+    let appearance_paused = crate::upgrade::appearance_paused(&storage.data);
     let mut states = Vec::new();
     for profile in &config.profiles {
         let mut record = records.remove(&profile.id).unwrap_or_default();
@@ -211,7 +212,10 @@ pub(crate) fn sample(
         match appearance.ensure(
             &profile.id,
             main.copied(),
-            record.appearance_owned && profile.source != "default" && state == "running",
+            record.appearance_owned
+                && profile.source != "default"
+                && state == "running"
+                && !appearance_paused,
             helper_alive,
             || {
                 let main = main.expect("recovery requires a live main process");
