@@ -12,6 +12,9 @@ pub(crate) struct AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(tray::InstanceTrays::default())
+        .on_menu_event(tray::on_menu_event)
+        .on_tray_icon_event(tray::on_tray_event)
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             lifecycle::show(app);
             let _ = app.emit("launch-request", args);
