@@ -75,20 +75,25 @@ pub enum Request {
     ChooseDirectory,
     #[serde(rename = "chooseMigrationFile")]
     ChooseMigrationFile { save: bool },
-    #[serde(rename = "exportLogin")]
-    ExportLogin {
+    #[serde(rename = "exportInstance")]
+    ExportInstance {
         id: String,
         path: String,
         #[ts(type = "string")]
         password: migration::Password,
+        #[ts(type = "'login' | 'instance'")]
+        scope: migration::ExportScope,
     },
-    #[serde(rename = "importLogin")]
-    ImportLogin {
+    #[serde(rename = "importInstance")]
+    ImportInstance {
         path: String,
         root: String,
         name: String,
         #[ts(type = "string")]
         password: migration::Password,
+        #[serde(default)]
+        #[ts(type = "'package' | 'login'")]
+        scope: migration::ImportScope,
     },
     #[serde(rename = "restore")]
     Restore,
@@ -271,15 +276,33 @@ impl Engine {
             Request::SaveProfile { profile, id } => {
                 profiles::save(self, &mut config, profile.clone(), id.as_deref())
             }
-            Request::ExportLogin { id, path, password } => {
-                migration::export(profiles::get(&config, id)?, Path::new(path), password)
+            Request::ExportInstance {
+                id,
+                path,
+                password,
+                scope,
+            } => {
+                let profile = profiles::get(&config, id)?;
+                if *scope == migration::ExportScope::Instance {
+                    profiles::require_stopped_for_export(self, &config, id)?;
+                }
+                migration::export(profile, Path::new(path), password, *scope)
             }
-            Request::ImportLogin {
+            Request::ImportInstance {
                 path,
                 root,
                 name,
                 password,
-            } => migration::import(self, &mut config, Path::new(path), root, name, password),
+                scope,
+            } => migration::import(
+                self,
+                &mut config,
+                Path::new(path),
+                root,
+                name,
+                password,
+                *scope,
+            ),
             Request::SaveSettings { settings } => {
                 storage::validate_settings(settings)?;
                 config.settings = settings.clone();

@@ -58,7 +58,7 @@ MSIX 安装检测使用 Windows 包管理 API，包上下文启动通过 Windows
 - 继续使用配置版本 1，读取不会自动重写正式配置。
 - 保留现有实例 ID、资料根目录、`desktop-data` 与 `codex-home` 路径。
 - 保留原有 Codex 配置，不覆盖已经存在的 `config.toml`；已有资料缺少该文件时也不会补写或改变凭据存储选择，仅为全新托管资料初始化 keyring 配置。
-- 常规启动、接入和编辑不迁移登录令牌或改写 Windows 凭据。用户显式使用“导出/导入登录状态”时，按 [登录迁移流程](login-migration.md) 加密导出或为新实例建立凭据。
+- 常规启动、接入和编辑不迁移登录令牌或改写 Windows 凭据。“导出实例”和“导入实例”通过 [实例迁移流程](login-migration.md) 加密打包或恢复登录状态及实例资料。
 - 管理器的配置、WebView 标识和默认数据目录保持不变。
 
 迁移前的管理配置快照保存在本机 `.local-tests/migration-baseline-*`。它只用于本次恢复与比较，不提交 Git。

@@ -72,9 +72,9 @@ pnpm dlx shadcn-vue@latest add <component>
 
 `pnpm types:generate` 从 Rust 模型生成 TypeScript 通信类型。`pnpm test:engine` 执行 Rust 单元与集成测试，真实应用用例默认跳过；`pnpm test:windows:live` 显式运行独立资料的真实 ChatGPT 与 OpenCode 验证；`pnpm test:opencode:live` 只运行 OpenCode 双实例验证。证据保存在 `.local-tests`，现有账号窗口不参与停止测试。
 
-## ChatGPT 登录状态迁移
+## ChatGPT 实例迁移
 
-在 ChatGPT 独立实例详情选择“导出登录状态”，设置密码并保存 `.mawemig` 文件。在另一台 Windows 电脑的实例列表选择“导入登录状态”，输入密码并填写新实例名称，即可自动创建并接入资料，无须手动补建目录。支持之前迁移工具导出的包；当前限 keyring 加密 secrets 登录存储。使用步骤、支持范围和验证边界见 [登录迁移说明](docs/login-migration.md)。
+在 ChatGPT 独立实例详情选择“导出实例”，可加密导出登录状态，或同时打包实例资料。在目标电脑的实例列表选择“添加实例”，将实例来源设为“导入实例”，选择 `.mawemig` 包并输入迁移密码，即可新建实例。导入范围可选“按迁移包内容”或“仅登录状态”。支持旧版登录状态包和使用 keyring 加密 secrets 登录存储的实例。见 [实例迁移说明](docs/login-migration.md)。
 
 ## OpenCode 桌面多开（实验性）
 

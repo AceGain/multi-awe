@@ -5,8 +5,11 @@ use crate::{
 };
 use std::{
     ffi::c_void,
-    fs::{self, File},
-    os::windows::{fs::MetadataExt, io::FromRawHandle},
+    fs::{self, File, OpenOptions},
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::{AsRawHandle, FromRawHandle},
+    },
     path::Path,
     ptr,
 };
@@ -214,6 +217,42 @@ pub(super) fn no_links(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+pub(super) fn open_source_file(path: &Path, expected: &Path) -> Result<File> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, GetFinalPathNameByHandleW,
+    };
+
+    no_links(path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    require(
+        metadata.is_file() && metadata.file_attributes() & 0x400 == 0,
+        "实例资料在导出期间发生变化，请重试。",
+    )?;
+    let mut actual = vec![0; expected.as_os_str().len() + 1];
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            actual.as_mut_ptr(),
+            actual.len() as u32,
+            0,
+        )
+    } as usize;
+    require(
+        length > 0
+            && length < actual.len()
+            && crate::platform::windows::paths::same(
+                &String::from_utf16_lossy(&actual[..length]),
+                &expected.to_string_lossy(),
+            ),
+        "实例资料路径在导出期间发生变化，请重试。",
+    )?;
+    Ok(file)
 }
 pub(super) fn create_root(path: &Path) -> Result<()> {
     no_links(path)?;
