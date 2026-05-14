@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { usePreferredReducedMotion } from '@vueuse/core'
+import { useSortable } from '@vueuse/integrations/useSortable'
 import { toast } from 'vue-sonner'
 import { BoxesIcon, FolderInputIcon, PlusIcon, RefreshCwIcon } from '@lucide/vue'
-import { formatBytes, proxyLabels, type Profile, type ProfileInput } from '@multi-awe/shared'
+import type { Profile, ProfileInput } from '@multi-awe/shared'
 import { useManagerStore } from '@/stores/manager'
 import { desktop } from '@/services/native'
 import { Button } from '@/components/ui/button'
-import InstanceStatus from '@/components/InstanceStatus.vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   AlertDialog,
@@ -18,17 +19,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import {
-  Table,
-  TableHeader,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-} from '@/components/ui/table'
-import ProfileIcon from '@/components/ProfileIcon.vue'
+import InstanceCard from '@/components/InstanceCard.vue'
 import ProfileEditor from '@/components/ProfileEditor.vue'
-import InstanceActions from '@/components/InstanceActions.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 const manager = useManagerStore()
 const router = useRouter()
@@ -40,13 +32,46 @@ const editor = ref<{
   initialRoot?: string
   initialName?: string
 }>()
-const sorted = computed(() =>
-  [...manager.profiles].sort(
-    (a, b) =>
-      Number(manager.runtime(b.id)?.state === 'running') -
-      Number(manager.runtime(a.id)?.state === 'running'),
-  ),
+const dragDisabled = computed(() =>
+  !isDesktop || manager.loading || Boolean(manager.busy.reorderProfiles) || manager.profiles.length < 2,
 )
+const instanceGrid = useTemplateRef<HTMLElement>('instanceGrid')
+const cardOrder = computed({
+  get: () => manager.profiles,
+  set: (profiles: Profile[]) => {
+    if (!dragDisabled.value) void manager.reorderProfiles(profiles.map(({ id }) => id))
+  },
+})
+const reducedMotion = usePreferredReducedMotion()
+useSortable(instanceGrid, cardOrder, {
+  watchElement: true,
+  draggable: '[data-profile-id]',
+  handle: '[data-drag-handle]:not([aria-disabled="true"])',
+  animation: reducedMotion.value === 'reduce' ? 0 : 150,
+  ghostClass: 'opacity-40',
+  forceFallback: true,
+  fallbackOnBody: true,
+  fallbackTolerance: 4,
+})
+async function moveInstance(id: string, event: KeyboardEvent) {
+  if (dragDisabled.value || event.altKey || event.ctrlKey || event.metaKey) return
+  const previous = event.key === 'ArrowUp' || event.key === 'ArrowLeft'
+  const following = event.key === 'ArrowDown' || event.key === 'ArrowRight'
+  if (!previous && !following) return
+
+  event.preventDefault()
+  const ids = manager.profiles.map((profile) => profile.id)
+  const from = ids.indexOf(id)
+  const to = from + (previous ? -1 : 1)
+  if (from < 0 || to < 0 || to >= ids.length) return
+
+  ids.splice(from, 1)
+  ids.splice(to, 0, id)
+  const handle = event.currentTarget as HTMLButtonElement
+  await manager.reorderProfiles(ids)
+  await nextTick()
+  if (document.activeElement === document.body) handle.focus()
+}
 const available = computed(() =>
   manager.candidates.filter(
     (c) => !manager.profiles.some((p) => p.root.toLowerCase() === c.root.toLowerCase()),
@@ -131,68 +156,22 @@ onUnmounted(() => toast.dismiss('installation-missing'))
         </Button>
       </div>
     </Empty>
-    <div v-else class="instance-table-frame w-full min-w-0 overflow-hidden border">
-      <Table class="table-auto">
-        <TableHeader>
-          <TableRow>
-            <TableHead>名称</TableHead>
-            <TableHead>状态</TableHead>
-            <TableHead class="min-w-20 text-left">CPU</TableHead>
-            <TableHead class="min-w-24 text-left">内存</TableHead>
-            <TableHead class="pl-6">代理</TableHead>
-            <TableHead>操作</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="profile in sorted" :key="profile.id">
-            <TableCell>
-              <RouterLink :to="`/instances/${profile.id}`" class="flex min-w-0 items-center gap-3">
-                <ProfileIcon :app="profile.app" :color="profile.source === 'default' ? undefined : profile.color" />
-                <div class="min-w-0">
-                  <p class="truncate font-medium" :title="profile.name">{{ profile.name }}</p>
-                  <p class="truncate text-xs text-muted-foreground" :title="profile.note">
-                    {{
-                      profile.note ||
-                      (profile.source === 'default'
-                        ? '系统默认实例'
-                        : profile.source === 'imported'
-                          ? '已有资料'
-                          : '独立资料')
-                    }}
-                  </p>
-                </div>
-              </RouterLink>
-            </TableCell>
-            <TableCell>
-              <InstanceStatus :profile-id="profile.id" />
-            </TableCell>
-            <TableCell class="text-left tabular-nums">
-              <span class="inline-block min-w-[7ch]">
-                {{
-                  manager.metrics(profile.id).cpu == null
-                    ? '—'
-                    : manager.metrics(profile.id).cpu!.toFixed(1) + '%'
-                }}
-              </span>
-            </TableCell>
-            <TableCell class="text-left tabular-nums">
-              <span class="inline-block min-w-[9ch]">{{ formatBytes(manager.metrics(profile.id).memory) }}</span>
-            </TableCell>
-            <TableCell class="pl-6" :title="profile.source === 'default' ? '应用自行管理' : proxyLabels[profile.proxy.mode]">
-              {{ profile.source === 'default' ? '应用自行管理' : proxyLabels[profile.proxy.mode] }}
-            </TableCell>
-            <TableCell>
-              <InstanceActions
-                :profile="profile"
-                responsive
-                editable
-                details
-                @edit="editor = { profile }"
-              />
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+    <div
+      v-else
+      ref="instanceGrid"
+      role="list"
+      aria-label="实例"
+      :aria-busy="manager.busy.reorderProfiles || undefined"
+      class="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-3"
+    >
+      <InstanceCard
+        v-for="profile in cardOrder"
+        :key="profile.id"
+        :profile="profile"
+        :drag-disabled="dragDisabled"
+        @edit="editor = { profile }"
+        @reorder-key="moveInstance(profile.id, $event)"
+      />
     </div>
     <AlertDialog v-model:open="importing">
       <AlertDialogContent>

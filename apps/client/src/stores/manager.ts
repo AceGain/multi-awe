@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { defineStore, storeToRefs } from 'pinia'
 import {
   parseConfig,
@@ -20,7 +20,25 @@ import { useRuntimeStore } from '@/stores/runtime'
 export const useManagerStore = defineStore('manager', () => {
   const profilesStore = useProfilesStore()
   const runtimeStore = useRuntimeStore()
-  const { config, profiles, installation, opencodeInstallation, candidates, dataDir, logs } = storeToRefs(profilesStore)
+  const {
+    config,
+    profiles: savedProfiles,
+    installation,
+    opencodeInstallation,
+    candidates,
+    dataDir,
+    logs,
+  } = storeToRefs(profilesStore)
+  const pendingOrder = shallowRef<string[]>()
+  const profiles = computed(() => {
+    const saved = savedProfiles.value
+    const ids = pendingOrder.value
+    if (!ids || ids.length !== saved.length) return saved
+
+    const byId = new Map(saved.map((profile) => [profile.id, profile]))
+    const ordered = ids.map((id) => byId.get(id)).filter((profile) => profile !== undefined)
+    return ordered.length === saved.length ? ordered : saved
+  })
   const { snapshot, monitorError } = storeToRefs(runtimeStore)
   const loading = ref(true),
     error = ref(''),
@@ -40,10 +58,13 @@ export const useManagerStore = defineStore('manager', () => {
   }
   async function acceptSnapshot(next: Snapshot) {
     runtimeStore.accept(next)
-    if (config.value && next.configRevision !== config.value.revision) {
+    const current = config.value
+    if (current && next.configRevision !== current.revision) {
       try {
-        profilesStore.accept(await native<Bootstrap>({ action: 'bootstrap' }))
-        usePreferencesStore().setTheme(config.value.settings.theme)
+        const data = await native<Bootstrap>({ action: 'bootstrap' })
+        if (config.value && config.value !== current && data.config.revision < config.value.revision) return
+        profilesStore.accept(data)
+        usePreferencesStore().setTheme(config.value!.settings.theme)
       } catch (reason) {
         report(reason)
       }
@@ -104,6 +125,17 @@ export const useManagerStore = defineStore('manager', () => {
       return result.profile
     })
   }
+  async function reorderProfiles(ids: string[]) {
+    return execute('reorderProfiles', async () => {
+      pendingOrder.value = ids
+      try {
+        const saved = parseConfig(await native<Config>({ action: 'reorderProfiles', ids }))
+        if (!config.value || saved.revision >= config.value.revision) config.value = saved
+      } finally {
+        pendingOrder.value = undefined
+      }
+    })
+  }
   async function saveSettings(value: Settings) {
     return execute('settings', async () => {
       config.value = parseConfig(
@@ -160,6 +192,7 @@ export const useManagerStore = defineStore('manager', () => {
     execute,
     refreshLogs,
     saveProfile,
+    reorderProfiles,
     saveSettings,
     action,
     remove,
