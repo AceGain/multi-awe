@@ -35,16 +35,14 @@ const proxy = computed(() =>
     :data-profile-id="profile.id"
     role="listitem"
     size="sm"
-    class="min-w-0 rounded-[14px] motion-safe:transition-shadow hover:shadow-sm"
+    class="min-w-0 border shadow-none ring-0"
   >
-    <CardHeader class="flex min-w-0 items-start gap-3">
+    <CardHeader class="flex min-w-0 items-center gap-3">
       <RouterLink
         :to="`/instances/${profile.id}`"
         class="group/link flex min-w-0 flex-1 items-center gap-3 rounded-sm focus-visible:outline-2"
       >
-        <span class="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted">
-          <ProfileIcon :app="profile.app" :color="profile.source === 'default' ? undefined : profile.color" />
-        </span>
+        <ProfileIcon :app="profile.app" :color="profile.source === 'default' ? undefined : profile.color" />
         <div class="min-w-0">
           <CardTitle class="truncate group-hover/link:underline" :title="profile.name">
             {{ profile.name }}
@@ -73,7 +71,7 @@ const proxy = computed(() =>
       </div>
     </CardHeader>
     <CardContent>
-      <dl class="grid grid-cols-[0.85fr_1fr_1.25fr] divide-x divide-border rounded-[10px] bg-muted/60 py-2.5">
+      <dl class="grid grid-cols-[0.85fr_1fr_1.25fr] divide-x divide-border rounded-md bg-muted/60 py-2">
         <div class="flex min-w-0 flex-col gap-1 px-3">
           <dt class="text-xs text-muted-foreground">CPU</dt>
           <dd class="truncate font-medium tabular-nums">
