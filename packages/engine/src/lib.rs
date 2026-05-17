@@ -342,13 +342,8 @@ impl Engine {
             Request::ApplyAppearance { id } => profiles::appearance(self, &config, id),
             Request::Shortcut { id, name, replace } => {
                 let profile = profiles::get(&config, id)?;
-                let icon = if profile.source != "default" {
-                    platform::windows::installation::for_app(&profile.app)
-                        .map(|i| platform::windows::icon::ensure(&self.storage.data, profile, &i))
-                        .transpose()?
-                } else {
-                    None
-                };
+                let icon =
+                    platform::windows::icon::ensure_shortcut(&self.storage.data, &profile.app)?;
                 let target = platform::windows::shortcut::desktop()?.join(format!("{name}.lnk"));
                 platform::windows::shortcut::create(
                     &target,
