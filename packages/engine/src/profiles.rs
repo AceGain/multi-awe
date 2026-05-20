@@ -12,6 +12,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+mod admin_lifecycle;
+pub(crate) use admin_lifecycle::{chatgpt_admin_lifecycle, chatgpt_admin_main};
+
 pub fn get<'a>(config: &'a Config, id: &str) -> Result<&'a Profile> {
     config
         .profiles
@@ -133,17 +137,85 @@ fn state(engine: &Engine, config: &Config, id: &str) -> Result<(Snapshot, Profil
     Ok((snapshot, runtime))
 }
 pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
+    let profile = get(config, id)?;
     let (snapshot, runtime) = state(engine, config, id)?;
-    let pid = runtime
-        .main_pid
-        .ok_or_else(|| Error::new("实例没有可定位的主进程。"))?;
-    let main = snapshot.processes.iter().find(|p| p.pid == pid).unwrap();
-    require(alive(pid, &main.created_at), "实例进程已经变化，请刷新。")?;
     require(
-        window::control(pid, false) > 0,
-        "实例仍在运行，但没有可定位的窗口。",
+        matches!(runtime.state.as_str(), "running" | "unknown"),
+        "实例当前没有可定位的进程。",
     )?;
-    Ok(json!({"message":"已定位窗口。"}))
+    let main = app_processes(&snapshot, id).find(|p| Some(p.pid) == runtime.main_pid);
+    let target = if let Some(main) = main {
+        require(
+            alive(main.pid, &main.created_at),
+            "实例进程已经变化，请刷新。",
+        )?;
+        let restored = window::restore(main.pid);
+        match restored {
+            Ok(window::Restore::Focused) => return Ok(json!({"message":"已定位窗口。"})),
+            Ok(window::Restore::Shown) => {
+                return Ok(json!({"message":"已显示实例窗口，可从任务栏切换。"}));
+            }
+            _ => (),
+        }
+        if profile.app == "chatgpt" && process::is_elevated(main.pid)? {
+            launcher::run_chatgpt_admin(&engine.executable, &engine.storage.data, id, "focus")?;
+            return Ok(json!({"message":"已请求恢复管理员权限运行的实例窗口。"}));
+        }
+        restored?;
+        main
+    } else if profile.app == "opencode" {
+        app_processes(&snapshot, id)
+            .find(|p| {
+                p.name.eq_ignore_ascii_case("opencode-cli.exe") && alive(p.pid, &p.created_at)
+            })
+            .ok_or_else(|| Error::new("实例没有可恢复窗口的后台服务。"))?
+    } else {
+        return Err(Error::new("实例没有可定位的主进程。"));
+    };
+
+    let installation = installation::for_app(&profile.app)
+        .ok_or_else(|| Error::new("未检测到桌面应用，无法重新打开实例窗口。"))?;
+    if profile.source != "default" {
+        launcher::reopen(
+            &installation,
+            &engine.executable,
+            &engine.storage.data,
+            id,
+            target,
+        )?;
+    } else if profile.app == "opencode" {
+        launcher::hidden(Path::new(&installation.path)).spawn()?;
+    } else {
+        launcher::default_app(&installation)?;
+    }
+    Ok(json!({"message":"已请求重新打开实例窗口。"}))
+}
+
+pub(crate) fn chatgpt_admin_focus(store: &storage::Storage, id: &str) -> Result<()> {
+    require(
+        process::is_elevated(std::process::id())?,
+        "ChatGPT 管理员操作需要 Windows 授权。",
+    )?;
+    let _lock = store.lock()?;
+    let config = store.read()?;
+    let profile = get(&config, id)?;
+    require(profile.app == "chatgpt", "所选实例不是 ChatGPT。")?;
+    let installation =
+        installation::detect().ok_or_else(|| Error::new("未检测到 ChatGPT 安装。"))?;
+    let processes = process::scan()?;
+    let main = chatgpt_admin_main(profile, &installation, &processes)?
+        .ok_or_else(|| Error::new("未找到该实例的管理员权限主进程。"))?;
+    require(
+        alive(main.pid, &main.created_at),
+        "实例进程已经变化，请刷新。",
+    )?;
+    if matches!(window::restore(main.pid)?, window::Restore::Missing) {
+        if profile.source != "default" {
+            storage::validate_root(profile, &config, &store.data, false)?;
+        }
+        crate::admin::chatgpt_command(&installation, profile, &store.runtime(id))?.spawn()?;
+    }
+    Ok(())
 }
 pub fn alive(pid: u32, created: &str) -> bool {
     use crate::platform::windows::ffi::*;
@@ -185,33 +257,32 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         ..Default::default()
     };
     engine.storage.write_runtime(id, &record)?;
-    let started = if profile.source == "default" {
-        if profile.app == "opencode" {
-            launcher::hidden(Path::new(&installation.path))
-                .spawn()
-                .map(|_| ())
-                .map_err(Error::from)
-        } else {
-            launcher::default_app(&installation)
-        }
+    let started = if profile.app == "chatgpt" {
+        launcher::run_chatgpt_admin(&engine.executable, &engine.storage.data, id, "launch")
+    } else if profile.source == "default" {
+        launcher::hidden(Path::new(&installation.path))
+            .spawn()
+            .map(|_| ())
+            .map_err(Error::from)
     } else {
-        if profile.app == "opencode" {
-            launcher::hidden(&engine.executable)
-                .args(["--package-launch", "--data-dir"])
-                .arg(&engine.storage.data)
-                .args(["--profile", id])
-                .spawn()
-                .map(|_| ())
-                .map_err(Error::from)
-        } else {
-            launcher::packaged(&installation, &engine.executable, &engine.storage.data, id)
-        }
+        launcher::hidden(&engine.executable)
+            .args(["--package-launch", "--data-dir"])
+            .arg(&engine.storage.data)
+            .args(["--profile", id])
+            .spawn()
+            .map(|_| ())
+            .map_err(Error::from)
     };
     if let Err(error) = started {
         record.phase = "error".into();
         record.error = Some(error.message.clone());
         engine.storage.write_runtime(id, &record)?;
         return Err(error);
+    }
+    if profile.app == "chatgpt" {
+        // The UAC dialog can be open longer than the instance startup deadline.
+        record.requested_at = now();
+        engine.storage.write_runtime(id, &record)?;
     }
     Ok(json!({"message":"启动请求已提交。"}))
 }
@@ -282,11 +353,57 @@ fn finish_stop(
     }
     Ok(())
 }
+
+fn dispatch_admin_lifecycle(
+    engine: &Engine,
+    profile: &Profile,
+    snapshot: &Snapshot,
+    runtime: &ProfileRuntime,
+    action: &str,
+) -> Result<bool> {
+    if profile.app != "chatgpt" || process::is_elevated(std::process::id())? {
+        return Ok(false);
+    }
+    let Some(main) = app_processes(snapshot, &profile.id).find(|p| Some(p.pid) == runtime.main_pid)
+    else {
+        return Ok(false);
+    };
+    let Some(installed) = installation::detect() else {
+        return Ok(false);
+    };
+    if !crate::platform::windows::paths::same(&main.executable, &installed.path)
+        || !alive(main.pid, &main.created_at)
+        || !process::is_elevated(main.pid)?
+    {
+        return Ok(false);
+    }
+    require(
+        process::same_user(main.pid)?,
+        "目标进程不属于当前 Windows 用户。",
+    )?;
+    launcher::run_chatgpt_admin(
+        &engine.executable,
+        &engine.storage.data,
+        &profile.id,
+        action,
+    )?;
+    Ok(true)
+}
+
 pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<Value> {
     let (snapshot, runtime) = state(engine, config, id)?;
     require(runtime.state != "starting", "实例正在启动，请稍后重试。")?;
     if app_processes(&snapshot, id).next().is_none() {
         return Ok(json!({"message":"实例已停止。"}));
+    }
+    if dispatch_admin_lifecycle(
+        engine,
+        get(config, id)?,
+        &snapshot,
+        &runtime,
+        if force { "force-stop" } else { "stop" },
+    )? {
+        return Ok(json!({"message":"已提交 ChatGPT 管理员停止请求。"}));
     }
     let mut record = engine.storage.runtime(id);
     record.phase = "stopping".into();
@@ -302,7 +419,10 @@ pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<V
     result.map(|()| json!({"message":"实例已停止。"}))
 }
 pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
-    let (snapshot, _) = state(engine, config, id)?;
+    let (snapshot, runtime) = state(engine, config, id)?;
+    if dispatch_admin_lifecycle(engine, get(config, id)?, &snapshot, &runtime, "restart")? {
+        return Ok(json!({"message":"已提交 ChatGPT 管理员重启请求。"}));
+    }
     require(
         app_processes(&snapshot, id).next().is_none() || request_close(&snapshot, id),
         "没有可正常关闭的窗口，可确认后使用强制结束。",
