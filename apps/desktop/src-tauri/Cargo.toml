@@ -24,6 +24,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2.7.4", features = [] }
 
+[features]
+# Embed assets for Cargo builds too. Tauri dev filters this default feature out.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 ico = "0.6"
 multi-awe-engine = { path = "../../../packages/engine" }
