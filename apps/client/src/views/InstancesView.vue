@@ -115,15 +115,15 @@ onUnmounted(() => toast.dismiss('installation-missing'))
             size="sm"
             class="workspace-action"
             variant="outline"
-            aria-label="添加实例"
+            aria-label="新增"
             :disabled="!isDesktop || !manager.config"
             @click="editor = { source: 'managed' }"
           >
             <PlusIcon data-icon="inline-start" />
-            <span class="action-label">添加实例</span>
+            <span class="action-label">新增</span>
           </Button>
         </TooltipTrigger>
-        <TooltipContent>添加实例</TooltipContent>
+        <TooltipContent>新增</TooltipContent>
       </Tooltip>
       <Tooltip v-if="available.length">
         <TooltipTrigger as-child>
