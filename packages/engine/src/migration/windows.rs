@@ -257,7 +257,8 @@ pub(super) fn open_source_file(path: &Path, expected: &Path) -> Result<File> {
 pub(super) fn create_root(path: &Path) -> Result<()> {
     no_links(path)?;
     let parent = path.parent().ok_or_else(|| Error::new("资料目录无效。"))?;
-    fs::create_dir_all(parent)?;
+    fs::create_dir_all(parent)
+        .map_err(|e| Error::new(format!("无法创建资料父目录 {}：{e}", parent.display())))?;
     no_links(parent)?;
     let descriptor = descriptor()?;
     let security = SecurityAttributes {
@@ -266,7 +267,11 @@ pub(super) fn create_root(path: &Path) -> Result<()> {
         inherit: 0,
     };
     if unsafe { CreateDirectoryW(wide(path).as_ptr(), &security) } == 0 {
-        return Err(failed("无法建立新的资料目录"));
+        let error = std::io::Error::last_os_error();
+        return Err(Error::new(format!(
+            "无法建立新的资料目录 {}：{error}",
+            path.display()
+        )));
     }
     Ok(())
 }
