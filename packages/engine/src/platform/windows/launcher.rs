@@ -2,7 +2,7 @@
 use super::ffi::*;
 use crate::{
     error::{Error, Result},
-    models::{Installation, ProcessInfo},
+    models::{Installation, ProcessInfo, Profile},
 };
 use std::{
     ffi::c_void,
@@ -87,6 +87,19 @@ impl Drop for Module {
         }
     }
 }
+pub(crate) fn start_chatgpt(
+    installation: &Installation,
+    exe: &Path,
+    data: &Path,
+    profile: &Profile,
+) -> Result<()> {
+    if profile.source == "default" {
+        return default_app(installation);
+    }
+    packaged(installation, exe, data, &profile.id)
+        .map_err(|e| Error::new(format!("无法激活 ChatGPT 的 MSIX 启动助手：{e}")))
+}
+
 pub fn packaged(installation: &Installation, exe: &Path, data: &Path, id: &str) -> Result<()> {
     packaged_helper(
         installation,
@@ -189,14 +202,20 @@ fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> 
         let program = wide(exe);
         let args = wide(arguments);
         let mut process = std::ptr::null_mut();
+        // Include ChatGPT in the helper's MSIX context so its updater can query the publisher.
+        const DAXAO_NONPACKAGED_EXE_PROCESS_TREE: u32 = 4;
+        const DAXAO_NO_ERROR_UI: u32 = 8;
+        const DAXAO_CHECK_FOR_APPINSTALLER_UPDATES: u32 = 16;
+        const DAXAO_CENTENNIAL_PROCESS: u32 = 32;
         hr(activate(
             activator.0,
             aumid.as_ptr(),
             program.as_ptr(),
             args.as_ptr(),
-            // Keep the helper package-aware while allowing ChatGPT to break away
-            // and honor its own user-data directory and single-instance lock.
-            16 | 32 | 2 | 8,
+            DAXAO_NONPACKAGED_EXE_PROCESS_TREE
+                | DAXAO_NO_ERROR_UI
+                | DAXAO_CHECK_FOR_APPINSTALLER_UPDATES
+                | DAXAO_CENTENNIAL_PROCESS,
             0,
             &mut process,
         ))?;
