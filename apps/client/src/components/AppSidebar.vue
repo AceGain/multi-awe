@@ -19,7 +19,6 @@ import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
@@ -80,24 +79,6 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
 
 <template>
   <Sidebar collapsible="icon" aria-label="工作空间导航">
-    <SidebarHeader class="h-12 justify-center border-b">
-      <SidebarMenu>
-        <SidebarMenuItem>
-          <SidebarMenuButton
-            as-child
-            tooltip="MultiAWE 工作空间"
-            class="group-data-[collapsible=icon]:justify-center"
-          >
-            <RouterLink to="/instances" @click="navigate">
-              <BoxesIcon />
-              <div class="grid flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden">
-                <span class="truncate font-semibold">MultiAWE</span>
-              </div>
-            </RouterLink>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      </SidebarMenu>
-    </SidebarHeader>
     <div class="shrink-0 px-2 pt-2">
       <SidebarMenu>
         <SidebarMenuItem>
