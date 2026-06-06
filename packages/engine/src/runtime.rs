@@ -6,8 +6,56 @@ use crate::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+fn isolated_user_data(profile: &Profile) -> PathBuf {
+    Path::new(&profile.root).join(if profile.app == "opencode" {
+        "desktop"
+    } else {
+        "desktop-data"
+    })
+}
+
+fn has_user_data(process: &ProcessInfo, directory: &Path) -> bool {
+    let expected = format!("--user-data-dir={}", directory.display());
+    crate::parse_windows_args(&process.command)
+        .iter()
+        .any(|arg| paths::same(arg, &expected))
+}
+
+/// Read only the process ownership needed by the independent tray process.
+pub fn tray_profiles(storage: &Storage) -> Result<Vec<Profile>> {
+    let config = storage.read()?;
+    let mut profiles = config.profiles;
+    profiles.retain(|profile| profile.source != "default");
+    if profiles.is_empty() {
+        return Ok(profiles);
+    }
+    let processes = process::scan_named(&["ChatGPT.exe", "OpenCode.exe"])?;
+    profiles.retain(|profile| {
+        let record = storage.runtime(&profile.id);
+        let directory = isolated_user_data(profile);
+        let name = if profile.app == "opencode" {
+            "OpenCode.exe"
+        } else {
+            "ChatGPT.exe"
+        };
+        processes.iter().any(|main| {
+            main.name.eq_ignore_ascii_case(name)
+                && !main.command.contains("--type=")
+                && (has_user_data(main, &directory)
+                    || main.command.is_empty()
+                        && record.identities.iter().any(|identity| {
+                            identity.role == "main"
+                                && identity.pid == main.pid
+                                && process::same_creation(&main.created_at, &identity.created_at)
+                        }))
+        })
+    });
+    Ok(profiles)
+}
+
 pub(crate) fn sample(
     storage: &Storage,
     config: &Config,
@@ -47,6 +95,7 @@ pub(crate) fn sample(
     for profile in &config.profiles {
         let record = storage.runtime(&profile.id);
         let installation = installation::for_app(&profile.app);
+        let user_data = isolated_user_data(profile);
         let app_exe = if profile.app == "opencode" {
             "OpenCode.exe"
         } else {
@@ -63,17 +112,7 @@ pub(crate) fn sample(
                         .is_some_and(|i| paths::same(&p.executable, &i.path))
                         && !p.command.contains("--user-data-dir")
                 } else {
-                    let expected = Path::new(&profile.root)
-                        .join(if profile.app == "opencode" {
-                            "desktop"
-                        } else {
-                            "desktop-data"
-                        })
-                        .to_string_lossy()
-                        .to_lowercase();
-                    let args = super::parse_windows_args(&p.command);
-                    args.iter()
-                        .any(|a| paths::same(a, &format!("--user-data-dir={expected}")))
+                    has_user_data(p, &user_data)
                 };
                 if matched {
                     owners.insert(p.pid, (profile.id.clone(), "main".into()));

@@ -6,5 +6,4 @@ pub mod launcher;
 pub mod paths;
 pub mod process;
 pub mod shortcut;
-pub mod tray;
 pub mod window;
