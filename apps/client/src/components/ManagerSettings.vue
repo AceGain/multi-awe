@@ -178,10 +178,6 @@ function theme(value: unknown) {
         <dl class="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
           <dt class="text-muted-foreground">ChatGPT</dt>
           <dd>{{ manager.installation?.version ?? '未检测到' }}</dd>
-          <dt class="text-muted-foreground">OpenCode</dt>
-          <dd>{{ manager.opencodeInstallation?.version ?? '未检测到' }}（实验性）</dd>
-          <dt v-if="manager.opencodeInstallation" class="text-muted-foreground">OpenCode 路径</dt>
-          <dd v-if="manager.opencodeInstallation" class="break-all select-text">{{ manager.opencodeInstallation.path }}</dd>
           <dt class="text-muted-foreground">管理器数据</dt>
           <dd class="break-all select-text">{{ manager.dataDir }}</dd>
           <dt v-if="manager.installation" class="text-muted-foreground">应用路径</dt>

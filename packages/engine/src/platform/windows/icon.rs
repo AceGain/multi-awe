@@ -7,25 +7,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) fn ensure_shortcut(data: &Path, app: &str) -> Result<PathBuf> {
-    // ChatGPT ships icon-chatgpt.ico; OpenCode embeds its shortcut icon in OpenCode.exe.
-    let (name, bytes): (_, &[u8]) = match app {
-        "chatgpt" => (
-            "chatgpt-shortcut.ico",
-            include_bytes!("../../../assets/chatgpt.ico"),
-        ),
-        "opencode" => (
-            "opencode-shortcut.ico",
-            include_bytes!("../../../assets/opencode.ico"),
-        ),
-        _ => return Err(Error::new("应用类型无效。")),
-    };
+pub(crate) fn ensure_shortcut(data: &Path) -> Result<PathBuf> {
     let dir = data.join("assets");
-    let target = dir.join(name);
+    let target = dir.join("chatgpt-shortcut.ico");
     if !target.is_file() {
         std::fs::create_dir_all(&dir)?;
         let temp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let result = std::fs::write(&temp, bytes)
+        let result = std::fs::write(&temp, include_bytes!("../../../assets/chatgpt.ico"))
             .map_err(Error::from)
             .and_then(|()| super::paths::replace(&temp, &target, None));
         if let Err(error) = result {
@@ -123,41 +111,6 @@ pub fn ensure(data: &Path, profile: &Profile, installation: &Installation) -> Re
         installation.version
     ));
     if !target.is_file() {
-        if profile.app == "opencode" {
-            // A simple hollow square mark, encoded as a PNG-backed ICO for the existing recolorer.
-            let mut pixels = Vec::with_capacity(32 * 32 * 4);
-            for y in 0..32 {
-                for x in 0..32 {
-                    let border = (4..28).contains(&x)
-                        && (4..28).contains(&y)
-                        && (!(10..22).contains(&x) || !(10..22).contains(&y));
-                    pixels.extend_from_slice(&[255, 255, 255, if border { 255 } else { 0 }]);
-                }
-            }
-            let mut png = Vec::new();
-            {
-                let mut encoder = png::Encoder::new(&mut png, 32, 32);
-                encoder.set_color(png::ColorType::Rgba);
-                encoder.set_depth(png::BitDepth::Eight);
-                encoder
-                    .write_header()
-                    .map_err(|e| Error::new(e.to_string()))?
-                    .write_image_data(&pixels)
-                    .map_err(|e| Error::new(e.to_string()))?;
-            }
-            let mut ico = vec![0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 32, 0];
-            ico.extend_from_slice(&(png.len() as u32).to_le_bytes());
-            ico.extend_from_slice(&22u32.to_le_bytes());
-            ico.extend(png);
-            let source = dir.join(format!("{}.source.ico", uuid::Uuid::new_v4()));
-            let temp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-            std::fs::write(&source, ico)?;
-            let result = recolor(&source, &temp, &profile.color);
-            let _ = std::fs::remove_file(source);
-            result?;
-            super::paths::replace(&temp, &target, None)?;
-            return Ok(target);
-        }
         let source = Path::new(&installation.path)
             .parent()
             .unwrap()

@@ -77,9 +77,9 @@ const available = computed(() =>
     (c) => !manager.profiles.some((p) => p.root.toLowerCase() === c.root.toLowerCase()),
   ),
 )
-watch([() => manager.loading, () => manager.installation, () => manager.opencodeInstallation], ([loading, installation, opencode]) => {
-  if (isDesktop && !loading && !installation && !opencode) {
-    toast.warning('未检测到支持的桌面应用', {
+watch([() => manager.loading, () => manager.installation], ([loading, installation]) => {
+  if (isDesktop && !loading && !installation) {
+    toast.warning('未检测到 ChatGPT 桌面应用', {
       id: 'installation-missing',
       description: '请在设置的“本机环境”中重新检测。',
       duration: 8000,

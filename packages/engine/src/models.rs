@@ -11,7 +11,7 @@ pub struct ProxyConfig {
 #[serde(rename_all = "camelCase")]
 pub struct ProfileInput {
     #[serde(default = "default_app")]
-    #[ts(type = "'chatgpt' | 'opencode'")]
+    #[ts(type = "'chatgpt'")]
     pub app: String,
     pub name: String,
     pub note: String,
@@ -178,7 +178,6 @@ pub struct Bootstrap {
     pub config: Config,
     pub data_dir: String,
     pub installation: Option<Installation>,
-    pub opencode_installation: Option<Installation>,
     pub candidates: Vec<Candidate>,
     pub logs: Vec<LogEntry>,
 }

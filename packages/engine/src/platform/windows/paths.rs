@@ -86,24 +86,12 @@ pub(crate) fn source_chatgpt_desktop_override() -> Option<PathBuf> {
     shell_env_path("CODEX_ELECTRON_USER_DATA_PATH")
 }
 
-pub(crate) fn source_profile_directory(app: &str) -> Result<PathBuf> {
-    let directory = match app {
-        "chatgpt" => source_codex_home()
-            .ok()
-            .filter(|home| home.is_dir())
-            .or_else(source_chatgpt_desktop),
-        "opencode" => shell_env_path("XDG_DATA_HOME")
-            .or_else(|| env_path("USERPROFILE").map(|home| home.join(".local/share")))
-            .map(|data| data.join("opencode"))
-            .filter(|path| path.is_dir())
-            .or_else(|| {
-                env_path("APPDATA")
-                    .map(|roaming| roaming.join("ai.opencode.desktop"))
-                    .filter(|path| path.is_dir())
-            }),
-        _ => None,
-    };
-    directory.ok_or_else(|| Error::new("源实例的资料目录尚未初始化，请先启动应用。"))
+pub(crate) fn source_profile_directory() -> Result<PathBuf> {
+    source_codex_home()
+        .ok()
+        .filter(|home| home.is_dir())
+        .or_else(source_chatgpt_desktop)
+        .ok_or_else(|| Error::new("源实例的资料目录尚未初始化，请先启动应用。"))
 }
 
 pub(crate) fn validate_source_archive_root(root: &Path) -> Result<()> {

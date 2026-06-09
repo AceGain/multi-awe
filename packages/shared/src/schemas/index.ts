@@ -36,7 +36,7 @@ export const ProxySchema = v.pipe(
 )
 
 export const ProfileInputSchema = v.object({
-  app: v.picklist(['chatgpt', 'opencode']),
+  app: v.literal('chatgpt'),
   name: v.pipe(v.string(), v.trim(), v.minLength(1, '请输入实例名称'), v.maxLength(40, '名称最多 40 字')),
   note: v.pipe(v.string(), v.maxLength(200, '备注最多 200 字')),
   color: v.pipe(v.string(), v.regex(/^#[\da-f]{6}$/i, '请输入六位 HEX 颜色')),
