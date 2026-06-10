@@ -7,6 +7,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "assistant:package": "pnpm --filter @multi-awe/agent build && node scripts/package-assistant.mjs prepare && pnpm --dir ../.. --filter @multi-awe/agent deploy --prod --node-linker=hoisted apps/desktop/dist/assistant-server && node scripts/package-assistant.mjs install",
     "build": "tauri build",
     "dev": "tauri dev",
     "tauri": "tauri"
