@@ -1,15 +1,20 @@
+use multi_awe_engine::models::Profile;
 use rusqlite::{Connection, OpenFlags};
 use std::{fs, path::Path, time::Duration};
 use uuid::Uuid;
 
-#[derive(PartialEq)]
+#[derive(PartialEq, serde::Serialize)]
 pub(crate) struct Chat {
-    pub id: Uuid,
+    pub id: String,
     pub title: String,
     pub project: String,
 }
 
-pub(crate) fn recent(home: &Path) -> Vec<Chat> {
+pub(crate) fn for_profile(profile: &Profile) -> Vec<Chat> {
+    recent(&Path::new(&profile.root).join("codex-home"))
+}
+
+fn recent(home: &Path) -> Vec<Chat> {
     let Some(path) = fs::read_dir(home)
         .into_iter()
         .flatten()
@@ -68,7 +73,7 @@ fn read_chats(db: &Connection) -> rusqlite::Result<Vec<Chat>> {
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
             Some(Chat {
-                id,
+                id: id.to_string(),
                 title: title.into(),
                 project: project.into(),
             })

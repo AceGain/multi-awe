@@ -1,3 +1,4 @@
+mod assistant;
 mod commands;
 mod lifecycle;
 mod tray;
@@ -16,6 +17,7 @@ pub(crate) struct AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(assistant::AssistantServer::default())
         .on_menu_event(tray::on_menu_event)
         .on_tray_icon_event(tray::on_tray_event)
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -27,6 +29,9 @@ pub fn run() {
             commands::startup_arguments,
             commands::exit_manager,
             commands::set_monitor_visible,
+            assistant::assistant_endpoint,
+            commands::assistant_recent_codex_chats,
+            commands::assistant_open_codex_thread,
             tray::set_tray_profiles
         ])
         .setup(|app| {
@@ -96,6 +101,7 @@ pub fn run() {
         .expect("error while building MultiAWE")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<assistant::AssistantServer>().stop();
                 app.state::<AppState>().engine.stop_sampling();
             }
         });
