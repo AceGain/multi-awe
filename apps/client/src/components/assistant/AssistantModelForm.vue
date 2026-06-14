@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, useId } from 'vue'
+import { onMounted, ref, useId } from 'vue'
 import { LoaderCircleIcon } from '@lucide/vue'
 import { useForm } from '@tanstack/vue-form'
 import { Button } from '@/components/ui/button'
@@ -9,9 +9,13 @@ import { Input } from '@/components/ui/input'
 import { useAssistantStore } from '@/stores/assistant'
 
 const props = defineProps<{ model: string; canCancel?: boolean }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{
+  close: []
+  configured: [{ previousModel?: string; model: string }]
+}>()
 const assistant = useAssistantStore()
 const formId = useId()
+const modelInput = ref<{ focus: () => void }>()
 const saving = ref(false)
 const failure = ref('')
 const form = useForm({
@@ -21,9 +25,10 @@ const form = useForm({
     saving.value = true
     failure.value = ''
     try {
-      await assistant.configure({ model: value.model.trim(), apiKey: value.apiKey.trim() || undefined })
+      const configured = await assistant.configure({ model: value.model.trim(), apiKey: value.apiKey.trim() || undefined })
       if (!assistant.model?.configured) throw new Error('请填写模型提供方的 API 密钥。')
       form.setFieldValue('apiKey', '')
+      emit('configured', configured)
       emit('close')
     } catch (error) {
       failure.value = error instanceof Error ? error.message : '无法配置模型。'
@@ -32,6 +37,8 @@ const form = useForm({
     }
   },
 })
+
+onMounted(() => modelInput.value?.focus())
 </script>
 
 <template>
@@ -51,7 +58,7 @@ const form = useForm({
               <FieldLabel :for="`${formId}-model`">模型</FieldLabel>
               <Input
                 :id="`${formId}-model`" placeholder="provider/model" :model-value="field.state.value"
-                :aria-invalid="field.state.meta.errors.length > 0" :disabled="saving"
+                ref="modelInput" :aria-invalid="field.state.meta.errors.length > 0" :disabled="saving"
                 @update:model-value="value => field.handleChange(String(value))"
               />
               <FieldError v-if="field.state.meta.errors.length" :errors="field.state.meta.errors" />

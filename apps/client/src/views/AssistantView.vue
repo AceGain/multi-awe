@@ -5,6 +5,10 @@ import { getToolName, isToolUIPart } from 'ai'
 import AssistantActionCard from '@/components/assistant/AssistantActionCard.vue'
 import AssistantModelForm from '@/components/assistant/AssistantModelForm.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
@@ -15,8 +19,11 @@ import { useManagerStore } from '@/stores/manager'
 const assistant = useAssistantStore()
 const manager = useManagerStore()
 const scroll = ref<HTMLElement>()
+const modelForm = ref<HTMLElement>()
 const atEnd = ref(true)
 const configuring = ref(false)
+const newChatOpen = ref(false)
+const modelChange = ref<{ previousModel: string; model: string }>()
 const canRecover = computed(() => !!manager.error && (!manager.config || manager.errorCode === 'CONFIG_CORRUPT'))
 const showModelForm = computed(() => assistant.model && (!assistant.model.configured || configuring.value))
 
@@ -37,6 +44,37 @@ async function send() {
   if (atEnd.value) scrollToLatest()
 }
 
+function openNewChat() {
+  if (assistant.busy || (!assistant.messages.length && !assistant.localIds.length)) return
+  newChatOpen.value = true
+}
+
+function startNewChat() {
+  newChatOpen.value = false
+  assistant.reset()
+}
+
+async function closeModelForm() {
+  configuring.value = false
+  await nextTick()
+  scrollToLatest()
+}
+
+function handleModelConfigured(change: { previousModel?: string; model: string }) {
+  if (!change.previousModel || change.previousModel === change.model) return
+  if (!assistant.messages.length && !assistant.localIds.length) return
+  modelChange.value = { previousModel: change.previousModel, model: change.model }
+}
+
+function continueModelChange() {
+  modelChange.value = undefined
+}
+
+function startModelChangeConversation() {
+  modelChange.value = undefined
+  assistant.reset()
+}
+
 function handleKeydown(event: KeyboardEvent) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
   event.preventDefault()
@@ -46,6 +84,11 @@ function handleKeydown(event: KeyboardEvent) {
 watch(() => [assistant.messages, ...Object.values(assistant.cards)], () => {
   if (atEnd.value) scrollToLatest()
 }, { flush: 'post' })
+watch(showModelForm, async visible => {
+  if (!visible) return
+  await nextTick()
+  modelForm.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+})
 onMounted(() => {
   void assistant.connect()
   scrollToLatest()
@@ -63,7 +106,7 @@ onMounted(() => {
       </Button>
       <Button
         variant="ghost" size="sm" :disabled="assistant.busy || (!assistant.messages.length && !assistant.localIds.length)"
-        @click="assistant.reset()"
+        @click="openNewChat"
       >
         <PlusIcon data-icon="inline-start" /> 新对话
       </Button>
@@ -102,11 +145,12 @@ onMounted(() => {
             <Button variant="outline" size="sm" @click="assistant.connect(true)">重新连接</Button>
           </AlertDescription>
         </Alert>
-        <AssistantModelForm
-          v-else-if="showModelForm && assistant.model"
-          :key="assistant.model.model" :model="assistant.model.model" :can-cancel="assistant.model.configured"
-          @close="configuring = false"
-        />
+        <div v-else-if="showModelForm && assistant.model" ref="modelForm">
+          <AssistantModelForm
+            :key="assistant.model.model" :model="assistant.model.model" :can-cancel="assistant.model.configured"
+            @close="closeModelForm" @configured="handleModelConfigured"
+          />
+        </div>
         <Empty v-else-if="assistant.model?.configured && !assistant.messages.length && !assistant.localIds.length && !canRecover" class="m-auto">
           <EmptyHeader>
             <EmptyMedia variant="icon"><MessageCircleIcon /></EmptyMedia>
@@ -182,5 +226,34 @@ onMounted(() => {
         </form>
       </div>
     </div>
+
+    <AlertDialog v-model:open="newChatOpen">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>开始新对话？</AlertDialogTitle>
+          <AlertDialogDescription>当前对话、操作卡和草稿会被清除。</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogAction @click="startNewChat">开始新对话</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <AlertDialog :open="!!modelChange" @update:open="value => { if (!value) continueModelChange() }">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>模型已切换</AlertDialogTitle>
+          <AlertDialogDescription>
+            已从 {{ modelChange?.previousModel }} 切换到 {{ modelChange?.model }}。
+            当前对话中的消息和操作结果会在继续发送时交给新模型。你可以保留当前对话，或开启新对话。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel @click="continueModelChange">继续当前对话</AlertDialogCancel>
+          <AlertDialogAction @click="startModelChangeConversation">开启新对话</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </section>
 </template>
