@@ -15,7 +15,15 @@ type AssistantMessage = UIMessage<unknown, Record<string, unknown>, {
   multiAwe: { input: AssistantToolInput; output: AssistantToolOutput }
 }>
 type Endpoint = { url: string; token: string }
-type ModelSettings = { configured: boolean; model: string }
+export type AssistantModelSettings = {
+  configured: boolean
+  model: string
+  provider?: string
+  providerId?: string
+  modelId?: string
+  baseUrl?: string
+  api?: 'chat' | 'responses'
+}
 type Result = Extract<AssistantPlan, { kind: 'result' }>
 type Card = { busy: boolean; revision: number; plan?: AssistantPlan; error?: string }
 
@@ -32,7 +40,7 @@ function result(status: AssistantToolOutput['status'], message: string): Result 
 export const useAssistantStore = defineStore('assistant', () => {
   const manager = useManagerStore()
   const endpoint = shallowRef<Endpoint>()
-  const model = shallowRef<ModelSettings>()
+  const model = shallowRef<AssistantModelSettings>()
   const connectionError = ref('')
   const connecting = ref(false)
   const cards = shallowReactive<Record<string, Card>>(Object.create(null))
@@ -66,11 +74,19 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   async function readSettings(init?: RequestInit) {
     const response = await assistantFetch('/api/assistant', init)
-    const body = await response.json() as Partial<ModelSettings>
+    const body = await response.json() as Partial<AssistantModelSettings>
     if (typeof body.model !== 'string' || typeof body.configured !== 'boolean') {
       throw new Error('助手服务未返回有效的模型配置。')
     }
-    model.value = { model: body.model, configured: body.configured }
+    model.value = {
+      model: body.model,
+      configured: body.configured,
+      provider: typeof body.provider === 'string' ? body.provider : undefined,
+      providerId: typeof body.providerId === 'string' ? body.providerId : body.provider,
+      modelId: typeof body.modelId === 'string' ? body.modelId : undefined,
+      baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
+      api: body.api === 'chat' || body.api === 'responses' ? body.api : undefined,
+    }
   }
 
   async function connect(force = false) {
@@ -98,16 +114,35 @@ export const useAssistantStore = defineStore('assistant', () => {
     return connection
   }
 
-  async function configure(settings: { model: string; apiKey?: string }) {
+  async function configure(settings: {
+    model?: string
+    providerId?: string
+    modelId?: string
+    url?: string
+    api?: 'chat' | 'responses'
+    apiKey?: string
+  }) {
     const previousModel = model.value?.model
+    const legacyModel = settings.model?.trim() ?? ''
+    const separator = legacyModel.indexOf('/')
+    const providerId = settings.providerId?.trim() || (separator > 0 ? legacyModel.slice(0, separator) : '')
+    const modelId = settings.modelId?.trim() || (separator > 0 ? legacyModel.slice(separator + 1) : legacyModel)
+    const modelName = providerId && modelId ? `${providerId}/${modelId}` : legacyModel
+    const baseUrl = settings.url?.trim() || undefined
     await readSettings({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings),
+      body: JSON.stringify({
+        provider: providerId,
+        model: modelId,
+        baseUrl,
+        api: settings.api,
+        apiKey: settings.apiKey,
+      }),
     })
     return {
       previousModel,
-      model: model.value?.model ?? settings.model,
+      model: model.value?.model ?? modelName,
     }
   }
 

@@ -147,7 +147,8 @@ onMounted(() => {
         </Alert>
         <div v-else-if="showModelForm && assistant.model" ref="modelForm">
           <AssistantModelForm
-            :key="assistant.model.model" :model="assistant.model.model" :can-cancel="assistant.model.configured"
+            :key="assistant.model.model" :model="assistant.model.model" :provider-id="assistant.model.providerId"
+            :model-id="assistant.model.modelId" :url="assistant.model.baseUrl" :api="assistant.model.api" :can-cancel="assistant.model.configured"
             @close="closeModelForm" @configured="handleModelConfigured"
           />
         </div>
