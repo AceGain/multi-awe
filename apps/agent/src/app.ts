@@ -7,7 +7,7 @@ import { chatRoute } from '@mastra/ai-sdk'
 import { Mastra } from '@mastra/core'
 import { getProviderConfig } from '@mastra/core/llm'
 import { MastraServer, type HonoBindings, type HonoVariables } from '@mastra/hono'
-import { createAssistant } from './agent.ts'
+import { createAssistant, type AssistantRuntimeOptions } from './agent.ts'
 
 const allowedOrigins = new Set([
   'http://tauri.localhost',
@@ -33,13 +33,29 @@ const baseUrlSchema = z.string().trim().max(2048).url().refine((value) => {
   const protocol = new URL(value).protocol
   return protocol === 'http:' || protocol === 'https:'
 }, 'API 地址必须使用 HTTP 或 HTTPS。')
+const temperatureSchema = z.number().finite().min(0).max(2)
+const probabilitySchema = z.number().finite().min(0).max(1)
+const penaltySchema = z.number().finite().min(-2).max(2)
 const settingsSchema = z.strictObject({
+  profileId: z.string().uuid().optional(),
+  profileName: z.string().trim().max(128).optional(),
   model: z.string().trim().max(256).optional(),
   provider: providerSchema.optional(),
   modelId: modelIdSchema.optional(),
   baseUrl: baseUrlSchema.optional(),
   api: z.enum(['chat', 'responses']).optional(),
   apiKey: z.string().trim().max(8192).optional(),
+  temperature: temperatureSchema.optional(),
+  maxOutputTokens: z.number().int().min(1).max(131072).optional(),
+  topP: probabilitySchema.optional(),
+  topK: z.number().int().min(0).max(10000).optional(),
+  presencePenalty: penaltySchema.optional(),
+  frequencyPenalty: penaltySchema.optional(),
+  stopSequences: z.array(z.string().trim().min(1).max(128)).max(8).optional(),
+  seed: z.number().int().min(0).max(2_147_483_647).optional(),
+  maxRetries: z.number().int().min(0).max(10).optional(),
+  timeoutMs: z.number().int().min(1000).max(600_000).optional(),
+  maxSteps: z.number().int().min(1).max(50).optional(),
 })
 
 const chatRequestSchema = z.strictObject({
@@ -70,8 +86,21 @@ type ModelSettings = {
   model: string
   provider: string
   modelId: string
+  profileId?: string
+  profileName?: string
   baseUrl?: string
   api?: ApiMode
+  temperature?: number
+  maxOutputTokens?: number
+  topP?: number
+  topK?: number
+  presencePenalty?: number
+  frequencyPenalty?: number
+  stopSequences?: string[]
+  seed?: number
+  maxRetries?: number
+  timeoutMs?: number
+  maxSteps?: number
 }
 
 function splitModel(model: string) {
@@ -90,8 +119,21 @@ function normalizeSettings(input: z.infer<typeof settingsSchema>): ModelSettings
     model: parsed.data,
     provider: parts.provider,
     modelId: parts.modelId,
+    profileId: input.profileId,
+    profileName: input.profileName,
     baseUrl: input.baseUrl?.replace(/\/+$/, '') || undefined,
     api: input.api,
+    temperature: input.temperature,
+    maxOutputTokens: input.maxOutputTokens,
+    topP: input.topP,
+    topK: input.topK,
+    presencePenalty: input.presencePenalty,
+    frequencyPenalty: input.frequencyPenalty,
+    stopSequences: input.stopSequences,
+    seed: input.seed,
+    maxRetries: input.maxRetries,
+    timeoutMs: input.timeoutMs,
+    maxSteps: input.maxSteps,
   }
 }
 
@@ -102,6 +144,24 @@ function modelConfig(settings: ModelSettings, apiKey: string) {
     url: settings.baseUrl,
     apiKey: apiKey || undefined,
     api: settings.api,
+  }
+}
+
+function runtimeOptions(settings: ModelSettings): AssistantRuntimeOptions {
+  return {
+    maxSteps: settings.maxSteps,
+    modelSettings: {
+      temperature: settings.temperature,
+      maxOutputTokens: settings.maxOutputTokens,
+      topP: settings.topP,
+      topK: settings.topK,
+      presencePenalty: settings.presencePenalty,
+      frequencyPenalty: settings.frequencyPenalty,
+      stopSequences: settings.stopSequences,
+      seed: settings.seed,
+      maxRetries: settings.maxRetries,
+      timeout: settings.timeoutMs ? { totalMs: settings.timeoutMs } : undefined,
+    },
   }
 }
 
@@ -129,7 +189,7 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
   const assistant = createAssistant(testModel ?? (() => {
     if (!canUseModel()) throw new Error('请先在助手页面配置模型和认证。')
     return modelConfig(settings, apiKey)
-  }))
+  }), () => runtimeOptions(settings))
 
   async function validateModel(candidate: ModelSettings, key: string) {
     if (!canUseModel(candidate, key)) throw new Error('请提供有效的模型、API 地址和 API 密钥。')
@@ -149,7 +209,6 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
         path: '/api/chat',
         agent: 'multi-awe-assistant',
         version: 'v7',
-        defaultOptions: { maxSteps: 6 },
         onError: () => '模型请求失败。请检查模型名称、API 密钥和网络。',
       })],
     },
@@ -190,7 +249,8 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
     if (!candidate.baseUrl && !credentialNames(candidate.model)) {
       return context.json({ error: '自定义供应商必须填写 API 地址。' }, 400)
     }
-    const sameEndpoint = settings.provider === candidate.provider && settings.baseUrl === candidate.baseUrl
+    const sameProfile = settings.profileId === candidate.profileId
+    const sameEndpoint = sameProfile && settings.provider === candidate.provider && settings.baseUrl === candidate.baseUrl
     const nextApiKey = input.data.apiKey ?? (sameEndpoint ? apiKey : '')
     try {
       await validateModel(candidate, nextApiKey)
