@@ -5,3 +5,7 @@ packages:
 allowBuilds:
   esbuild: true
   vue-demi: false
+
+minimumReleaseAgeExclude:
+  - '@ai-sdk/anthropic@4.0.107'
+  - '@ai-sdk/provider-utils@5.0.83'

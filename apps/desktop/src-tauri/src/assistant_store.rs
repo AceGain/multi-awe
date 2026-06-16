@@ -138,7 +138,7 @@ fn validate_profile(profile: &AssistantProfile) -> Result<(), String> {
         }
     }
     if let Some(api) = profile.api.as_deref()
-        && !matches!(api, "chat" | "responses")
+        && !matches!(api, "chat" | "responses" | "anthropic-messages")
     {
         return Err("接口协议无效。".into());
     }

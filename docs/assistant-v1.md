@@ -32,7 +32,7 @@ MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和�
 
 ## 本地运行
 
-在 Windows 上使用与目标安装包架构相同的 Node.js 22.13 或更新版本。运行 `pnpm install` 后，用 `pnpm desktop:dev` 启动桌面开发窗口。进入「助手」，填写供应商、模型和对应密钥。已登记供应商可以留空 API 地址，OpenAI 兼容的自定义供应商需要填写 API 地址并选择 Chat Completions 或 Responses 协议。未保存的密钥只保留在当次服务进程内，保存的配置密钥写入当前 Windows 用户的 Credential Manager。也可在启动桌面应用前设置 `MULTIAWE_ASSISTANT_MODEL` 和模型提供方的凭据环境变量。
+在 Windows 上使用与目标安装包架构相同的 Node.js 22.13 或更新版本。运行 `pnpm install` 后，用 `pnpm desktop:dev` 启动桌面开发窗口。进入「助手」，填写供应商、模型和对应密钥。已登记供应商可以留空 API 地址，OpenAI 兼容的自定义供应商需要填写 API 地址并选择 Chat Completions、Responses 或 Anthropic Messages 协议。未保存的密钥只保留在当次服务进程内，保存的配置密钥写入当前 Windows 用户的 Credential Manager。也可在启动桌面应用前设置 `MULTIAWE_ASSISTANT_MODEL` 和模型提供方的凭据环境变量。
 
 提交新的模型配置时，助手服务会先发送一次不带工具调用的最小验证请求。验证失败会保留当前可用配置。切换模型后，助手会提示继续当前会话或开启新会话。
 

@@ -248,3 +248,51 @@ test('advanced model settings reach the chat model', async () => {
   assert.deepEqual(observed.stopSequences, ['DONE'])
   assert.equal(observed.seed, 12)
 })
+
+test('custom providers use the Anthropic Messages endpoint', async () => {
+  const requests = []
+  const server = createServer((request, response) => {
+    let body = ''
+    request.setEncoding('utf8')
+    request.on('data', chunk => { body += chunk })
+    request.on('end', () => {
+      requests.push({ url: request.url, apiKey: request.headers['x-api-key'], version: request.headers['anthropic-version'], body: JSON.parse(body) })
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({
+        id: 'msg-multi-awe-test',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-test',
+        content: [{ type: 'text', text: 'OK' }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }))
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const baseUrl = `http://127.0.0.1:${address.port}/v1`
+  const customToken = randomUUID()
+  const customHeaders = { ...headers, Authorization: `Bearer ${customToken}` }
+  try {
+    const app = await createAssistantApp({ token: customToken })
+    const configured = await app.request('/api/assistant', {
+      method: 'POST', headers: customHeaders,
+      body: JSON.stringify({ provider: 'custom-anthropic', model: 'claude-test', baseUrl, api: 'anthropic-messages', apiKey: 'fixture' }),
+    })
+    assert.equal(configured.status, 200, await configured.clone().text())
+    assert.deepEqual(await configured.json(), {
+      model: 'custom-anthropic/claude-test', provider: 'custom-anthropic', modelId: 'claude-test', baseUrl,
+      api: 'anthropic-messages', configured: true,
+    })
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].url, '/v1/messages')
+    assert.equal(requests[0].apiKey, 'fixture')
+    assert.equal(requests[0].version, '2023-06-01')
+    assert.equal(requests[0].body.model, 'claude-test')
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})
