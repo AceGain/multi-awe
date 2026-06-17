@@ -2,12 +2,11 @@ use super::{ffi, installation, paths, process};
 use std::{collections::HashSet, mem::size_of, ptr::null_mut};
 use windows_sys::{
     Win32::{
-        Foundation::{HWND, RECT, S_FALSE, S_OK},
+        Foundation::HWND,
         System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
         UI::{
             Shell::{
-                NIF_GUID, NIF_STATE, NIM_MODIFY, NIS_HIDDEN, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
-                Shell_NotifyIconGetRect, Shell_NotifyIconW,
+                NIF_GUID, NIF_STATE, NIM_MODIFY, NIS_HIDDEN, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId},
         },
@@ -21,15 +20,6 @@ const TRAY_CLASSES: [&str; 2] = [
     "OwlElectron_NotifyIconHostWindow",
     "Electron_NotifyIconHostWindow",
 ];
-
-fn icon_location() -> i32 {
-    let id = NOTIFYICONIDENTIFIER {
-        cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
-        guidItem: CHATGPT_ICON,
-        ..Default::default()
-    };
-    unsafe { Shell_NotifyIconGetRect(&id, &mut RECT::default()) }
-}
 
 fn set_hidden(window: HWND, hidden: bool) -> bool {
     let data = NOTIFYICONDATAW {
@@ -50,71 +40,54 @@ fn owner(window: HWND) -> u32 {
     pid
 }
 
-fn should_hide_native(replacements: &HashSet<u32>, source_running: bool) -> bool {
-    !source_running && !replacements.is_empty()
+fn native_windows() -> Vec<(HWND, u32)> {
+    let Some(installation) = installation::detect() else {
+        return Vec::new();
+    };
+    let mut windows = Vec::new();
+    for class in TRAY_CLASSES {
+        let class = ffi::wide(class);
+        let mut window = null_mut();
+        loop {
+            window = unsafe { FindWindowExW(null_mut(), window, class.as_ptr(), std::ptr::null()) };
+            if window.is_null() {
+                break;
+            }
+            let pid = owner(window);
+            let process = ffi::OwnedHandle(unsafe {
+                ffi::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+            });
+            if process.0.is_null()
+                || !unsafe { process::image_path(process.0) }
+                    .is_some_and(|path| paths::same(&path, &installation.path))
+                || owner(window) != pid
+            {
+                continue;
+            }
+            windows.push((window, pid));
+        }
+    }
+    windows
+}
+
+fn should_hide_native(pid: u32, replacements: &HashSet<u32>, source_pids: &HashSet<u32>) -> bool {
+    replacements.contains(&pid) && !source_pids.contains(&pid)
 }
 
 #[derive(Default)]
-pub struct ChatGptTray {
-    hidden: Option<(usize, u32)>,
-}
+pub struct ChatGptTray;
 
 impl ChatGptTray {
-    /// Hide the shared icon once a clickable replacement exists for its owning instance.
-    pub fn update(&mut self, replacements: &HashSet<u32>, source_running: bool) {
-        if source_running {
-            self.restore();
-        }
-        if self
-            .hidden
-            .is_some_and(|(_, pid)| !replacements.contains(&pid))
-        {
-            self.restore();
-        }
-        if !should_hide_native(replacements, source_running) || icon_location() != S_OK {
-            return;
-        }
-        let Some(installation) = installation::detect() else {
-            return;
-        };
-        for class in TRAY_CLASSES {
-            let class = ffi::wide(class);
-            let mut window = null_mut();
-            loop {
-                window =
-                    unsafe { FindWindowExW(null_mut(), window, class.as_ptr(), std::ptr::null()) };
-                if window.is_null() {
-                    break;
-                }
-                let pid = owner(window);
-                if !replacements.contains(&pid) {
-                    continue;
-                }
-                let process = ffi::OwnedHandle(unsafe {
-                    ffi::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
-                });
-                if process.0.is_null()
-                    || !unsafe { process::image_path(process.0) }
-                        .is_some_and(|path| paths::same(&path, &installation.path))
-                    || owner(window) != pid
-                {
-                    continue;
-                }
-                // Explorer can report success for a window that attempted to register the
-                // same GUID. Check that the icon actually disappeared before storing it.
-                if set_hidden(window, true) && icon_location() == S_FALSE {
-                    self.hidden = Some((window as usize, pid));
-                    return;
-                }
-            }
+    /// Keep source icons visible and replace every isolated instance icon.
+    pub fn update(&mut self, replacements: &HashSet<u32>, source_pids: &HashSet<u32>) {
+        for (window, pid) in native_windows() {
+            set_hidden(window, should_hide_native(pid, replacements, source_pids));
         }
     }
 
     pub fn restore(&mut self) {
-        if let Some((window, pid)) = self.hidden.take()
-            && owner(window as HWND) == pid
-        {
-            set_hidden(window as HWND, false);
+        for (window, _) in native_windows() {
+            set_hidden(window, false);
         }
     }
 }
@@ -126,8 +99,10 @@ mod tests {
     #[test]
     fn source_instance_keeps_the_native_icon_visible() {
         let replacements = HashSet::from([42]);
-        assert!(!should_hide_native(&replacements, true));
-        assert!(should_hide_native(&replacements, false));
-        assert!(!should_hide_native(&HashSet::new(), false));
+        let source = HashSet::from([99]);
+        assert!(should_hide_native(42, &replacements, &HashSet::new()));
+        assert!(!should_hide_native(99, &replacements, &source));
+        assert!(!should_hide_native(7, &replacements, &source));
+        assert!(!should_hide_native(42, &HashSet::new(), &source));
     }
 }
