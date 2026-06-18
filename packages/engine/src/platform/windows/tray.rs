@@ -1,14 +1,22 @@
 use super::{ffi, installation, paths, process};
-use std::{collections::HashSet, mem::size_of, ptr::null_mut};
+use std::{
+    collections::HashSet,
+    mem::size_of,
+    ptr::null_mut,
+    time::{Duration, Instant},
+};
 use windows_sys::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, RECT, S_OK},
         System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
         UI::{
             Shell::{
-                NIF_GUID, NIF_STATE, NIM_MODIFY, NIS_HIDDEN, NOTIFYICONDATAW, Shell_NotifyIconW,
+                NIF_GUID, NIF_STATE, NIM_MODIFY, NIS_HIDDEN, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
+                Shell_NotifyIconGetRect, Shell_NotifyIconW,
             },
-            WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId},
+            WindowsAndMessaging::{
+                FindWindowExW, GetWindowThreadProcessId, PostMessageW, RegisterWindowMessageW,
+            },
         },
     },
     core::GUID,
@@ -20,18 +28,53 @@ const TRAY_CLASSES: [&str; 2] = [
     "OwlElectron_NotifyIconHostWindow",
     "Electron_NotifyIconHostWindow",
 ];
+const QUICK_SOURCE_RETRIES: u8 = 3;
+const SOURCE_RETRY_INTERVAL: Duration = Duration::from_secs(15);
 
-fn set_hidden(window: HWND, hidden: bool) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct TrayHost {
+    window: usize,
+    pid: u32,
+}
+
+impl TrayHost {
+    fn hwnd(self) -> HWND {
+        self.window as HWND
+    }
+
+    fn still_owned(self) -> bool {
+        owner(self.hwnd()) == self.pid
+    }
+
+    fn rebuild_icon(self) {
+        // Electron handles this message by re-adding its own image and click callback.
+        let message = unsafe { RegisterWindowMessageW(ffi::wide("TaskbarCreated").as_ptr()) };
+        if message != 0 && self.still_owned() {
+            unsafe { PostMessageW(self.hwnd(), message, 0, 0) };
+        }
+    }
+}
+
+fn icon_visible() -> bool {
+    let id = NOTIFYICONIDENTIFIER {
+        cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        guidItem: CHATGPT_ICON,
+        ..Default::default()
+    };
+    unsafe { Shell_NotifyIconGetRect(&id, &mut RECT::default()) == S_OK }
+}
+
+fn set_hidden(host: TrayHost, hidden: bool) -> bool {
     let data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: window,
+        hWnd: host.hwnd(),
         uFlags: NIF_GUID | NIF_STATE,
         dwState: if hidden { NIS_HIDDEN } else { 0 },
         dwStateMask: NIS_HIDDEN,
         guidItem: CHATGPT_ICON,
         ..Default::default()
     };
-    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 }
+    host.still_owned() && unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 }
 }
 
 fn owner(window: HWND) -> u32 {
@@ -40,7 +83,7 @@ fn owner(window: HWND) -> u32 {
     pid
 }
 
-fn native_windows() -> Vec<(HWND, u32)> {
+fn native_windows() -> Vec<TrayHost> {
     let Some(installation) = installation::detect() else {
         return Vec::new();
     };
@@ -64,30 +107,122 @@ fn native_windows() -> Vec<(HWND, u32)> {
             {
                 continue;
             }
-            windows.push((window, pid));
+            windows.push(TrayHost {
+                window: window as usize,
+                pid,
+            });
         }
     }
     windows
 }
 
-fn should_hide_native(pid: u32, replacements: &HashSet<u32>, source_pids: &HashSet<u32>) -> bool {
-    replacements.contains(&pid) && !source_pids.contains(&pid)
+#[derive(Default)]
+pub struct ChatGptTray {
+    hidden_hosts: Vec<TrayHost>,
+    source_host: Option<TrayHost>,
+    other_hosts: HashSet<TrayHost>,
+    source_attempts: u8,
+    source_retry_after: Option<Instant>,
 }
 
-#[derive(Default)]
-pub struct ChatGptTray;
-
 impl ChatGptTray {
-    /// Keep source icons visible and replace every isolated instance icon.
     pub fn update(&mut self, replacements: &HashSet<u32>, source_pids: &HashSet<u32>) {
-        for (window, pid) in native_windows() {
-            set_hidden(window, should_hide_native(pid, replacements, source_pids));
+        let hosts = native_windows();
+        if !source_pids.is_empty() {
+            // The GUID identifies one Explorer entry. A managed HWND still modifies that
+            // entry while the source is starting or owns it.
+            let had_hidden_hosts = !self.hidden_hosts.is_empty();
+            self.hidden_hosts.clear();
+            let source = hosts
+                .iter()
+                .copied()
+                .find(|host| Some(*host) == self.source_host && source_pids.contains(&host.pid))
+                .or_else(|| {
+                    hosts
+                        .iter()
+                        .copied()
+                        .find(|host| source_pids.contains(&host.pid))
+                });
+            if let Some(host) = source {
+                let other_hosts = hosts
+                    .into_iter()
+                    .filter(|host| !source_pids.contains(&host.pid))
+                    .collect();
+                if self.should_rebuild_source(
+                    host,
+                    other_hosts,
+                    !replacements.is_empty() || had_hidden_hosts,
+                    icon_visible(),
+                    Instant::now(),
+                ) {
+                    host.rebuild_icon();
+                }
+            } else {
+                self.source_host = None;
+                self.other_hosts.clear();
+            }
+            return;
+        }
+
+        self.source_host = None;
+        self.other_hosts.clear();
+        let Some(host) = hosts.first().copied() else {
+            self.hidden_hosts.clear();
+            return;
+        };
+        if hosts.iter().any(|host| !replacements.contains(&host.pid)) {
+            self.restore_hidden(&hosts);
+            return;
+        }
+        if icon_visible() {
+            if set_hidden(host, true) {
+                self.hidden_hosts = hosts;
+            }
+        } else if hosts.iter().any(|host| self.hidden_hosts.contains(host)) {
+            self.hidden_hosts = hosts;
+        }
+    }
+
+    fn should_rebuild_source(
+        &mut self,
+        host: TrayHost,
+        other_hosts: HashSet<TrayHost>,
+        mixed: bool,
+        visible: bool,
+        now: Instant,
+    ) -> bool {
+        let new_source = self.source_host.replace(host) != Some(host);
+        let other_hosts_changed = self.other_hosts != other_hosts;
+        self.other_hosts = other_hosts;
+        if new_source || other_hosts_changed || visible {
+            self.source_attempts = 0;
+            self.source_retry_after = None;
+        }
+
+        // A visible GUID alone cannot identify which running instance owns its callback.
+        let reclaim = other_hosts_changed || (new_source && mixed);
+        if reclaim || (!visible && self.source_retry_after.is_none_or(|retry| now >= retry)) {
+            self.source_attempts = (self.source_attempts + 1).min(QUICK_SOURCE_RETRIES);
+            if self.source_attempts == QUICK_SOURCE_RETRIES {
+                self.source_retry_after = Some(now + SOURCE_RETRY_INTERVAL);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn restore_hidden(&mut self, hosts: &[TrayHost]) {
+        let hidden_hosts = std::mem::take(&mut self.hidden_hosts);
+        if let Some(host) = hosts.first().copied()
+            && hosts.iter().all(|host| hidden_hosts.contains(host))
+        {
+            set_hidden(host, false);
         }
     }
 
     pub fn restore(&mut self) {
-        for (window, _) in native_windows() {
-            set_hidden(window, false);
+        if !self.hidden_hosts.is_empty() {
+            self.restore_hidden(&native_windows());
         }
     }
 }
@@ -97,12 +232,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn source_instance_keeps_the_native_icon_visible() {
-        let replacements = HashSet::from([42]);
-        let source = HashSet::from([99]);
-        assert!(should_hide_native(42, &replacements, &HashSet::new()));
-        assert!(!should_hide_native(99, &replacements, &source));
-        assert!(!should_hide_native(7, &replacements, &source));
-        assert!(!should_hide_native(42, &HashSet::new(), &source));
+    fn reclaims_the_shared_icon_when_the_source_joins_managed_instances() {
+        let mut tray = ChatGptTray::default();
+        let source = TrayHost {
+            window: 14,
+            pid: 99,
+        };
+
+        let isolated = TrayHost {
+            window: 15,
+            pid: 42,
+        };
+        let now = Instant::now();
+        let other_hosts = HashSet::from([isolated]);
+
+        assert!(tray.should_rebuild_source(source, other_hosts.clone(), true, true, now));
+        assert!(!tray.should_rebuild_source(source, other_hosts.clone(), true, true, now));
+
+        // A managed instance can remove the shared registration when it exits.
+        assert!(tray.should_rebuild_source(source, HashSet::new(), false, false, now));
+        assert!(!tray.should_rebuild_source(source, HashSet::new(), false, true, now));
+
+        // A managed instance can also claim the GUID between polls.
+        assert!(tray.should_rebuild_source(source, other_hosts, true, true, now));
+    }
+
+    #[test]
+    fn leaves_a_visible_source_only_icon_and_backs_off_recovery_attempts() {
+        let mut tray = ChatGptTray::default();
+        let source = TrayHost {
+            window: 14,
+            pid: 99,
+        };
+
+        let now = Instant::now();
+        assert!(!tray.should_rebuild_source(source, HashSet::new(), false, true, now));
+        for _ in 0..QUICK_SOURCE_RETRIES {
+            assert!(tray.should_rebuild_source(source, HashSet::new(), false, false, now));
+        }
+        assert!(!tray.should_rebuild_source(source, HashSet::new(), false, false, now));
+        let later = now + SOURCE_RETRY_INTERVAL;
+        assert!(tray.should_rebuild_source(source, HashSet::new(), false, false, later));
+        assert!(!tray.should_rebuild_source(source, HashSet::new(), false, false, later));
+        assert!(!tray.should_rebuild_source(source, HashSet::new(), false, true, later));
+        assert!(tray.should_rebuild_source(source, HashSet::new(), false, false, later));
     }
 }
