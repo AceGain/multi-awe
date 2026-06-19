@@ -81,7 +81,6 @@ MSIX 安装检测使用 Windows 包管理 API，包上下文启动通过 Windows
 
 ```sh
 pnpm dev
-pnpm desktop:dev
 pnpm typecheck
 pnpm build
 pnpm types:generate
