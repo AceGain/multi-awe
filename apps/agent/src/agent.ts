@@ -36,6 +36,10 @@ const multiAwe = createTool({
 
 export type AssistantRuntimeOptions = {
   maxSteps?: number
+  providerOptions?: {
+    openai?: { reasoningEffort: 'low' | 'medium' | 'high' }
+    anthropic?: { effort: 'low' | 'medium' | 'high'; thinking: { type: 'adaptive' } }
+  }
   modelSettings?: {
     temperature?: number
     maxOutputTokens?: number
@@ -64,7 +68,7 @@ export function createAssistant(
     defaultOptions: runtime
       ? () => {
         const options = runtime()
-        return { maxSteps: options.maxSteps, modelSettings: options.modelSettings }
+        return { maxSteps: options.maxSteps, modelSettings: options.modelSettings, providerOptions: options.providerOptions }
       }
       : undefined,
   })

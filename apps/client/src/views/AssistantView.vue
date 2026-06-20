@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowDownIcon, ArrowUpIcon, LoaderCircleIcon, MessageCircleIcon, PlusIcon, Settings2Icon, SquareIcon } from '@lucide/vue'
 import { getToolName, isToolUIPart } from 'ai'
+import { RouterLink } from 'vue-router'
 import AssistantActionCard from '@/components/assistant/AssistantActionCard.vue'
-import AssistantModelForm from '@/components/assistant/AssistantModelForm.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -19,13 +19,9 @@ import { useManagerStore } from '@/stores/manager'
 const assistant = useAssistantStore()
 const manager = useManagerStore()
 const scroll = ref<HTMLElement>()
-const modelForm = ref<HTMLElement>()
 const atEnd = ref(true)
-const configuring = ref(false)
 const newChatOpen = ref(false)
-const modelChange = ref<{ previousModel: string; model: string }>()
 const canRecover = computed(() => !!manager.error && (!manager.config || manager.errorCode === 'CONFIG_CORRUPT'))
-const showModelForm = computed(() => assistant.model && (!assistant.model.configured || configuring.value))
 
 function updateScroll() {
   const view = scroll.value
@@ -54,41 +50,19 @@ function startNewChat() {
   assistant.reset()
 }
 
-async function closeModelForm() {
-  configuring.value = false
-  await nextTick()
-  scrollToLatest()
-}
-
-function handleModelConfigured(change: { previousModel?: string; model: string }) {
-  if (!change.previousModel || change.previousModel === change.model) return
-  if (!assistant.messages.length && !assistant.localIds.length) return
-  modelChange.value = { previousModel: change.previousModel, model: change.model }
-}
-
 function continueModelChange() {
-  modelChange.value = undefined
-}
-
-function startModelChangeConversation() {
-  modelChange.value = undefined
-  assistant.reset()
+  assistant.modelChange = undefined
 }
 
 function handleKeydown(event: KeyboardEvent) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
   event.preventDefault()
-  if (!showModelForm.value) void send()
+  void send()
 }
 
 watch(() => [assistant.messages, ...Object.values(assistant.cards)], () => {
   if (atEnd.value) scrollToLatest()
 }, { flush: 'post' })
-watch(showModelForm, async visible => {
-  if (!visible) return
-  await nextTick()
-  modelForm.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-})
 onMounted(() => {
   void assistant.connect()
   scrollToLatest()
@@ -98,11 +72,10 @@ onMounted(() => {
 <template>
   <section class="flex min-h-0 flex-1 flex-col" aria-label="MultiAWE 助手对话">
     <div v-if="desktop" class="flex shrink-0 justify-end gap-1 border-b px-3 py-1.5">
-      <Button
-        variant="ghost" size="sm" :disabled="!assistant.model || assistant.busy"
-        :aria-expanded="!!showModelForm" @click="configuring = !configuring"
-      >
-        <Settings2Icon data-icon="inline-start" /> 模型
+      <Button as-child variant="ghost" size="sm">
+        <RouterLink :to="{ name: 'assistant-settings' }">
+          <Settings2Icon data-icon="inline-start" /> AI 供应商
+        </RouterLink>
       </Button>
       <Button
         variant="ghost" size="sm" :disabled="assistant.busy || (!assistant.messages.length && !assistant.localIds.length)"
@@ -145,19 +118,16 @@ onMounted(() => {
             <Button variant="outline" size="sm" @click="assistant.connect(true)">重新连接</Button>
           </AlertDescription>
         </Alert>
-        <div v-else-if="showModelForm && assistant.model" ref="modelForm">
-          <AssistantModelForm
-            :key="assistant.model.model" :model="assistant.model.model" :provider-id="assistant.model.providerId"
-            :model-id="assistant.model.modelId" :url="assistant.model.baseUrl" :api="assistant.model.api" :can-cancel="assistant.model.configured"
-            :profile-id="assistant.model.profileId" :profile-name="assistant.model.profileName"
-            :temperature="assistant.model.temperature" :max-output-tokens="assistant.model.maxOutputTokens"
-            :top-p="assistant.model.topP" :top-k="assistant.model.topK"
-            :presence-penalty="assistant.model.presencePenalty" :frequency-penalty="assistant.model.frequencyPenalty"
-            :stop-sequences="assistant.model.stopSequences" :seed="assistant.model.seed"
-            :timeout-ms="assistant.model.timeoutMs" :max-steps="assistant.model.maxSteps" :max-retries="assistant.model.maxRetries"
-            @close="closeModelForm" @configured="handleModelConfigured"
-          />
-        </div>
+        <Empty v-else-if="assistant.model && !assistant.model.configured" class="m-auto">
+          <EmptyHeader>
+            <EmptyMedia variant="icon"><Settings2Icon /></EmptyMedia>
+            <EmptyTitle>尚未配置 AI 供应商</EmptyTitle>
+            <EmptyDescription>配置供应商、模型和 API 密钥后，即可开始对话。</EmptyDescription>
+          </EmptyHeader>
+          <Button as-child size="sm">
+            <RouterLink :to="{ name: 'assistant-settings' }">配置 AI 供应商</RouterLink>
+          </Button>
+        </Empty>
         <Empty v-else-if="assistant.model?.configured && !assistant.messages.length && !assistant.localIds.length && !canRecover" class="m-auto">
           <EmptyHeader>
             <EmptyMedia variant="icon"><MessageCircleIcon /></EmptyMedia>
@@ -216,7 +186,7 @@ onMounted(() => {
             <InputGroupTextarea
               aria-label="发给助手的指令" class="max-h-40 min-h-12 resize-none"
               :placeholder="assistant.hasPendingAction ? '请先完成对话中的操作' : '发给助手的指令'"
-              :model-value="assistant.draft" :disabled="!assistant.model?.configured || !!showModelForm"
+              :model-value="assistant.draft" :disabled="!assistant.model?.configured"
               @update:model-value="(value: unknown) => { assistant.draft = String(value) }" @keydown="handleKeydown"
             />
             <InputGroupAddon align="inline-end" class="self-end">
@@ -226,7 +196,7 @@ onMounted(() => {
               ><SquareIcon /></InputGroupButton>
               <InputGroupButton
                 v-else type="submit" variant="default" size="icon-sm" aria-label="发送"
-                :disabled="!assistant.model?.configured || !!showModelForm || assistant.busy || !assistant.draft.trim()"
+                :disabled="!assistant.model?.configured || assistant.busy || !assistant.draft.trim()"
               ><ArrowUpIcon /></InputGroupButton>
             </InputGroupAddon>
           </InputGroup>
@@ -247,18 +217,18 @@ onMounted(() => {
       </AlertDialogContent>
     </AlertDialog>
 
-    <AlertDialog :open="!!modelChange" @update:open="value => { if (!value) continueModelChange() }">
+    <AlertDialog :open="!!assistant.modelChange" @update:open="value => { if (!value) continueModelChange() }">
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>模型已切换</AlertDialogTitle>
           <AlertDialogDescription>
-            已从 {{ modelChange?.previousModel }} 切换到 {{ modelChange?.model }}。
+            已从 {{ assistant.modelChange?.previousModel }} 切换到 {{ assistant.modelChange?.model }}。
             当前对话中的消息和操作结果会在继续发送时交给新模型。你可以保留当前对话，或开启新对话。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel @click="continueModelChange">继续当前对话</AlertDialogCancel>
-          <AlertDialogAction @click="startModelChangeConversation">开启新对话</AlertDialogAction>
+          <AlertDialogAction @click="assistant.reset()">开启新对话</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

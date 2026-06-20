@@ -32,13 +32,13 @@ MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和�
 
 ## 本地运行
 
-在 Windows 上使用与目标安装包架构相同的 Node.js 22.13 或更新版本。运行 `pnpm install` 后，用 `pnpm desktop:dev` 启动桌面开发窗口。进入「助手」，填写供应商、模型和对应密钥。已登记供应商可以留空 API 地址，OpenAI 兼容的自定义供应商需要填写 API 地址并选择 Chat Completions、Responses 或 Anthropic Messages 协议。未保存的密钥只保留在当次服务进程内，保存的配置密钥写入当前 Windows 用户的 Credential Manager。也可在启动桌面应用前设置 `MULTIAWE_ASSISTANT_MODEL` 和模型提供方的凭据环境变量。
+在 Windows 上使用与目标安装包架构相同的 Node.js 22.13 或更新版本。运行 `pnpm install` 后，用 `pnpm dev` 启动桌面开发窗口。打开「设置 → AI 供应商」，或从助手页工具栏进入，填写供应商和对应密钥。已登记供应商可以留空 API 地址，自定义供应商需要填写 API 地址并选择 Chat Completions、Responses 或 Messages 协议。助手通过供应商的 Models API 获取模型列表，也可以手动输入模型 ID。保存的配置密钥写入当前 Windows 用户的 Credential Manager。也可在启动桌面应用前设置 `MULTIAWE_ASSISTANT_MODEL` 和模型提供方的凭据环境变量。
 
-提交新的模型配置时，助手服务会先发送一次不带工具调用的最小验证请求。验证失败会保留当前可用配置。切换模型后，助手会提示继续当前会话或开启新会话。
+「测试连接」会发送一次不带工具调用的短请求，供检查模型、凭据和所选参数。测试期间保留当前使用的配置。用「保存并启用」提交改动。切换模型后，助手会提示继续当前会话或开启新会话。
 
-助手页支持保存多套供应商配置并快速切换。桌面版将供应商元数据保存到助手配置目录，将 API 密钥保存到 Windows Credential Manager。最近的聊天消息、工具结果和草稿会在本机恢复，模型设置支持温度、输出 Token、Top P、Top K、惩罚、停止序列、随机种子、超时、步骤和重试次数。
+「AI 供应商」仅编辑一份配置。旧版本保存过多份时，优先沿用上次启用的一份。桌面版将供应商元数据保存到助手配置目录。最近的聊天消息、工具结果和草稿会在本机恢复。模型设置提供输出 Token 上限，并针对可识别的 OpenAI Responses 和 Anthropic Messages 推理模型提供推理强度。超时、重试和最大工具步骤可在「助手运行设置」中调整。旧配置的采样参数可在编辑时清除后重新测试。
 
-`pnpm desktop:build` 将 Node.js 运行时和 Mastra 生产依赖打入 Windows 安装包。已安装的应用从助手页按需启动本机服务。开发时用 `pnpm --filter @multi-awe/agent test` 验证认证、消息流和客户端工具续接。
+`pnpm desktop:build` 将 Node.js 运行时和 Mastra 生产依赖打入 Windows 安装包。桌面应用在配置 AI 供应商或打开助手时按需启动本机服务。开发时用 `pnpm --filter @multi-awe/agent test` 验证认证、消息流和客户端工具续接。
 
 ## 对话与执行
 

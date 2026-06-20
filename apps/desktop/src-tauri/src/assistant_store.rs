@@ -26,6 +26,8 @@ pub(crate) struct AssistantProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u32>,
@@ -63,6 +65,7 @@ pub(crate) struct AssistantProfileInput {
     pub base_url: Option<String>,
     pub api: Option<String>,
     pub api_key: Option<String>,
+    pub reasoning_effort: Option<String>,
     pub temperature: Option<f32>,
     pub max_output_tokens: Option<u32>,
     pub top_p: Option<f32>,
@@ -141,6 +144,11 @@ fn validate_profile(profile: &AssistantProfile) -> Result<(), String> {
         && !matches!(api, "chat" | "responses" | "anthropic-messages")
     {
         return Err("接口协议无效。".into());
+    }
+    if let Some(effort) = profile.reasoning_effort.as_deref()
+        && !matches!(effort, "low" | "medium" | "high")
+    {
+        return Err("推理强度无效。".into());
     }
     if let Some(value) = profile.temperature
         && !(0.0..=2.0).contains(&value)
@@ -372,6 +380,7 @@ pub(crate) async fn save(
                 (!trimmed.is_empty()).then_some(trimmed)
             }),
             api: input.api,
+            reasoning_effort: input.reasoning_effort,
             temperature: input.temperature,
             max_output_tokens: input.max_output_tokens,
             top_p: input.top_p,

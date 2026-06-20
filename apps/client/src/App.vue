@@ -111,9 +111,10 @@ const currentProfile = computed(() =>
   manager.profiles.find((profile) => profile.id === route.params.id),
 )
 const assistantPage = computed(() => route.name === 'assistant')
+const settingsPage = computed(() => route.matched.some(record => record.name === 'settings'))
 const pageTitle = computed(
   () =>
-    ({ instances: '实例', assistant: '助手', settings: '设置' })[String(route.name)] ??
+    (settingsPage.value ? '设置' : ({ instances: '实例', assistant: '助手' })[String(route.name)]) ??
     currentProfile.value?.name ??
     '实例详情',
 )
@@ -145,7 +146,7 @@ const pageTitle = computed(
         :class="assistantPage ? 'flex overflow-hidden' : 'overflow-y-auto overscroll-contain [scrollbar-gutter:stable]'"
       >
         <div class="flex flex-col" :class="assistantPage ? 'min-w-0 flex-1' : 'gap-3 p-3'">
-          <RouterView v-if="assistantPage || !isDesktop || manager.config" />
+          <RouterView v-if="assistantPage || settingsPage || !isDesktop || manager.config" />
           <p
             v-else-if="manager.loading"
             class="py-20 text-center text-muted-foreground"
@@ -168,6 +169,6 @@ const pageTitle = computed(
         <span v-else-if="!isDesktop" class="hidden truncate sm:block">在桌面应用中使用本机管理功能</span>
       </footer>
     </SidebarInset>
-    <AppNotifications :inline-recovery="assistantPage" />
+    <AppNotifications :inline-recovery="assistantPage || route.name === 'assistant-settings'" />
   </SidebarProvider>
 </template>

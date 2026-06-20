@@ -101,6 +101,134 @@ test('assistant configuration is authenticated and scoped to the desktop origin'
   }
 })
 
+test('lists OpenAI-compatible models with the matching profile key and does not follow redirects', async () => {
+  const requests = []
+  const server = createServer((request, response) => {
+    requests.push({ url: request.url, method: request.method, authorization: request.headers.authorization })
+    if (request.url === '/redirect/v1/models') {
+      response.writeHead(302, { Location: '/target' })
+      response.end()
+      return
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ data: [
+      { id: 'team/text-model', name: 'Team Text' },
+      { id: 'invalid model' },
+      { id: 'team/text-model', name: 'Duplicate' },
+      { id: 'local-model' },
+    ] }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const origin = 'http://127.0.0.1:' + address.port
+  const baseUrl = origin + '/gateway/v1'
+  const profileId = randomUUID()
+  const app = await createAssistantApp({ token, testModel: probeModel })
+  const selection = { provider: 'custom', baseUrl, profileId }
+  const post = (body, requestHeaders = headers) => app.request('/api/assistant/models', {
+    method: 'POST', headers: requestHeaders, body: JSON.stringify(body),
+  })
+  try {
+    const active = await app.request('/api/assistant', {
+      method: 'POST', headers, body: JSON.stringify({ ...selection, model: 'local-model', apiKey: 'active-key' }),
+    })
+    assert.equal(active.status, 200, await active.clone().text())
+    assert.equal((await post(selection, { 'Content-Type': 'application/json' })).status, 401)
+    assert.equal((await post(selection, { ...headers, Origin: 'https://example.com' })).status, 403)
+    assert.equal((await post({ provider: 'unsupported' })).status, 400)
+    assert.equal(requests.length, 0)
+
+    const listed = await post({ ...selection, baseUrl: baseUrl + '/', api: 'responses' })
+    assert.equal(listed.status, 200, await listed.clone().text())
+    assert.deepEqual(await listed.json(), { models: [{ id: 'team/text-model', label: 'Team Text' }, { id: 'local-model' }] })
+    assert.deepEqual(requests[0], { url: '/gateway/v1/models', method: 'GET', authorization: 'Bearer active-key' })
+
+    const differentProfile = await post({ ...selection, profileId: randomUUID() })
+    assert.equal(differentProfile.status, 200)
+    assert.equal(requests[1].authorization, undefined)
+
+    const redirected = await post({ ...selection, baseUrl: origin + '/redirect/v1', apiKey: 'candidate-key' })
+    assert.equal(redirected.status, 502)
+    assert.deepEqual(await redirected.json(), { error: '无法连接供应商，请检查网络和 API 基础地址。' })
+    assert.deepEqual(requests[2], { url: '/redirect/v1/models', method: 'GET', authorization: 'Bearer candidate-key' })
+    assert.equal(requests.length, 3)
+    assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), await active.json())
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
+test('reports sanitized hints for provider catalog failures', async () => {
+  const server = createServer((request, response) => {
+    const [, status] = request.url.split('/')
+    response.writeHead(Number(status), { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ error: 'private-upstream-detail' }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  try {
+    const app = await createAssistantApp({ token, testModel: probeModel })
+    for (const [status, hint] of [
+      [401, /API 密钥和访问权限/],
+      [403, /API 密钥和访问权限/],
+      [404, /API 基础地址.+手动填写模型 ID/],
+      [429, /请求或额度限制/],
+      [503, /无法读取供应商的模型列表/],
+    ]) {
+      const result = await app.request('/api/assistant/models', {
+        method: 'POST', headers, body: JSON.stringify({
+          provider: 'custom', baseUrl: 'http://127.0.0.1:' + address.port + '/' + status, apiKey: 'catalog-key',
+        }),
+      })
+      assert.equal(result.status, 502)
+      const raw = await result.text()
+      assert.match(JSON.parse(raw).error, hint)
+      assert.doesNotMatch(raw, /private-upstream-detail|catalog-key/)
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
+test('lists Anthropic Messages models with API-key headers and cursor pagination', async () => {
+  const requests = []
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost')
+    requests.push({
+      path: url.pathname, limit: url.searchParams.get('limit'), cursor: url.searchParams.get('after_id'),
+      key: request.headers['x-api-key'], version: request.headers['anthropic-version'],
+      authorization: request.headers.authorization,
+    })
+    const firstPage = !url.searchParams.has('after_id')
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify(firstPage
+      ? { data: [{ id: 'claude-first', display_name: 'Claude First' }], has_more: true, last_id: 'claude-first' }
+      : { data: [{ id: 'claude-second', display_name: 'Claude Second' }], has_more: false, last_id: 'claude-second' }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  try {
+    const app = await createAssistantApp({ token, testModel: probeModel })
+    const result = await app.request('/api/assistant/models', {
+      method: 'POST', headers, body: JSON.stringify({
+        provider: 'custom-claude', api: 'anthropic-messages', baseUrl: 'http://127.0.0.1:' + address.port + '/v1', apiKey: 'catalog-key',
+      }),
+    })
+    assert.equal(result.status, 200, await result.clone().text())
+    assert.deepEqual(await result.json(), { models: [
+      { id: 'claude-first', label: 'Claude First' },
+      { id: 'claude-second', label: 'Claude Second' },
+    ] })
+    const request = { path: '/v1/models', limit: '100', key: 'catalog-key', version: '2023-06-01', authorization: undefined }
+    assert.deepEqual(requests, [{ ...request, cursor: null }, { ...request, cursor: 'claude-first' }])
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
 test('Mastra streams a client tool call and reads its result on the next request', async () => {
   const toolInput = { action: 'listInstances' }
   const usage = {
@@ -205,6 +333,68 @@ test('custom providers use the configured OpenAI-compatible endpoint', async () 
   }
 })
 
+test('Responses probes send reasoning effort and leave the active configuration and key in place', async () => {
+  const requests = []
+  const server = createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    requests.push({ url: request.url, authorization: request.headers.authorization, body })
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({
+      id: 'resp-test',
+      model: body.model,
+      status: 'completed',
+      output: [{ type: 'message', id: 'msg-test', role: 'assistant', content: [
+        { type: 'output_text', text: 'OK', annotations: [] },
+      ] }],
+      usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+    }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const baseUrl = `http://127.0.0.1:${address.port}/v1`
+  const profileId = randomUUID()
+  const settings = { profileId, provider: 'custom', model: 'gpt-6.1-sol', baseUrl, api: 'responses' }
+  const app = await createAssistantApp({ token })
+  const post = (path, body, requestHeaders = headers) => app.request(path, {
+    method: 'POST', headers: requestHeaders, body: JSON.stringify(body),
+  })
+  try {
+    const candidate = { ...settings, reasoningEffort: 'high', apiKey: 'candidate-key' }
+    const denied = await post('/api/assistant/test', candidate, { 'Content-Type': 'application/json' })
+    assert.equal(denied.status, 401)
+
+    const save = await post('/api/assistant', { ...settings, maxOutputTokens: 64, reasoningEffort: 'low', apiKey: 'active-key' })
+    assert.equal(save.status, 200, await save.clone().text())
+    const active = await save.json()
+    assert.equal(active.reasoningEffort, 'low')
+    assert.equal(requests[0].body.max_output_tokens, 64)
+    assert.deepEqual(requests[0].body.reasoning, { effort: 'low' })
+
+    const probe = await post('/api/assistant/test', candidate)
+    assert.equal(probe.status, 200, await probe.clone().text())
+    assert.deepEqual(await probe.json(), { ok: true })
+    assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), active)
+    assert.equal(requests[1].url, '/v1/responses')
+    assert.equal(requests[1].authorization, 'Bearer candidate-key')
+    assert.equal(requests[1].body.max_output_tokens, 128)
+    assert.deepEqual(requests[1].body.reasoning, { effort: 'high' })
+    assert.equal(requests[1].body.tools, undefined)
+
+    const withActiveKey = await post('/api/assistant/test', settings)
+    assert.equal(withActiveKey.status, 200, await withActiveKey.clone().text())
+    assert.equal(requests[2].authorization, 'Bearer active-key')
+    assert.equal(requests[2].body.reasoning, undefined)
+    const unsupported = await post('/api/assistant/test', { ...candidate, model: 'gpt-4o' })
+    assert.equal(unsupported.status, 400)
+    assert.equal(requests.length, 3)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
 test('advanced model settings reach the chat model', async () => {
   let observed
   const model = new MockLanguageModelV4({
@@ -247,9 +437,24 @@ test('advanced model settings reach the chat model', async () => {
   assert.equal(observed.frequencyPenalty, 0.1)
   assert.deepEqual(observed.stopSequences, ['DONE'])
   assert.equal(observed.seed, 12)
+
+  const reasoning = await app.request('/api/assistant', {
+    method: 'POST', headers: advancedHeaders, body: JSON.stringify({
+      provider: 'openai', model: 'gpt-6.1-sol', api: 'responses', reasoningEffort: 'medium',
+    }),
+  })
+  assert.equal(reasoning.status, 200, await reasoning.clone().text())
+  const reasoningChat = await app.request('/api/chat', {
+    method: 'POST', headers: advancedHeaders,
+    body: JSON.stringify({ messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] }),
+  })
+  assert.equal(reasoningChat.status, 200)
+  await reasoningChat.text()
+  assert.deepEqual(observed.providerOptions.openai, { reasoningEffort: 'medium' })
 })
 
 test('custom providers use the Anthropic Messages endpoint', async () => {
+  const modelId = 'claude-opus-4-8'
   const requests = []
   const server = createServer((request, response) => {
     let body = ''
@@ -262,7 +467,7 @@ test('custom providers use the Anthropic Messages endpoint', async () => {
         id: 'msg-multi-awe-test',
         type: 'message',
         role: 'assistant',
-        model: 'claude-test',
+        model: modelId,
         content: [{ type: 'text', text: 'OK' }],
         stop_reason: 'end_turn',
         stop_sequence: null,
@@ -280,18 +485,22 @@ test('custom providers use the Anthropic Messages endpoint', async () => {
     const app = await createAssistantApp({ token: customToken })
     const configured = await app.request('/api/assistant', {
       method: 'POST', headers: customHeaders,
-      body: JSON.stringify({ provider: 'custom-anthropic', model: 'claude-test', baseUrl, api: 'anthropic-messages', apiKey: 'fixture' }),
+      body: JSON.stringify({
+        provider: 'custom-anthropic', model: modelId, baseUrl, api: 'anthropic-messages', apiKey: 'fixture', reasoningEffort: 'medium',
+      }),
     })
     assert.equal(configured.status, 200, await configured.clone().text())
     assert.deepEqual(await configured.json(), {
-      model: 'custom-anthropic/claude-test', provider: 'custom-anthropic', modelId: 'claude-test', baseUrl,
-      api: 'anthropic-messages', configured: true,
+      model: `custom-anthropic/${modelId}`, provider: 'custom-anthropic', modelId, baseUrl,
+      api: 'anthropic-messages', reasoningEffort: 'medium', configured: true,
     })
     assert.equal(requests.length, 1)
     assert.equal(requests[0].url, '/v1/messages')
     assert.equal(requests[0].apiKey, 'fixture')
     assert.equal(requests[0].version, '2023-06-01')
-    assert.equal(requests[0].body.model, 'claude-test')
+    assert.equal(requests[0].body.model, modelId)
+    assert.deepEqual(requests[0].body.thinking, { type: 'adaptive' })
+    assert.deepEqual(requests[0].body.output_config, { effort: 'medium' })
   } finally {
     await new Promise(resolve => server.close(resolve))
   }
