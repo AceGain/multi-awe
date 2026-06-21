@@ -1,0 +1,232 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, TS)]
+pub struct ProxyConfig {
+    #[ts(type = "'system' | 'manual' | 'direct'")]
+    pub mode: String,
+    pub url: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileInput {
+    #[serde(default = "default_app")]
+    #[ts(type = "'chatgpt' | 'opencode'")]
+    pub app: String,
+    pub name: String,
+    pub note: String,
+    pub color: String,
+    #[ts(type = "'default' | 'managed' | 'imported'")]
+    pub source: String,
+    pub root: String,
+    pub proxy: ProxyConfig,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    pub created_at: String,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub input: ProfileInput,
+}
+impl std::ops::Deref for Profile {
+    type Target = ProfileInput;
+    fn deref(&self) -> &ProfileInput {
+        &self.input
+    }
+}
+impl std::ops::DerefMut for Profile {
+    fn deref_mut(&mut self) -> &mut ProfileInput {
+        &mut self.input
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub default_root: String,
+    pub default_proxy: ProxyConfig,
+    #[ts(type = "'tray' | 'exit'")]
+    pub close_behavior: String,
+    #[ts(type = "'auto' | 'light' | 'dark'")]
+    pub theme: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct Config {
+    pub version: u32,
+    pub revision: u32,
+    pub profiles: Vec<Profile>,
+    pub settings: Settings,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub parent_pid: u32,
+    pub created_at: String,
+    pub name: String,
+    pub profile_id: Option<String>,
+    #[ts(type = "'main' | 'codex' | 'child' | 'helper' | 'unassigned'")]
+    pub role: String,
+    pub memory: Option<f64>,
+    pub cpu_seconds: Option<f64>,
+    pub cpu: Option<f64>,
+    #[serde(default)]
+    pub disk: Option<f64>,
+    #[serde(default)]
+    pub network: Option<f64>,
+    pub visible: bool,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub command: String,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub executable: String,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub creation_ticks: u64,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeRecord {
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub requested_at: String,
+    #[serde(default)]
+    pub identities: Vec<Identity>,
+    #[serde(default)]
+    pub proxy: Option<String>,
+    #[serde(default)]
+    pub applied_proxy: Option<ProxyConfig>,
+    #[serde(default)]
+    pub appearance_owned: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    pub pid: u32,
+    pub created_at: String,
+    pub role: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileRuntime {
+    pub id: String,
+    #[ts(type = "'stopped' | 'starting' | 'running' | 'stopping' | 'error' | 'unknown'")]
+    pub state: String,
+    pub main_pid: Option<u32>,
+    pub visible: bool,
+    pub started_at: Option<String>,
+    pub proxy: Option<String>,
+    pub applied_proxy: Option<ProxyConfig>,
+    pub appearance_owned: bool,
+    pub appearance_error: Option<String>,
+    pub error: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub config_revision: u32,
+    pub sampled_at: String,
+    pub logical_processors: u32,
+    pub profiles: Vec<ProfileRuntime>,
+    pub processes: Vec<ProcessInfo>,
+    #[serde(default)]
+    pub io_sampling: IoSampling,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct IoSampling {
+    #[ts(type = "'starting' | 'ready' | 'permissionRequired' | 'error'")]
+    pub state: String,
+    pub message: Option<String>,
+}
+impl Default for IoSampling {
+    fn default() -> Self {
+        Self {
+            state: "starting".into(),
+            message: None,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct Installation {
+    pub version: String,
+    pub path: String,
+    pub family: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct Candidate {
+    pub name: String,
+    pub root: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    pub time: String,
+    pub profile_id: Option<String>,
+    pub action: String,
+    pub message: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    pub config: Config,
+    pub data_dir: String,
+    pub installation: Option<Installation>,
+    pub opencode_installation: Option<Installation>,
+    pub candidates: Vec<Candidate>,
+    pub logs: Vec<LogEntry>,
+}
+
+pub fn default_app() -> String {
+    "chatgpt".into()
+}
+
+pub fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+}
+
+#[cfg(test)]
+mod bindings {
+    use super::*;
+    #[test]
+    fn export_types() {
+        let declarations = [
+            ProxyConfig::decl(),
+            ProfileInput::decl(),
+            Profile::decl(),
+            Settings::decl(),
+            Config::decl(),
+            ProcessInfo::decl(),
+            ProfileRuntime::decl(),
+            Snapshot::decl(),
+            IoSampling::decl(),
+            Installation::decl(),
+            Candidate::decl(),
+            LogEntry::decl(),
+            Bootstrap::decl(),
+        ];
+        let output = format!(
+            "// Generated from packages/engine/src/models.rs. Do not edit.\n{}\n",
+            declarations
+                .into_iter()
+                .map(|s| format!("export {s}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../shared/src/generated/native.ts");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, output).unwrap();
+        crate::export_requests(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../shared/src/generated/requests.ts"),
+        )
+        .unwrap();
+    }
+}

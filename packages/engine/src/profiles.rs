@@ -1,0 +1,270 @@
+use crate::{
+    Engine,
+    error::{Error, Result, require},
+    models::*,
+    platform::windows::{icon, installation, launcher, process, window},
+    storage,
+};
+use serde_json::{Value, json};
+use std::path::Path;
+pub fn get<'a>(config: &'a Config, id: &str) -> Result<&'a Profile> {
+    config
+        .profiles
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| Error::new("实例不存在，可能已被移除。"))
+}
+pub fn save(
+    engine: &Engine,
+    config: &mut Config,
+    mut input: ProfileInput,
+    id: Option<&str>,
+) -> Result<Value> {
+    input.name = input.name.trim().into();
+    storage::validate_profile(&input)?;
+    require(
+        !config.profiles.iter().any(|p| {
+            Some(p.id.as_str()) != id && p.name.to_lowercase() == input.name.to_lowercase()
+        }),
+        "同名实例已经存在，请使用不同名称。",
+    )?;
+    let existing = id.map(|id| get(config, id)).transpose()?.cloned();
+    if let Some(old) = &existing {
+        require(
+            old.app == input.app && old.source == input.source && old.root == input.root,
+            "已有实例的应用类型、资料位置和来源不能直接修改。",
+        )?;
+    }
+    let id = existing
+        .as_ref()
+        .map(|p| p.id.clone())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    if existing.is_none() && input.source == "managed" && input.root.is_empty() {
+        input.root = Path::new(&config.settings.default_root)
+            .join(&id)
+            .to_string_lossy()
+            .into_owned();
+    }
+    if input.source == "default" {
+        require(
+            !config
+                .profiles
+                .iter()
+                .any(|p| p.app == input.app && p.source == "default" && p.id != id),
+            "系统默认实例已经接入。",
+        )?;
+        input.root.clear();
+        input.proxy = ProxyConfig {
+            mode: "system".into(),
+            url: String::new(),
+        };
+    }
+    let mut profile = Profile {
+        id,
+        created_at: existing
+            .as_ref()
+            .map(|p| p.created_at.clone())
+            .unwrap_or_else(now),
+        input,
+    };
+    if profile.source != "default" {
+        let resolved =
+            storage::validate_root(&profile, config, &engine.storage.data, existing.is_none())?;
+        if existing.is_none() {
+            profile.root = resolved.to_string_lossy().into_owned();
+        }
+        storage::initialize_app_root(
+            &profile.app,
+            Path::new(&profile.root),
+            existing.is_none() && profile.source == "managed",
+        )?;
+        if let Some(installation) = installation::for_app(&profile.app) {
+            icon::ensure(&engine.storage.data, &profile, &installation)?;
+        }
+    }
+    if let Some(index) = config.profiles.iter().position(|p| p.id == profile.id) {
+        config.profiles[index] = profile.clone();
+    } else {
+        config.profiles.push(profile.clone());
+    }
+    engine.storage.save(config)?;
+    Ok(json!({"config":config,"profile":profile}))
+}
+fn state(engine: &Engine, config: &Config, id: &str) -> Result<(Snapshot, ProfileRuntime)> {
+    get(config, id)?;
+    let snapshot = engine.sample(config)?;
+    let runtime = snapshot
+        .profiles
+        .iter()
+        .find(|p| p.id == id)
+        .cloned()
+        .ok_or_else(|| Error::new("无法读取实例状态。"))?;
+    Ok((snapshot, runtime))
+}
+pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
+    let (snapshot, runtime) = state(engine, config, id)?;
+    let pid = runtime
+        .main_pid
+        .ok_or_else(|| Error::new("实例没有可定位的主进程。"))?;
+    let main = snapshot.processes.iter().find(|p| p.pid == pid).unwrap();
+    require(alive(pid, &main.created_at), "实例进程已经变化，请刷新。")?;
+    require(
+        window::control(pid, false) > 0,
+        "实例仍在运行，但没有可定位的窗口。",
+    )?;
+    Ok(json!({"message":"已定位窗口。"}))
+}
+pub fn alive(pid: u32, created: &str) -> bool {
+    use crate::platform::windows::ffi::*;
+    unsafe {
+        let handle = OwnedHandle(OpenProcess(0x1000 | 0x100000, 0, pid));
+        !handle.0.is_null()
+            && WaitForSingleObject(handle.0, 0) == 258
+            && process::ticks(handle.0).is_some_and(|(ticks, _)| {
+                process::same_creation(&process::created_at(ticks), created)
+            })
+    }
+}
+pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
+    let (_, runtime) = state(engine, config, id)?;
+    if runtime.state == "running" {
+        return focus(engine, config, id);
+    }
+    require(
+        ["stopped", "error"].contains(&runtime.state.as_str()),
+        "实例启动中、停止中或存在残留进程，请先核实状态。",
+    )?;
+    let profile = get(config, id)?;
+    let installation = installation::for_app(&profile.app)
+        .ok_or_else(|| Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。"))?;
+    let proxy = if profile.source != "default" {
+        storage::validate_root(profile, config, &engine.storage.data, false)?;
+        storage::initialize_app_root(&profile.app, Path::new(&profile.root), false)?;
+        icon::ensure(&engine.storage.data, profile, &installation)?;
+        crate::proxy::resolve(&profile.proxy)?
+    } else {
+        None
+    };
+    let mut record = RuntimeRecord {
+        phase: "starting".into(),
+        requested_at: now(),
+        proxy,
+        applied_proxy: (profile.source != "default").then(|| profile.proxy.clone()),
+        appearance_owned: profile.source != "default",
+        ..Default::default()
+    };
+    engine.storage.write_runtime(id, &record)?;
+    let started = if profile.source == "default" {
+        if profile.app == "opencode" {
+            launcher::hidden(Path::new(&installation.path))
+                .spawn()
+                .map(|_| ())
+                .map_err(Error::from)
+        } else {
+            launcher::default_app(&installation)
+        }
+    } else {
+        if profile.app == "opencode" {
+            launcher::hidden(&engine.executable)
+                .args(["--package-launch", "--data-dir"])
+                .arg(&engine.storage.data)
+                .args(["--profile", id])
+                .spawn()
+                .map(|_| ())
+                .map_err(Error::from)
+        } else {
+            launcher::packaged(&installation, &engine.executable, &engine.storage.data, id)
+        }
+    };
+    if let Err(error) = started {
+        record.phase = "error".into();
+        record.error = Some(error.message.clone());
+        engine.storage.write_runtime(id, &record)?;
+        return Err(error);
+    }
+    Ok(json!({"message":"启动请求已提交。"}))
+}
+pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<Value> {
+    let (snapshot, _) = state(engine, config, id)?;
+    let mut apps = snapshot
+        .processes
+        .iter()
+        .filter(|p| p.profile_id.as_deref() == Some(id) && p.role != "helper")
+        .collect::<Vec<_>>();
+    if force {
+        apps.sort_by_key(|p| p.role != "main");
+        for process in apps {
+            process::terminate(process.pid, &process.created_at)?;
+        }
+        return Ok(json!({"message":"已结束对应实例进程。"}));
+    }
+    let mut count = 0;
+    for process in &apps {
+        if process.role == "main" && alive(process.pid, &process.created_at) {
+            count += window::control(process.pid, true);
+        }
+    }
+    require(
+        apps.is_empty() || count > 0,
+        "没有可正常关闭的窗口，可确认后使用强制结束。",
+    )?;
+    if !apps.is_empty() {
+        let mut record = engine.storage.runtime(id);
+        record.phase = "stopping".into();
+        engine.storage.write_runtime(id, &record)?;
+    }
+    Ok(json!({"message":"已请求关闭；仍在后台运行时可强制结束。"}))
+}
+pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
+    stop(engine, config, id, false)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    loop {
+        let (_, runtime) = state(engine, config, id)?;
+        if ["stopped", "error"].contains(&runtime.state.as_str()) {
+            return start(engine, config, id);
+        }
+        // OpenCode's service survives its desktop window. Replace the owned service
+        // after the main process exits when a restart was explicitly requested.
+        if get(config, id)?.app == "opencode" && runtime.main_pid.is_none() {
+            stop(engine, config, id, true)?;
+            continue;
+        }
+        require(
+            std::time::Instant::now() < deadline,
+            "实例仍在后台运行，请确认强制结束后再启动。",
+        )?;
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
+}
+pub fn appearance(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
+    engine.appearance.reset(id);
+    let (snapshot, runtime) = state(engine, config, id)?;
+    require(
+        runtime.appearance_owned && runtime.main_pid.is_some(),
+        "仅可重新应用由 MultiAWE 启动的独立实例外观。",
+    )?;
+    let main = snapshot
+        .processes
+        .iter()
+        .find(|p| Some(p.pid) == runtime.main_pid)
+        .unwrap();
+    if !snapshot
+        .processes
+        .iter()
+        .any(|p| p.profile_id.as_deref() == Some(id) && p.role == "helper")
+    {
+        // The fresh sample above already requested a replacement through the supervisor.
+        if let Some(error) = runtime.appearance_error {
+            return Err(Error::new(error));
+        }
+    } else {
+        launcher::appearance(
+            &engine.executable,
+            &engine.storage.data,
+            id,
+            main.pid,
+            &main.created_at,
+        )?;
+    }
+    Ok(json!({"message":"已重新提交窗口外观应用请求。"}))
+}
