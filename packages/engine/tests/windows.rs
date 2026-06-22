@@ -1,0 +1,688 @@
+use multi_awe_engine::{
+    Engine, Request,
+    models::*,
+    platform::windows::{launcher, paths, process},
+    storage,
+};
+use serde_json::{Value, json};
+use std::{
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+    time::Duration,
+};
+pub fn host() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_engine-test-host"))
+}
+fn draft(root: PathBuf) -> ProfileInput {
+    ProfileInput {
+        app: default_app(),
+        name: "Fixture B".into(),
+        note: String::new(),
+        color: "#be185d".into(),
+        source: "managed".into(),
+        root: root.to_string_lossy().into_owned(),
+        proxy: ProxyConfig {
+            mode: "direct".into(),
+            url: String::new(),
+        },
+    }
+}
+
+#[test]
+fn application_migration_and_isolated_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = Engine::new(temp.path().join("manager"), host()).unwrap();
+    let mut legacy = serde_json::to_value(draft(temp.path().join("legacy"))).unwrap();
+    legacy.as_object_mut().unwrap().remove("app");
+    let input: ProfileInput = serde_json::from_value(legacy).unwrap();
+    assert_eq!(input.app, "chatgpt");
+    let mut invalid = input.clone();
+    invalid.app = "unknown".into();
+    assert!(storage::validate_profile(&invalid).is_err());
+    for app in ["chatgpt", "opencode"] {
+        engine
+            .execute(Request::SaveProfile {
+                profile: ProfileInput {
+                    app: app.into(),
+                    name: format!("{app} default"),
+                    source: "default".into(),
+                    ..input.clone()
+                },
+                id: None,
+            })
+            .unwrap();
+    }
+    let root = temp.path().join("opencode");
+    let result = engine
+        .execute(Request::SaveProfile {
+            profile: ProfileInput {
+                app: "opencode".into(),
+                name: "OpenCode isolated".into(),
+                ..draft(root.clone())
+            },
+            id: None,
+        })
+        .unwrap();
+    assert!(root.join("desktop").is_dir());
+    assert!(root.join(".local/state").is_dir());
+    assert!(!root.join("codex-home").exists());
+    let mut profile: Profile = serde_json::from_value(result["profile"].clone()).unwrap();
+    profile.input.app = "chatgpt".into();
+    assert!(
+        engine
+            .execute(Request::SaveProfile {
+                profile: profile.input,
+                id: Some(profile.id)
+            })
+            .is_err()
+    );
+    // A ChatGPT-shaped directory cannot be imported as OpenCode data.
+    let imported = temp.path().join("wrong-app");
+    storage::initialize_root(&imported, false).unwrap();
+    assert!(
+        engine
+            .execute(Request::SaveProfile {
+                profile: ProfileInput {
+                    app: "opencode".into(),
+                    source: "imported".into(),
+                    ..draft(imported)
+                },
+                id: None,
+            })
+            .is_err()
+    );
+}
+#[test]
+fn config_paths_and_recovery() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = Engine::new(temp.path().join("manager"), host()).unwrap();
+    let mut profile = draft(temp.path().join("profiles/b"));
+    let saved = engine
+        .execute(Request::SaveProfile {
+            profile: profile.clone(),
+            id: None,
+        })
+        .unwrap();
+    profile.root = saved["profile"]["root"].as_str().unwrap().into();
+    let id = saved["profile"]["id"].as_str().unwrap();
+    assert!(temp.path().join("profiles/b/desktop-data").is_dir());
+    assert!(
+        engine
+            .execute(Request::SaveProfile {
+                profile: ProfileInput {
+                    name: "Duplicate".into(),
+                    ..profile.clone()
+                },
+                id: None
+            })
+            .is_err()
+    );
+    assert!(
+        engine
+            .execute(Request::SaveProfile {
+                profile: ProfileInput {
+                    name: "Nested".into(),
+                    root: temp
+                        .path()
+                        .join("profiles/b/nested")
+                        .to_string_lossy()
+                        .into_owned(),
+                    ..profile.clone()
+                },
+                id: None
+            })
+            .is_err()
+    );
+    let alias = temp.path().join("alias");
+    std::os::windows::fs::symlink_dir(temp.path().join("profiles/b"), &alias).unwrap();
+    assert!(
+        engine
+            .execute(Request::SaveProfile {
+                profile: ProfileInput {
+                    name: "Alias".into(),
+                    root: alias.to_string_lossy().into_owned(),
+                    ..profile.clone()
+                },
+                id: None
+            })
+            .is_err()
+    );
+    assert!(
+        engine
+            .execute(Request::SaveProfile {
+                profile: draft(temp.path().join("moved")),
+                id: Some(id.into())
+            })
+            .is_err()
+    );
+    engine
+        .execute(Request::SaveProfile {
+            profile: ProfileInput {
+                name: "Renamed".into(),
+                ..profile.clone()
+            },
+            id: Some(id.into()),
+        })
+        .unwrap();
+    let config_before = std::fs::read(engine.storage.data.join("config.json")).unwrap();
+    engine.execute(Request::Bootstrap).unwrap();
+    assert_eq!(
+        config_before,
+        std::fs::read(engine.storage.data.join("config.json")).unwrap()
+    );
+    std::fs::write(engine.storage.data.join("config.json"), "{bad").unwrap();
+    let error = engine.execute(Request::Bootstrap).unwrap_err();
+    assert_eq!(error.code, "CONFIG_CORRUPT");
+    assert!(error.backup_available);
+    let restored = engine.execute(Request::Restore).unwrap();
+    assert_eq!(restored["config"]["profiles"][0]["id"], id);
+    assert!(
+        std::fs::read_dir(&engine.storage.data)
+            .unwrap()
+            .flatten()
+            .any(|p| p
+                .file_name()
+                .to_string_lossy()
+                .starts_with("config.corrupt-"))
+    );
+    engine
+        .execute(Request::RemoveProfile { id: id.into() })
+        .unwrap();
+    assert!(temp.path().join("profiles/b/desktop-data").is_dir());
+    assert!(!paths::overlap(
+        &temp.path().join("b"),
+        &temp.path().join("bb")
+    ));
+    assert!(paths::same(
+        "C:\\Program Files\\ChatGPT\\app/ChatGPT.exe",
+        "c:\\Program Files\\ChatGPT\\app\\ChatGPT.exe"
+    ));
+    assert!(!paths::same(
+        "C:\\ChatGPT\\app\\ChatGPT.exe",
+        "C:\\Other\\ChatGPT.exe"
+    ));
+}
+#[test]
+fn proxy_and_id_validation() {
+    for url in [
+        "http://u:secret@localhost:7890",
+        "socks5://localhost:7890",
+        "http://localhost:7890/path",
+        "bad",
+    ] {
+        assert!(
+            multi_awe_engine::proxy::validate(&ProxyConfig {
+                mode: "manual".into(),
+                url: url.into()
+            })
+            .is_err()
+        );
+    }
+    assert!(
+        multi_awe_engine::proxy::validate(&ProxyConfig {
+            mode: "manual".into(),
+            url: "http://127.0.0.1:7890".into()
+        })
+        .is_ok()
+    );
+    assert!(!process::same_creation(
+        "2026-11-13T01:00:00Z",
+        "2026-11-13T01:00:01Z"
+    ));
+    let mut input = draft(PathBuf::from("C:\\Profiles"));
+    input.color = "#fff".into();
+    assert!(storage::validate_profile(&input).is_err());
+}
+#[test]
+fn process_ownership_and_termination() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = Engine::new(temp.path().join("manager"), host()).unwrap();
+    let mut profile = draft(temp.path().join("profiles/b"));
+    let value = engine
+        .execute(Request::SaveProfile {
+            profile: profile.clone(),
+            id: None,
+        })
+        .unwrap();
+    profile.root = value["profile"]["root"].as_str().unwrap().into();
+    let id = value["profile"]["id"].as_str().unwrap().to_string();
+    let fixtures = temp.path().join("fixtures");
+    std::fs::create_dir(&fixtures).unwrap();
+    for name in ["ChatGPT.exe", "codex.exe"] {
+        std::fs::copy(host(), fixtures.join(name)).unwrap();
+    }
+    let pidfile = temp.path().join("codex.pid");
+    let mut main = launcher::hidden(&fixtures.join("ChatGPT.exe"))
+        .arg(format!("--user-data-dir={}\\desktop-data", profile.root))
+        .arg(format!("--pid-file={}", pidfile.display()))
+        .spawn()
+        .unwrap();
+    let mut sentinel = launcher::hidden(&fixtures.join("codex.exe"))
+        .spawn()
+        .unwrap();
+    struct Cleanup(Vec<u32>);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            for pid in &self.0 {
+                if let Ok(items) = process::scan()
+                    && let Some(p) = items.iter().find(|p| p.pid == *pid)
+                {
+                    let _ = process::terminate(*pid, &p.created_at);
+                }
+            }
+        }
+    }
+    let mut cleanup = Cleanup(vec![main.id(), sentinel.id()]);
+    for _ in 0..30 {
+        if pidfile.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let child: u32 = std::fs::read_to_string(pidfile).unwrap().parse().unwrap();
+    cleanup.0.push(child);
+    let snapshot = engine.refresh().unwrap();
+    let own: Vec<_> = snapshot
+        .processes
+        .iter()
+        .filter(|p| p.profile_id.as_deref() == Some(&id))
+        .collect();
+    assert!(own.iter().any(|p| p.pid == main.id() && p.role == "main"));
+    assert!(own.iter().any(|p| p.pid == child && p.role == "codex"));
+    assert!(!own.iter().any(|p| p.pid == sentinel.id()));
+    assert!(
+        engine
+            .execute(Request::RemoveProfile { id: id.clone() })
+            .is_err()
+    );
+    let before = own
+        .iter()
+        .find(|p| p.pid == main.id())
+        .unwrap()
+        .created_at
+        .clone();
+    assert!(process::terminate(main.id(), "2026-01-01T00:00:00Z").is_err());
+    assert!(multi_awe_engine::profiles::alive(main.id(), &before));
+    // A headless fixture cannot close gracefully; restart must not silently force-kill it.
+    assert!(engine.execute(Request::Restart { id: id.clone() }).is_err());
+    assert!(multi_awe_engine::profiles::alive(main.id(), &before));
+    assert!(process::terminate(0, &before).is_err());
+    engine
+        .execute(Request::ForceStop { id: id.clone() })
+        .unwrap();
+    main.wait().unwrap();
+    assert!(sentinel.try_wait().unwrap().is_none());
+    assert!(!process::scan().unwrap().iter().any(|p| p.pid == child));
+    let after = engine.refresh().unwrap();
+    assert_eq!(after.profiles[0].state, "stopped");
+    engine.execute(Request::RemoveProfile { id }).unwrap();
+}
+
+#[test]
+fn termination_waits_for_exit_without_hiding_access_denied() {
+    use multi_awe_engine::platform::windows::ffi::{OwnedHandle, wide};
+    use std::{ffi::c_void, os::windows::io::AsRawHandle};
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text: *const u16,
+            revision: u32,
+            descriptor: *mut *mut c_void,
+            size: *mut u32,
+        ) -> i32;
+        fn SetKernelObjectSecurity(
+            handle: *mut c_void,
+            info: u32,
+            descriptor: *const c_void,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+    struct ChildGuard(std::process::Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let exe = temp.path().join("codex.exe");
+    std::fs::copy(host(), &exe).unwrap();
+    let gate = temp.path().join("exit-now");
+    let mut child = ChildGuard(
+        launcher::hidden(&exe)
+            .arg(format!("--exit-when={}", gate.display()))
+            .spawn()
+            .unwrap(),
+    );
+    let pid = child.0.id();
+    let created =
+        unsafe { process::created_at(process::ticks(child.0.as_raw_handle()).unwrap().0) };
+    // This DACL belongs only to the disposable fixture. Keep our original full-access child
+    // handle for cleanup, but deny new PROCESS_TERMINATE handles while permitting observation.
+    unsafe {
+        let mut descriptor = std::ptr::null_mut();
+        assert_ne!(
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide("D:(D;;0x1;;;WD)(A;;0x1ffffe;;;WD)").as_ptr(),
+                1,
+                &mut descriptor,
+                std::ptr::null_mut()
+            ),
+            0
+        );
+        let applied = SetKernelObjectSecurity(child.0.as_raw_handle(), 4, descriptor);
+        LocalFree(descriptor);
+        assert_ne!(applied, 0);
+        let query = OwnedHandle(multi_awe_engine::platform::windows::ffi::OpenProcess(
+            0x1000 | 0x100000,
+            0,
+            pid,
+        ));
+        assert!(!query.0.is_null());
+        let denied = OwnedHandle(multi_awe_engine::platform::windows::ffi::OpenProcess(
+            1, 0, pid,
+        ));
+        assert!(
+            denied.0.is_null(),
+            "fixture must deny termination permission"
+        );
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(5));
+    }
+    let error = process::terminate(pid, &created).unwrap_err();
+    assert!(
+        error.message.contains("os error 5"),
+        "genuine denial must remain an error: {error}"
+    );
+    assert!(
+        child.0.try_wait().unwrap().is_none(),
+        "permission error must not claim process exit"
+    );
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::write(gate, b"exit").unwrap();
+    });
+    process::terminate(pid, &created).expect("concurrent exit must resolve access-denied error");
+    release.join().unwrap();
+    assert!(
+        child.0.try_wait().unwrap().is_some(),
+        "success requires confirmed exit"
+    );
+    process::terminate(pid, &created).expect("already exited fixture is idempotent");
+}
+
+#[test]
+fn concurrent_termination_is_idempotent() {
+    use std::{
+        os::windows::io::AsRawHandle,
+        sync::{Arc, Barrier},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let exe = temp.path().join("codex.exe");
+    std::fs::copy(host(), &exe).unwrap();
+    for _ in 0..16 {
+        let mut child = launcher::hidden(&exe).spawn().unwrap();
+        let pid = child.id();
+        let created =
+            unsafe { process::created_at(process::ticks(child.as_raw_handle()).unwrap().0) };
+        let barrier = Arc::new(Barrier::new(3));
+        let callers: Vec<_> = (0..2)
+            .map(|_| {
+                let barrier = barrier.clone();
+                let created = created.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    process::terminate(pid, &created)
+                })
+            })
+            .collect();
+        barrier.wait();
+        let results: Vec<_> = callers.into_iter().map(|c| c.join().unwrap()).collect();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            results.iter().all(Result::is_ok),
+            "concurrent termination failed: {results:?}"
+        );
+    }
+}
+#[test]
+fn separate_process_protocol() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut child = Command::new(host())
+        .arg("--data-dir")
+        .arg(temp.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(json!({"action":"bootstrap"}).to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["data"]["config"]["version"], 1);
+}
+
+#[test]
+fn fresh_snapshot_failure_log_and_helper_path_guard() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = Engine::new(temp.path().join("manager"), host()).unwrap();
+    let first = engine.execute(Request::Snapshot).unwrap();
+    std::thread::sleep(Duration::from_millis(15));
+    let second = engine.execute(Request::Snapshot).unwrap();
+    assert_ne!(
+        first["sampledAt"], second["sampledAt"],
+        "manual refresh must sample again"
+    );
+    let id = uuid::Uuid::new_v4().to_string();
+    let error = engine
+        .execute(Request::RemoveProfile { id: id.clone() })
+        .unwrap_err();
+    let logs = multi_awe_engine::logging::read(&engine.storage.data);
+    assert!(logs.iter().any(|entry| entry.action == "removeProfile"
+        && entry.profile_id.as_deref() == Some(&id)
+        && entry.message == error.message));
+    assert!(
+        engine
+            .storage
+            .write_runtime("../../outside", &RuntimeRecord::default())
+            .is_err()
+    );
+    let args = vec![
+        "host".into(),
+        "--package-launch".into(),
+        "--data-dir".into(),
+        engine.storage.data.to_string_lossy().into_owned(),
+        "--profile".into(),
+        "../../outside".into(),
+    ];
+    assert!(multi_awe_engine::helpers::dispatch(&args).unwrap().is_err());
+    assert!(!temp.path().join("outside.json").exists());
+    // Importing and editing existing credentials must leave their bytes intact.
+    let root = temp.path().join("imported");
+    std::fs::create_dir_all(root.join("desktop-data")).unwrap();
+    std::fs::create_dir_all(root.join("codex-home")).unwrap();
+    let credential = root.join("codex-home/auth.json");
+    let settings = root.join("codex-home/config.toml");
+    std::fs::write(&credential, b"fixture credential marker").unwrap();
+    std::fs::write(&settings, b"fixture custom configuration\n").unwrap();
+    let input = ProfileInput {
+        source: "imported".into(),
+        ..draft(root)
+    };
+    let saved = engine
+        .execute(Request::SaveProfile {
+            profile: input.clone(),
+            id: None,
+        })
+        .unwrap();
+    let id = saved["profile"]["id"].as_str().unwrap().to_owned();
+    engine
+        .execute(Request::SaveProfile {
+            profile: ProfileInput {
+                name: "Edited".into(),
+                ..input
+            },
+            id: Some(id.clone()),
+        })
+        .unwrap();
+    engine.execute(Request::RemoveProfile { id }).unwrap();
+    assert_eq!(
+        std::fs::read(credential).unwrap(),
+        b"fixture credential marker"
+    );
+    assert_eq!(
+        std::fs::read(settings).unwrap(),
+        b"fixture custom configuration\n"
+    );
+    let root = temp.path().join("imported-without-config");
+    std::fs::create_dir_all(root.join("desktop-data")).unwrap();
+    std::fs::create_dir_all(root.join("codex-home")).unwrap();
+    let path = root.join("codex-home/config.toml");
+    engine
+        .execute(Request::SaveProfile {
+            profile: ProfileInput {
+                source: "imported".into(),
+                ..draft(root)
+            },
+            id: None,
+        })
+        .unwrap();
+    assert!(
+        !path.exists(),
+        "import must preserve the default credential store when config is absent"
+    );
+}
+
+#[test]
+fn imported_subdirectories_must_be_distinct() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("imported");
+    std::fs::create_dir_all(root.join("desktop-data")).unwrap();
+    std::os::windows::fs::symlink_dir(root.join("desktop-data"), root.join("codex-home")).unwrap();
+    let engine = Engine::new(temp.path().join("manager"), host()).unwrap();
+    assert!(
+        engine
+            .execute(Request::SaveProfile {
+                profile: ProfileInput {
+                    source: "imported".into(),
+                    ..draft(root)
+                },
+                id: None
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn owned_appearance_helper_recovers_without_restarting_the_instance() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixtures = temp.path().join("appearance-fixtures");
+    std::fs::create_dir(&fixtures).unwrap();
+    for name in ["ChatGPT.exe", "codex.exe"] {
+        std::fs::copy(host(), fixtures.join(name)).unwrap();
+    }
+    let data = temp.path().join("manager");
+    let engine = Engine::new(data.clone(), host()).unwrap();
+    let value = engine
+        .execute(Request::SaveProfile {
+            profile: draft(temp.path().join("profile")),
+            id: None,
+        })
+        .unwrap();
+    let id = value["profile"]["id"].as_str().unwrap().to_string();
+    let root = value["profile"]["root"].as_str().unwrap();
+    struct Cleanup {
+        fixtures: PathBuf,
+        id: String,
+    }
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            for p in process::scan().unwrap_or_default() {
+                let fixture = ["ChatGPT.exe", "codex.exe"].iter().any(|name| {
+                    paths::same(&p.executable, &self.fixtures.join(name).to_string_lossy())
+                });
+                let helper = paths::same(&p.executable, &host().to_string_lossy())
+                    && p.command.contains("--appearance-helper")
+                    && multi_awe_engine::parse_windows_args(&p.command)
+                        .windows(2)
+                        .any(|a| a == ["--profile", self.id.as_str()]);
+                if fixture || helper {
+                    let _ = process::terminate(p.pid, &p.created_at);
+                }
+            }
+        }
+    }
+    let _cleanup = Cleanup {
+        fixtures: fixtures.clone(),
+        id: id.clone(),
+    };
+    let mut main = launcher::hidden(&fixtures.join("ChatGPT.exe"))
+        .arg(format!("--user-data-dir={root}\\desktop-data"))
+        .spawn()
+        .unwrap();
+    let snapshot = engine.refresh().unwrap();
+    assert_eq!(snapshot.profiles[0].main_pid, Some(main.id()));
+    assert!(
+        !snapshot
+            .processes
+            .iter()
+            .any(|p| p.profile_id.as_deref() == Some(&id) && p.role == "helper"),
+        "Observed instances must not be taken over"
+    );
+    let mut record = engine.storage.runtime(&id);
+    record.appearance_owned = true;
+    engine.storage.write_runtime(&id, &record).unwrap();
+    let starting = engine.refresh().unwrap();
+    assert!(
+        starting.profiles[0].appearance_error.is_none(),
+        "Do not report a missing helper while it is starting"
+    );
+    let find_helper = |engine: &Engine| {
+        for _ in 0..50 {
+            let snapshot = engine.refresh().unwrap();
+            assert_eq!(snapshot.profiles[0].main_pid, Some(main.id()));
+            if let Some(helper) = snapshot
+                .processes
+                .iter()
+                .find(|p| p.profile_id.as_deref() == Some(&id) && p.role == "helper")
+            {
+                return helper.clone();
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("Appearance helper did not recover");
+    };
+    let first = find_helper(&engine);
+    for _ in 0..3 {
+        let snapshot = engine.refresh().unwrap();
+        assert_eq!(
+            snapshot
+                .processes
+                .iter()
+                .filter(|p| p.profile_id.as_deref() == Some(&id) && p.role == "helper")
+                .count(),
+            1
+        );
+    }
+    process::terminate(first.pid, &first.created_at).unwrap();
+    let second = find_helper(&engine);
+    assert_ne!(first.pid, second.pid);
+    process::terminate(second.pid, &second.created_at).unwrap();
+    drop(engine);
+    let reopened = Engine::new(data, host()).unwrap();
+    let third = find_helper(&reopened);
+    assert_ne!(second.pid, third.pid);
+    assert!(
+        main.try_wait().unwrap().is_none(),
+        "Recovery must not restart or stop the instance"
+    );
+}
