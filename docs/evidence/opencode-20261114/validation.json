@@ -1,0 +1,15 @@
+{
+  "backendAttribution": true,
+  "desktopConnectedToOwnBackend": true,
+  "duplicateStartFocused": true,
+  "existingProcessesPreserved": true,
+  "installation": "2.2.6",
+  "managerConfigPreserved": true,
+  "restartActionPassed": true,
+  "restartPreservesData": true,
+  "separateBackendEndpoints": true,
+  "stableWindowIdentity": true,
+  "stopDoesNotAffectOtherInstance": true,
+  "twoVisibleInstances": true,
+  "xdgIsolation": true
+}
