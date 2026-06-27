@@ -79,13 +79,15 @@ impl RemoteCollector {
         let parameters = super::super::ffi::wide(format!(
             "--io-sampling-helper --parent-pid {pid} --pipe-id {id}"
         ));
-        let mut execute = SHELLEXECUTEINFOW::default();
-        execute.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-        execute.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-        execute.lpVerb = verb.as_ptr();
-        execute.lpFile = executable.as_ptr();
-        execute.lpParameters = parameters.as_ptr();
-        execute.nShow = 0;
+        let mut execute = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            lpVerb: verb.as_ptr(),
+            lpFile: executable.as_ptr(),
+            lpParameters: parameters.as_ptr(),
+            nShow: 0,
+            ..Default::default()
+        };
         if unsafe { ShellExecuteExW(&mut execute) } == 0 {
             let reason = std::io::Error::last_os_error();
             return Err(Error::new(if reason.raw_os_error() == Some(1223) {
