@@ -308,6 +308,19 @@ fn process_ownership_and_termination() {
     assert!(engine.execute(Request::Restart { id: id.clone() }).is_err());
     assert!(multi_awe_engine::profiles::alive(main.id(), &before));
     assert!(process::terminate(0, &before).is_err());
+    let mut record = engine.storage.runtime(&id);
+    record.phase = "stopping".into();
+    record.requested_at = "2020-01-01T00:00:00Z".into();
+    engine.storage.write_runtime(&id, &record).unwrap();
+    let timed_out = engine.refresh().unwrap();
+    assert_eq!(timed_out.profiles[0].state, "running");
+    assert!(
+        timed_out.profiles[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("停止超时")
+    );
     engine.execute(Request::Stop { id: id.clone() }).unwrap();
     main.wait().unwrap();
     assert!(sentinel.try_wait().unwrap().is_none());
