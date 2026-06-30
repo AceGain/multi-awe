@@ -1,5 +1,8 @@
 use super::ffi::*;
-use crate::error::{Result, require};
+use crate::{
+    error::{Result, require},
+    models::Profile,
+};
 use std::{
     collections::{HashMap, HashSet},
     ffi::c_void,
@@ -194,8 +197,30 @@ pub fn app_id(pid: u32) -> Result<String> {
 #[derive(Default)]
 pub struct Appearance {
     icons: HashMap<(PathBuf, i32), usize>,
-    prefixes: HashMap<usize, String>,
+    names: HashMap<usize, String>,
 }
+
+fn labeled_title(current: &str, name: &str, previous: Option<&str>, chatgpt: bool) -> String {
+    let prefix = format!("[{name}] ");
+    let previous_prefix = previous.map(|previous| format!("[{previous}] "));
+    let mut title = current;
+    while let Some(rest) = title.strip_prefix(&prefix).or_else(|| {
+        previous_prefix
+            .as_deref()
+            .and_then(|previous| title.strip_prefix(previous))
+    }) {
+        title = rest;
+    }
+    if chatgpt
+        && (title.trim().eq_ignore_ascii_case("ChatGPT")
+            || title == name
+            || previous == Some(title))
+    {
+        return name.to_owned();
+    }
+    format!("{prefix}{title}")
+}
+
 impl Drop for Appearance {
     fn drop(&mut self) {
         for icon in self.icons.values() {
@@ -225,39 +250,43 @@ impl Appearance {
         self.icons.insert(key, icon as usize);
         Ok(icon as usize)
     }
-    pub fn apply(
-        &mut self,
-        pid: u32,
-        profile_id: &str,
-        name: &str,
-        icon: &Path,
-        exe: &Path,
-    ) -> Result<()> {
+    pub fn apply(&mut self, pid: u32, profile: &Profile, icon: &Path, exe: &Path) -> Result<()> {
         let _com = Apartment::new()?;
+        let profile_id = &profile.id;
+        let name = &profile.name;
+        let id = format!("{}.{profile_id}", crate::identity::TASKBAR_ID_PREFIX);
+        let resource = format!("{},0", icon.display());
+        let relaunch = format!("\"{}\" --profile {profile_id}", exe.display());
         for (window, p, current) in windows() {
             if p != pid {
                 continue;
             }
             unsafe {
                 let hwnd = window as Handle;
-                let prefix = format!("[{name}] ");
-                let clean = self
-                    .prefixes
-                    .get(&window)
-                    .and_then(|old| current.strip_prefix(old))
-                    .unwrap_or(&current);
-                let clean = clean.strip_prefix(&prefix).unwrap_or(clean);
-                let title = wide(format!("{prefix}{clean}"));
-                let mut result = 0;
-                SendMessageTimeoutW(hwnd, 0x0c, 0, title.as_ptr() as isize, 2, 500, &mut result);
-                self.prefixes.insert(window, prefix);
                 let store = property_store(hwnd)?;
-                let id = format!("{}.{profile_id}", crate::identity::TASKBAR_ID_PREFIX);
-                let resource = format!("{},0", icon.display());
-                let relaunch = format!("\"{}\" --profile {profile_id}", exe.display());
-                let changed = get(&store, 5)? != id
+                let current_id = get(&store, 5)?;
+                let current_name = get(&store, 4)?;
+                let previous = self.names.get(&window).map(String::as_str).or_else(|| {
+                    (current_id == id && !current_name.is_empty()).then_some(current_name.as_str())
+                });
+                let title = labeled_title(&current, name, previous, profile.app == "chatgpt");
+                let mut result = 0;
+                if title == current
+                    || SendMessageTimeoutW(
+                        hwnd,
+                        0x0c,
+                        0,
+                        wide(title).as_ptr() as isize,
+                        2,
+                        500,
+                        &mut result,
+                    ) != 0
+                {
+                    self.names.insert(window, name.clone());
+                }
+                let changed = current_id != id
                     || get(&store, 3)? != resource
-                    || get(&store, 4)? != name
+                    || current_name != *name
                     || get(&store, 2)? != relaunch;
                 if changed {
                     set_app_id(&store, 2, &relaunch)?;
@@ -298,5 +327,47 @@ impl Appearance {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::labeled_title;
+
+    #[test]
+    fn chatgpt_default_title_displays_the_instance_name() {
+        for title in ["ChatGPT", "[ChatGPT C] ChatGPT", "ChatGPT C"] {
+            assert_eq!(labeled_title(title, "ChatGPT C", None, true), "ChatGPT C");
+        }
+        assert_eq!(
+            labeled_title(
+                "[ChatGPT C] [ChatGPT C] ChatGPT",
+                "工作账号",
+                Some("ChatGPT C"),
+                true
+            ),
+            "工作账号",
+        );
+        assert_eq!(
+            labeled_title("ChatGPT C", "工作账号", Some("ChatGPT C"), true),
+            "工作账号"
+        );
+    }
+
+    #[test]
+    fn named_windows_keep_their_subject_after_renaming() {
+        assert_eq!(
+            labeled_title(
+                "[ChatGPT C] [草稿] 研究计划",
+                "工作账号",
+                Some("ChatGPT C"),
+                true
+            ),
+            "[工作账号] [草稿] 研究计划",
+        );
+        assert_eq!(
+            labeled_title("OpenCode", "OpenCode B", None, false),
+            "[OpenCode B] OpenCode"
+        );
     }
 }

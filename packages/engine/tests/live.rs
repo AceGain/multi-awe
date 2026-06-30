@@ -161,11 +161,17 @@ fn real_msix_launch_and_preservation() {
         })
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(12);
-    while !window::title(pid)
-        .unwrap_or_default()
-        .starts_with("[Rust Live Renamed] ")
-    {
-        assert!(Instant::now() < deadline);
+    loop {
+        let title = window::title(pid).unwrap_or_default();
+        if title == "Rust Live Renamed"
+            || (title.starts_with("[Rust Live Renamed] ") && title != "[Rust Live Renamed] ChatGPT")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "unexpected window title: {title}"
+        );
         std::thread::sleep(Duration::from_millis(300));
     }
     assert_eq!(window::app_id(pid).unwrap(), format!("Local.MultiGPT.{id}"));
