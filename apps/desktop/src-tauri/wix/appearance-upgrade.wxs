@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Fragment>
+        <FeatureGroup Id="AppearanceUpgradeActions" />
+        <!-- The installed executable may still be the previous version. Run the upgrade
+             actions from the copy embedded in the MSI, outside the installation directory. -->
+        <Binary Id="AppearanceUpgradeBinary" SourceFile="$(var.SourceDir)" />
+        <CustomAction Id="PauseAppearanceHelpers" BinaryKey="AppearanceUpgradeBinary"
+            ExeCommand='--appearance-upgrade-prepare "[AppDataFolder]com.acegain.multigpt" "[WIX_UPGRADE_DETECTED]" "[INSTALLDIR]\multi-awe.exe" "[CLIENTPROCESSID]"'
+            Execute="immediate" Return="ignore" />
+        <CustomAction Id="RestoreAppearanceHelpers" BinaryKey="AppearanceUpgradeBinary"
+            ExeCommand='--appearance-upgrade-finish "[AppDataFolder]com.acegain.multigpt"'
+            Execute="immediate" Return="ignore" />
+        <InstallExecuteSequence>
+            <Custom Action="PauseAppearanceHelpers" Before="InstallValidate">WIX_UPGRADE_DETECTED AND NOT Installed AND NOT REMOVE</Custom>
+            <Custom Action="RestoreAppearanceHelpers" Before="LaunchApplication">WIX_UPGRADE_DETECTED AND NOT Installed AND NOT REMOVE</Custom>
+        </InstallExecuteSequence>
+    </Fragment>
+</Wix>
