@@ -30,10 +30,12 @@ const listeners: UnlistenFn[] = []
 let ready = false
 const queued: string[][] = []
 watch(
-  () => manager.profiles.map(({ id, name }) => ({ id, name })),
-  (profiles) => {
+  () => JSON.stringify(manager.profiles.map(({ id, name, color, app }) => [
+    id, name, color, app, manager.runtime(id)?.mainPid != null,
+  ])),
+  () => {
     if (isDesktop)
-      void invoke('set_tray_profiles', { profiles }).catch((reason) => manager.report(reason))
+      void invoke('set_tray_profiles').catch((reason) => manager.report(reason))
   },
 )
 async function launch(args: string[]) {
