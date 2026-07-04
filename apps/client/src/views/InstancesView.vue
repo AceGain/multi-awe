@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { BoxesIcon, FolderInputIcon, PlusIcon, RefreshCwIcon, UploadIcon } from '@lucide/vue'
+import { BoxesIcon, FolderInputIcon, PlusIcon, RefreshCwIcon } from '@lucide/vue'
 import { formatBytes, proxyLabels, type Profile, type ProfileInput } from '@multi-awe/shared'
 import { useManagerStore } from '@/stores/manager'
 import { desktop } from '@/services/native'
@@ -28,14 +28,12 @@ import {
 } from '@/components/ui/table'
 import ProfileIcon from '@/components/ProfileIcon.vue'
 import ProfileEditor from '@/components/ProfileEditor.vue'
-import LoginMigrationDialog from '@/components/LoginMigrationDialog.vue'
 import InstanceActions from '@/components/InstanceActions.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 const manager = useManagerStore()
 const router = useRouter()
 const isDesktop = desktop
 const importing = ref(false)
-const importingLogin = ref(false)
 const editor = ref<{
   profile?: Profile
   source?: ProfileInput['source']
@@ -110,14 +108,6 @@ onUnmounted(() => toast.dismiss('installation-missing'))
           </Button>
         </TooltipTrigger>
         <TooltipContent>接入已有资料</TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger as-child>
-          <Button size="sm" variant="outline" class="workspace-action" aria-label="导入登录状态" :disabled="!isDesktop || !manager.config" @click="importingLogin = true">
-            <UploadIcon data-icon="inline-start" /><span class="action-label">导入登录状态</span>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>导入登录状态</TooltipContent>
       </Tooltip>
     </Teleport>
     <Empty v-if="!manager.profiles.length" class="min-h-64 border">
@@ -225,7 +215,11 @@ onUnmounted(() => toast.dismiss('installation-missing'))
         <AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-    <ProfileEditor v-if="editor" v-bind="editor" @close="editor = undefined" />
-    <LoginMigrationDialog v-if="importingLogin" @close="importingLogin = false" @imported="id => router.push(`/instances/${id}`)" />
+    <ProfileEditor
+      v-if="editor"
+      v-bind="editor"
+      @close="editor = undefined"
+      @imported="id => router.push(`/instances/${id}`)"
+    />
   </section>
 </template>

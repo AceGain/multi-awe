@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { cn } from 'cn'
 import { toast } from 'vue-sonner'
 import { useForm } from '@tanstack/vue-form'
 import { ProfileInputSchema, type Profile, type ProfileInput } from '@multi-awe/shared'
@@ -17,6 +18,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '
 import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import InstanceImportForm from '@/components/InstanceImportForm.vue'
 import ProxyFields from '@/components/ProxyFields.vue'
 import FieldHelp from '@/components/FieldHelp.vue'
 import { useManagerStore } from '@/stores/manager'
@@ -28,9 +30,14 @@ const props = defineProps<{
   initialRoot?: string
   initialName?: string
 }>()
-const emit = defineEmits<{ close: []; saved: [id: string] }>()
+const emit = defineEmits<{ close: []; saved: [id: string]; imported: [id: string] }>()
 const manager = useManagerStore()
 const launchAfter = ref(!props.profile)
+type EditorSource = ProfileInput['source'] | 'migration'
+const editorSource = ref<EditorSource>(props.profile?.source ?? props.source ?? 'managed')
+const importing = computed(() => editorSource.value === 'migration')
+const importBusy = ref(false)
+const busy = computed(() => importBusy.value || manager.busy.saveProfile)
 const defaults: ProfileInput = props.profile
   ? structuredClone(JSON.parse(JSON.stringify(props.profile)))
   : {
@@ -69,6 +76,18 @@ const rootHelp = computed(() => props.profile
     ? '留空将自动建立独立目录；选择自定义目录时，该目录必须为空。'
     : '直接使用所选资料目录，并保留已有登录资料。',
 )
+function selectSource(value: unknown) {
+  if (!value) return
+  editorSource.value = value as EditorSource
+  if (editorSource.value !== 'migration') form.setFieldValue('source', editorSource.value)
+}
+function imported(id: string) {
+  emit('imported', id)
+  emit('close')
+}
+function close() {
+  if (!busy.value) emit('close')
+}
 async function browse() {
   try {
     const path = await chooseDirectory()
@@ -80,19 +99,43 @@ async function browse() {
 </script>
 
 <template>
-  <Dialog
-    :open="true"
-    @update:open="
-      (value) => {
-        if (!value) emit('close')
-      }
-    "
-  >
-    <DialogContent :aria-describedby="undefined" class="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+  <Dialog :open="true" @update:open="value => { if (!value) close() }">
+    <DialogContent
+      :aria-describedby="undefined"
+      :show-close-button="!busy"
+      :class="cn('max-h-[90vh] overflow-y-auto sm:max-w-xl', importing && 'gap-4')"
+      @escape-key-down="event => { if (busy) event.preventDefault() }"
+      @interact-outside="event => { if (busy) event.preventDefault() }"
+    >
       <DialogHeader>
         <DialogTitle>{{ profile ? '编辑实例' : '添加实例' }}</DialogTitle>
       </DialogHeader>
-      <form id="profile-form" @submit.prevent.stop="form.handleSubmit()">
+      <FieldGroup v-if="!profile">
+        <Field>
+          <div class="flex items-center gap-1">
+            <FieldLabel id="source-label">实例来源</FieldLabel>
+            <FieldHelp
+              label="实例来源"
+              text="新建实例会创建独立资料。历史实例使用已有的独立资料。导入实例从迁移包恢复。源实例沿用原版应用的资料、代理和窗口外观。"
+            />
+          </div>
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            :model-value="editorSource"
+            :disabled="busy"
+            aria-labelledby="source-label"
+            @update:model-value="selectSource"
+          >
+            <ToggleGroupItem value="managed">新建实例</ToggleGroupItem>
+            <ToggleGroupItem value="imported">历史实例</ToggleGroupItem>
+            <ToggleGroupItem value="migration">导入实例</ToggleGroupItem>
+            <ToggleGroupItem value="default">源实例</ToggleGroupItem>
+          </ToggleGroup>
+        </Field>
+      </FieldGroup>
+      <InstanceImportForm v-if="importing" v-model:busy="importBusy" @imported="imported" />
+      <form v-else id="profile-form" @submit.prevent.stop="form.handleSubmit()">
         <FieldGroup>
           <form.Field v-if="!profile" name="app" v-slot="{ field }">
             <Field>
@@ -107,32 +150,6 @@ async function browse() {
                 <ToggleGroupItem value="opencode">OpenCode（实验性）</ToggleGroupItem>
               </ToggleGroup>
               <FieldDescription v-if="app === 'opencode'">支持官方 Electron 桌面版，使用内部隔离入口；升级后需重新验证。新实例需要单独配置模型和登录。</FieldDescription>
-            </Field>
-          </form.Field>
-          <form.Field v-if="!profile" name="source" v-slot="{ field }">
-            <Field>
-              <div class="flex items-center gap-1">
-                <FieldLabel id="source-label">实例来源</FieldLabel>
-                <FieldHelp
-                  label="实例来源"
-                  text="新建实例会创建独立资料。历史实例使用已有的独立资料。源实例接入原版应用，沿用其资料、代理和窗口外观。"
-                />
-              </div>
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                :model-value="field.state.value"
-                aria-labelledby="source-label"
-                @update:model-value="
-                  (value) => {
-                    if (value) field.handleChange(value as ProfileInput['source'])
-                  }
-                "
-              >
-                <ToggleGroupItem value="managed">新建实例</ToggleGroupItem>
-                <ToggleGroupItem value="imported">历史实例</ToggleGroupItem>
-                <ToggleGroupItem value="default">源实例</ToggleGroupItem>
-              </ToggleGroup>
             </Field>
           </form.Field>
           <form.Field name="name" v-slot="{ field }">
@@ -234,10 +251,13 @@ async function browse() {
         </FieldGroup>
       </form>
       <DialogFooter>
-        <Button variant="outline" type="button" :disabled="manager.busy.saveProfile" @click="emit('close')">
+        <Button variant="outline" type="button" :disabled="busy" @click="close">
           取消
         </Button>
-        <Button form="profile-form" type="submit" :disabled="manager.busy.saveProfile">
+        <Button v-if="importing" form="instance-import-form" type="submit" :disabled="busy">
+          {{ importBusy ? '导入中…' : '导入并创建实例' }}
+        </Button>
+        <Button v-else form="profile-form" type="submit" :disabled="busy">
           {{ manager.busy.saveProfile ? '保存中…' : '保存实例' }}
         </Button>
       </DialogFooter>
