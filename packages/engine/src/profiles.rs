@@ -7,6 +7,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -17,6 +18,32 @@ pub fn get<'a>(config: &'a Config, id: &str) -> Result<&'a Profile> {
         .iter()
         .find(|p| p.id == id)
         .ok_or_else(|| Error::new("实例不存在，可能已被移除。"))
+}
+pub(crate) fn reorder(config: &mut Config, ids: &[String]) -> Result<bool> {
+    if ids
+        .iter()
+        .eq(config.profiles.iter().map(|profile| &profile.id))
+    {
+        return Ok(false);
+    }
+    let positions: HashMap<_, _> = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (id.as_str(), index))
+        .collect();
+    require(
+        ids.len() == config.profiles.len()
+            && positions.len() == ids.len()
+            && config
+                .profiles
+                .iter()
+                .all(|profile| positions.contains_key(profile.id.as_str())),
+        "实例列表已变化，请刷新后重新排序。",
+    )?;
+    config
+        .profiles
+        .sort_by_key(|profile| positions[profile.id.as_str()]);
+    Ok(true)
 }
 pub fn save(
     engine: &Engine,
