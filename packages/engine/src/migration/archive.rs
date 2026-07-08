@@ -1,5 +1,5 @@
 //! Data records inside the encrypted instance bundle. Paths are relative to the two app roots.
-use super::{ImportedRoot, MAX_SIZE, Payload, decode, encode, windows};
+use super::{ExportDirectory, ImportedRoot, MAX_SIZE, StoredLogin, windows};
 use crate::{
     error::{Error, Result, require},
     models::Profile,
@@ -9,7 +9,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     os::windows::fs::MetadataExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 use zeroize::Zeroizing;
 
@@ -18,6 +18,7 @@ const DIR: u64 = u64::MAX;
 const ROOTS: &[&str] = &["codex-home", "desktop-data"];
 pub(super) const CONFIG_PATH: &str = "codex-home/config.toml";
 pub(super) const LOGIN_PATH: &str = "codex-home/secrets/codex_auth.age";
+pub(super) const FILE_AUTH_PATH: &str = "codex-home/auth.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Metadata {
@@ -26,23 +27,23 @@ pub(super) struct Metadata {
 }
 
 pub(super) struct Header {
-    pub login: Payload,
+    pub login: StoredLogin,
     pub metadata: Metadata,
     pub config: Zeroizing<Vec<u8>>,
 }
 
 pub(super) fn write_header(
     mut output: impl Write,
-    profile: &Profile,
-    login: &Payload,
+    profile: Option<&Profile>,
+    login: &StoredLogin,
     config: &[u8],
 ) -> Result<()> {
     let metadata = Metadata {
-        note: profile.note.clone(),
-        color: profile.color.clone(),
+        note: profile.map_or_else(String::new, |p| p.note.clone()),
+        color: profile.map_or_else(String::new, |p| p.color.clone()),
     };
     let metadata = serde_json::to_vec(&metadata)?;
-    for bytes in [&encode(login)[..], &metadata, config] {
+    for bytes in [&login.encode()[..], &metadata, config] {
         output.write_all(&(bytes.len() as u32).to_le_bytes())?;
         output.write_all(bytes)?;
     }
@@ -64,7 +65,7 @@ fn read_field(input: &mut impl Read, maximum: usize) -> Result<Zeroizing<Vec<u8>
 }
 
 pub(super) fn read_header(mut input: impl Read) -> Result<Header> {
-    let login = decode(&read_field(&mut input, MAX_SIZE)?)?;
+    let login = StoredLogin::decode(&read_field(&mut input, MAX_SIZE)?)?;
     let metadata = serde_json::from_slice(&read_field(&mut input, 4096)?)
         .map_err(|_| Error::new("实例包配置无效。"))?;
     let config = read_field(&mut input, MAX_SIZE)?;
@@ -100,13 +101,13 @@ fn is_special(path: &str) -> bool {
 
 pub(super) fn write_entries(
     mut output: impl Write,
-    root: &Path,
-    canonical_root: &Path,
+    home: &ExportDirectory,
+    desktop: Option<&ExportDirectory>,
 ) -> Result<()> {
-    for root_name in ROOTS {
-        let dir = root.join(root_name);
-        windows::no_links(&dir)?;
-        let mut dirs = vec![(root_name.to_string(), fs::read_dir(&dir)?)];
+    for (root_name, root) in [("codex-home", Some(home)), ("desktop-data", desktop)] {
+        let Some(root) = root else { continue };
+        windows::no_links(&root.path)?;
+        let mut dirs = vec![(root_name.to_string(), fs::read_dir(&root.path)?)];
         while let Some((relative, children)) = dirs.last_mut() {
             let Some(child) = children.next() else {
                 dirs.pop();
@@ -122,7 +123,7 @@ pub(super) fn write_entries(
                 .into_string()
                 .map_err(|_| Error::new("实例资料含有无法迁移的文件名。"))?;
             let path = format!("{relative}/{name}");
-            if is_special(&path) {
+            if is_special(&path) || path.eq_ignore_ascii_case(FILE_AUTH_PATH) {
                 continue;
             }
             require(path.len() <= MAX_PATH_BYTES, "实例资料路径过长。")?;
@@ -136,8 +137,7 @@ pub(super) fn write_entries(
                 dirs.push((path, fs::read_dir(child_path)?));
             } else {
                 // Open the file itself to guard against a link replacing the scanned entry.
-                let source =
-                    windows::open_source_file(&child_path, &canonical_root.join(relative_path))?;
+                let source = root.open(relative_path.strip_prefix(root_name).unwrap())?;
                 let length = source.metadata()?.len();
                 output.write_all(&length.to_le_bytes())?;
                 output.write_all(path.as_bytes())?;
@@ -152,7 +152,11 @@ pub(super) fn write_entries(
     Ok(())
 }
 
-pub(super) fn restore_entries(mut input: impl Read, transaction: &mut ImportedRoot) -> Result<()> {
+pub(super) fn restore_entries(
+    mut input: impl Read,
+    transaction: &mut ImportedRoot,
+    file_login: bool,
+) -> Result<()> {
     loop {
         let path_length = read_length(&mut input)?;
         if path_length == 0 {
@@ -168,6 +172,10 @@ pub(super) fn restore_entries(mut input: impl Read, transaction: &mut ImportedRo
         let path =
             std::str::from_utf8(&bytes).map_err(|_| Error::new("实例包资料路径编码无效。"))?;
         let relative = parse_path(path)?;
+        require(
+            !file_login || !path.eq_ignore_ascii_case(FILE_AUTH_PATH),
+            "实例包包含重复的登录文件。",
+        )?;
         if length == DIR {
             transaction.create_dir(&relative)?;
         } else {
@@ -183,6 +191,7 @@ pub(super) fn restore_entries(mut input: impl Read, transaction: &mut ImportedRo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn restricts_archive_paths_to_safe_windows_children() {

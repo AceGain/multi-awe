@@ -365,9 +365,14 @@ impl Engine {
                     "data" => self.storage.data.clone(),
                     "logs" => self.storage.data.join("logs"),
                     "profile" => {
-                        let p = profiles::get(&config, id.as_deref().unwrap_or_default())?;
-                        error::require(p.source != "default", "默认实例资料由官方应用管理。")?;
-                        p.root.clone().into()
+                        let profile = profiles::get(&config, id.as_deref().unwrap_or_default())?;
+                        if profile.source == "default" {
+                            let path =
+                                platform::windows::paths::source_profile_directory(&profile.app)?;
+                            platform::windows::shortcut::open(&path)?;
+                            return Ok(json!({"message":"已打开目录。"}));
+                        }
+                        profile.root.clone().into()
                     }
                     _ => return Err(Error::new("目录类型无效。")),
                 };
