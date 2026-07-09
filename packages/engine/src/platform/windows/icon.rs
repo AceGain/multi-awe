@@ -6,6 +6,38 @@ use std::{
     io::Cursor,
     path::{Path, PathBuf},
 };
+
+pub(crate) fn ensure_shortcut(data: &Path, app: &str) -> Result<PathBuf> {
+    // ChatGPT ships icon-chatgpt.ico; OpenCode embeds its shortcut icon in OpenCode.exe.
+    let (name, bytes): (_, &[u8]) = match app {
+        "chatgpt" => (
+            "chatgpt-shortcut.ico",
+            include_bytes!("../../../assets/chatgpt.ico"),
+        ),
+        "opencode" => (
+            "opencode-shortcut.ico",
+            include_bytes!("../../../assets/opencode.ico"),
+        ),
+        _ => return Err(Error::new("应用类型无效。")),
+    };
+    let dir = data.join("assets");
+    let target = dir.join(name);
+    if !target.is_file() {
+        std::fs::create_dir_all(&dir)?;
+        let temp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let result = std::fs::write(&temp, bytes)
+            .map_err(Error::from)
+            .and_then(|()| super::paths::replace(&temp, &target, None));
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&temp);
+            if !target.is_file() {
+                return Err(error);
+            }
+        }
+    }
+    Ok(target)
+}
+
 fn word(bytes: &[u8], offset: usize) -> Result<u32> {
     bytes
         .get(offset..offset + 4)
