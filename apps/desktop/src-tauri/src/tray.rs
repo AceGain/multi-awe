@@ -120,26 +120,33 @@ fn instance_icon(data: &Path, profile: &Profile) -> Option<Image<'static>> {
     ))
 }
 
+fn instance_tray_profiles<'a>(
+    profiles: &'a [Profile],
+    running: &HashSet<&str>,
+) -> Vec<&'a Profile> {
+    profiles
+        .iter()
+        .filter(|profile| profile.source != "default" && running.contains(profile.id.as_str()))
+        .collect()
+}
+
 fn sync_instances(
     app: &AppHandle,
     data: &Path,
     profiles: &[Profile],
     running: &HashSet<&str>,
 ) -> tauri::Result<()> {
+    let profiles = instance_tray_profiles(profiles, running);
     let state = app.state::<InstanceTrays>();
     let mut shown = state.0.lock().unwrap_or_else(|error| error.into_inner());
     shown.retain(|id, _| {
-        let keep =
-            running.contains(id.as_str()) && profiles.iter().any(|profile| profile.id == *id);
+        let keep = profiles.iter().any(|profile| profile.id == *id);
         if !keep {
             app.remove_tray_by_id(&format!("{INSTANCE_PREFIX}{id}"));
         }
         keep
     });
-    for profile in profiles
-        .iter()
-        .filter(|profile| running.contains(profile.id.as_str()))
-    {
+    for profile in profiles {
         let id = &profile.id;
         let display = (profile.name.clone(), profile.color.clone());
         if shown.get(id) == Some(&display) {
@@ -203,4 +210,52 @@ pub fn set_tray_profiles(app: AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use multi_awe_engine::models::{ProfileInput, ProxyConfig};
+
+    fn profile(app: &str, source: &str, id: &str) -> Profile {
+        Profile {
+            id: id.into(),
+            created_at: String::new(),
+            input: ProfileInput {
+                app: app.into(),
+                name: id.into(),
+                note: String::new(),
+                color: "#335577".into(),
+                source: source.into(),
+                root: String::new(),
+                proxy: ProxyConfig {
+                    mode: "system".into(),
+                    url: String::new(),
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn tray_candidates_skip_source_instances_and_stopped_profiles() {
+        let profiles = [
+            profile("chatgpt", "default", "chatgpt-source"),
+            profile("opencode", "default", "opencode-source"),
+            profile("chatgpt", "managed", "chatgpt-running"),
+            profile("opencode", "imported", "opencode-running"),
+            profile("opencode", "managed", "opencode-stopped"),
+        ];
+        let running = HashSet::from([
+            "chatgpt-source",
+            "opencode-source",
+            "chatgpt-running",
+            "opencode-running",
+        ]);
+
+        let ids: Vec<_> = instance_tray_profiles(&profiles, &running)
+            .into_iter()
+            .map(|profile| profile.id.as_str())
+            .collect();
+        assert_eq!(ids, ["chatgpt-running", "opencode-running"]);
+    }
 }
