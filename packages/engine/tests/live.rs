@@ -27,7 +27,7 @@ fn wait(
     }
 }
 #[test]
-#[ignore = "Starts and stops a new isolated real ChatGPT instance; never restarts A or B"]
+#[ignore = "May request Windows UAC to start a new isolated ChatGPT instance"]
 fn real_msix_launch_and_preservation() {
     let installation = installation::detect().expect("installed ChatGPT");
     let baseline = process::scan()
@@ -111,6 +111,7 @@ fn real_msix_launch_and_preservation() {
     });
     let runtime = &first.profiles[0];
     let pid = runtime.main_pid.unwrap();
+    assert!(process::is_elevated(pid).unwrap());
     let backend = first
         .processes
         .iter()
@@ -146,6 +147,14 @@ fn real_msix_launch_and_preservation() {
     }
     engine.execute(Request::Start { id: id.clone() }).unwrap();
     assert_eq!(engine.refresh().unwrap().profiles[0].main_pid, Some(pid));
+    assert!(
+        window::control(pid, true) > 0,
+        "no isolated ChatGPT window to close"
+    );
+    wait(&engine, &id, |_, p| p.main_pid == Some(pid) && !p.visible);
+    engine.execute(Request::Focus { id: id.clone() }).unwrap();
+    wait(&engine, &id, |_, p| p.main_pid == Some(pid) && p.visible);
+    assert!(profiles::alive(backend.pid, &backend.created_at));
     let deadline = Instant::now() + Duration::from_secs(12);
     while window::app_id(pid).unwrap_or_default() != format!("Local.MultiGPT.{id}") {
         assert!(Instant::now() < deadline, "appearance helper not applied");
@@ -399,6 +408,41 @@ fn real_opencode_two_instances() {
             .unwrap()
             .main_pid,
         Some(first_pid)
+    );
+    assert!(
+        window::control(first_pid, true) > 0,
+        "no isolated OpenCode window to close"
+    );
+    let background = wait(&engine, &first.id, |_, p| {
+        p.main_pid.is_none() && p.state == "unknown"
+    });
+    let backend = background
+        .processes
+        .iter()
+        .find(|p| {
+            p.profile_id.as_deref() == Some(&first.id)
+                && p.name.eq_ignore_ascii_case("opencode-cli.exe")
+        })
+        .unwrap();
+    engine
+        .execute(Request::Focus {
+            id: first.id.clone(),
+        })
+        .unwrap();
+    let reopened = wait(&engine, &first.id, |_, p| p.state == "running" && p.visible);
+    assert!(reopened.processes.iter().any(|p| {
+        p.pid == backend.pid
+            && p.created_at == backend.created_at
+            && p.profile_id.as_deref() == Some(&first.id)
+    }));
+    assert_eq!(
+        reopened
+            .profiles
+            .iter()
+            .find(|p| p.id == second.id)
+            .unwrap()
+            .main_pid,
+        Some(second_pid)
     );
     engine
         .execute(Request::Stop {

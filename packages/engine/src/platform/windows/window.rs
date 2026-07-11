@@ -1,12 +1,17 @@
 use super::ffi::*;
 use crate::{
-    error::{Result, require},
+    error::{Error, Result, require},
     models::Profile,
 };
 use std::{
     collections::{HashMap, HashSet},
     ffi::c_void,
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GW_OWNER, GWL_EXSTYLE, SW_RESTORE, SW_SHOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -17,6 +22,11 @@ unsafe extern "system" {
     fn GetWindowThreadProcessId(window: Handle, pid: *mut u32) -> u32;
     fn IsWindowVisible(window: Handle) -> i32;
     fn GetWindowTextW(window: Handle, text: *mut u16, size: i32) -> i32;
+    fn GetClassNameW(window: Handle, text: *mut u16, size: i32) -> i32;
+    fn GetWindow(window: Handle, command: u32) -> Handle;
+    fn GetWindowLongW(window: Handle, index: i32) -> i32;
+    fn GetForegroundWindow() -> Handle;
+    fn FlashWindow(window: Handle, invert: i32) -> i32;
     fn PostMessageW(window: Handle, message: u32, wparam: usize, lparam: isize) -> i32;
     fn ShowWindowAsync(window: Handle, command: i32) -> i32;
     fn IsIconic(window: Handle) -> i32;
@@ -77,10 +87,39 @@ const STORE: Guid = Guid::new(
     0x4446,
     [0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99],
 );
-fn windows() -> Vec<(usize, u32, String)> {
+fn windows_for(pid: Option<u32>) -> Vec<(usize, u32, String)> {
+    struct Enumeration {
+        pid: Option<u32>,
+        windows: Vec<(usize, u32, String)>,
+    }
     unsafe extern "system" fn visit(window: Handle, context: isize) -> i32 {
         unsafe {
-            if IsWindowVisible(window) == 0 {
+            let result = &mut *(context as *mut Enumeration);
+            let mut pid = 0;
+            GetWindowThreadProcessId(window, &mut pid);
+            if result.pid.is_some_and(|target| target != pid) {
+                return 1;
+            }
+            if result.pid.is_some() {
+                if !GetWindow(window, GW_OWNER).is_null() {
+                    return 1;
+                }
+                let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+                if style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0 {
+                    return 1;
+                }
+                // Exclude Electron utility windows and tray sinks even if they are visible
+                // while the app's actual document window is hidden.
+                let mut class = [0u16; 64];
+                let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) as usize;
+                if !class[..len]
+                    .iter()
+                    .copied()
+                    .eq("Chrome_WidgetWin_1".encode_utf16())
+                {
+                    return 1;
+                }
+            } else if IsWindowVisible(window) == 0 {
                 return 1;
             }
             let mut text = [0u16; 2048];
@@ -88,9 +127,7 @@ fn windows() -> Vec<(usize, u32, String)> {
             if len == 0 {
                 return 1;
             }
-            let mut pid = 0;
-            GetWindowThreadProcessId(window, &mut pid);
-            (*(context as *mut Vec<(usize, u32, String)>)).push((
+            result.windows.push((
                 window as usize,
                 pid,
                 String::from_utf16_lossy(&text[..len as usize]),
@@ -98,11 +135,17 @@ fn windows() -> Vec<(usize, u32, String)> {
             1
         }
     }
-    let mut result = Vec::new();
+    let mut result = Enumeration {
+        pid,
+        windows: Vec::new(),
+    };
     unsafe {
         EnumWindows(visit, &mut result as *mut _ as isize);
     }
-    result
+    result.windows
+}
+fn windows() -> Vec<(usize, u32, String)> {
+    windows_for(None)
 }
 pub fn visible_pids() -> HashSet<u32> {
     windows().into_iter().map(|(_, pid, _)| pid).collect()
@@ -114,25 +157,75 @@ pub fn title(pid: u32) -> Option<String> {
         .map(|(_, _, text)| text)
 }
 pub fn control(pid: u32, close: bool) -> usize {
+    if !close {
+        return usize::from(matches!(
+            restore(pid),
+            Ok(Restore::Shown | Restore::Focused)
+        ));
+    }
     let mut count = 0;
     for (window, p, _) in windows() {
         if p != pid {
             continue;
         }
-        unsafe {
-            let hwnd = window as Handle;
-            if close {
-                if PostMessageW(hwnd, 0x10, 0, 0) == 0 {
-                    continue;
-                }
-            } else {
-                ShowWindowAsync(hwnd, if IsIconic(hwnd) != 0 { 9 } else { 5 });
-                SetForegroundWindow(hwnd);
-            }
+        let hwnd = window as Handle;
+        let mut owner = 0;
+        if unsafe {
+            GetWindowThreadProcessId(hwnd, &mut owner) != 0
+                && owner == pid
+                && PostMessageW(hwnd, 0x10, 0, 0) != 0
+        } {
+            count += 1;
         }
-        count += 1;
     }
     count
+}
+
+pub(crate) enum Restore {
+    Missing,
+    Shown,
+    Focused,
+}
+
+pub(crate) fn restore(pid: u32) -> Result<Restore> {
+    let Some((window, _, _)) = windows_for(Some(pid))
+        .into_iter()
+        .min_by_key(|(window, ..)| unsafe { IsWindowVisible(*window as Handle) == 0 })
+    else {
+        return Ok(Restore::Missing);
+    };
+    let hwnd = window as Handle;
+    let same_window = || unsafe {
+        let mut owner = 0;
+        GetWindowThreadProcessId(hwnd, &mut owner) != 0 && owner == pid
+    };
+    unsafe {
+        if !same_window() {
+            return Ok(Restore::Missing);
+        }
+        let minimized = IsIconic(hwnd) != 0;
+        if minimized || IsWindowVisible(hwnd) == 0 {
+            require(
+                ShowWindowAsync(hwnd, if minimized { SW_RESTORE } else { SW_SHOW }) != 0,
+                "无法显示此实例窗口。",
+            )?;
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while same_window() && (IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0) {
+                if Instant::now() >= deadline {
+                    return Err(Error::new("实例窗口未响应显示请求。"));
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            if !same_window() {
+                return Ok(Restore::Missing);
+            }
+        }
+        if GetForegroundWindow() == hwnd || SetForegroundWindow(hwnd) != 0 {
+            return Ok(Restore::Focused);
+        }
+        FlashWindow(hwnd, 1);
+    }
+    Ok(Restore::Shown)
 }
 unsafe fn property_store(window: Handle) -> Result<Com> {
     unsafe {
@@ -332,7 +425,126 @@ impl Appearance {
 
 #[cfg(test)]
 mod tests {
-    use super::labeled_title;
+    use super::*;
+
+    #[test]
+    fn restores_hidden_and_minimized_app_windows_without_showing_tools() {
+        use std::{ptr::null_mut, sync::mpsc};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, PostQuitMessage,
+            SW_MINIMIZE, WM_CLOSE, WM_DESTROY, WS_OVERLAPPEDWINDOW,
+        };
+
+        #[repr(C)]
+        struct WindowClass {
+            style: u32,
+            procedure: unsafe extern "system" fn(Handle, u32, usize, isize) -> isize,
+            class_extra: i32,
+            window_extra: i32,
+            instance: Handle,
+            icon: Handle,
+            cursor: Handle,
+            background: Handle,
+            menu: *const u16,
+            name: *const u16,
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn RegisterClassW(class: *const WindowClass) -> u16;
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetModuleHandleW(name: *const u16) -> Handle;
+        }
+        unsafe extern "system" fn procedure(window: Handle, msg: u32, w: usize, l: isize) -> isize {
+            unsafe {
+                if msg == WM_DESTROY {
+                    PostQuitMessage(0);
+                    0
+                } else {
+                    DefWindowProcW(window, msg, w, l)
+                }
+            }
+        }
+
+        let (send, receive) = mpsc::channel();
+        let owner = thread::spawn(move || unsafe {
+            let name = wide("Chrome_WidgetWin_1");
+            let instance = GetModuleHandleW(std::ptr::null());
+            let class = WindowClass {
+                style: 0,
+                procedure,
+                class_extra: 0,
+                window_extra: 0,
+                instance,
+                icon: null_mut(),
+                cursor: null_mut(),
+                background: null_mut(),
+                menu: std::ptr::null(),
+                name: name.as_ptr(),
+            };
+            assert_ne!(RegisterClassW(&class), 0);
+            let make = |title, style| {
+                let title = wide(title);
+                let window = CreateWindowExW(
+                    style,
+                    name.as_ptr(),
+                    title.as_ptr(),
+                    WS_OVERLAPPEDWINDOW,
+                    -10_000,
+                    -10_000,
+                    200,
+                    100,
+                    null_mut(),
+                    null_mut(),
+                    instance,
+                    std::ptr::null(),
+                );
+                assert!(!window.is_null());
+                window as usize
+            };
+            let main = make("Focus fixture", 0);
+            let tool = make("Hidden tool fixture", WS_EX_TOOLWINDOW);
+            send.send((main, tool)).unwrap();
+            let mut message = MSG::default();
+            while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&message);
+            }
+        });
+
+        struct CloseWindow(Handle);
+        impl Drop for CloseWindow {
+            fn drop(&mut self) {
+                unsafe {
+                    PostMessageW(self.0, WM_CLOSE, 0, 0);
+                }
+            }
+        }
+        let (main, tool) = receive.recv_timeout(Duration::from_secs(3)).unwrap();
+        let main = main as Handle;
+        let close = CloseWindow(main);
+        let pid = std::process::id();
+        assert!(!visible_pids().contains(&pid));
+        assert!(matches!(
+            restore(pid).unwrap(),
+            Restore::Shown | Restore::Focused
+        ));
+        assert_ne!(unsafe { IsWindowVisible(main) }, 0);
+        assert_eq!(unsafe { IsWindowVisible(tool as Handle) }, 0);
+        assert_ne!(unsafe { ShowWindowAsync(main, SW_MINIMIZE) }, 0);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while unsafe { IsIconic(main) } == 0 {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(matches!(
+            restore(pid).unwrap(),
+            Restore::Shown | Restore::Focused
+        ));
+        assert_eq!(unsafe { IsIconic(main) }, 0);
+        drop(close);
+        owner.join().unwrap();
+    }
 
     #[test]
     fn chatgpt_default_title_displays_the_instance_name() {

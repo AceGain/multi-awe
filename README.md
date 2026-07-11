@@ -46,6 +46,8 @@ pnpm test:windows:live
 
 `pnpm dev` 启动浏览器预览，`pnpm desktop:dev` 启动 Tauri 桌面开发窗口。`pnpm build` 构建前端并检查共享包，`pnpm desktop:build` 构建桌面安装包。
 
+从 MultiAWE 启动新的 ChatGPT 窗口进程时默认请求管理员权限，请在 Windows UAC 中使用当前账户确认。定位已有窗口无需重新启动实例。普通权限的管理器操作高权限 ChatGPT 时，Windows 可能需要再次授权。
+
 本机管理功能需要在 Windows 桌面应用内使用。`pnpm test:windows` 使用隔离目录与模拟进程验证结束范围；`pnpm test:windows:live` 额外启动全新资料的真实 ChatGPT，完成验证后结束该测试实例。测试保留 `.local-tests` 内的证据，不操作现有账号窗口。
 
 ## 界面预设
