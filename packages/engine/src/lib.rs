@@ -350,7 +350,7 @@ impl Engine {
                     &self.executable,
                     id,
                     name,
-                    icon.as_deref(),
+                    &icon,
                     *replace,
                 )?;
                 Ok(json!({"message":"桌面快捷方式已创建。","path":target}))
