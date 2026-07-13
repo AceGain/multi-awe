@@ -157,8 +157,7 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
             }
             _ => (),
         }
-        if profile.app == "chatgpt" && process::is_elevated(main.pid)? {
-            launcher::run_chatgpt_admin(&engine.executable, &engine.storage.data, id, "focus")?;
+        if dispatch_chatgpt_admin(engine, profile, main, "focus")? {
             return Ok(json!({"message":"已请求恢复管理员权限运行的实例窗口。"}));
         }
         restored?;
@@ -368,19 +367,27 @@ fn dispatch_admin_lifecycle(
     else {
         return Ok(false);
     };
+    dispatch_chatgpt_admin(engine, profile, main, action)
+}
+
+fn dispatch_chatgpt_admin(
+    engine: &Engine,
+    profile: &Profile,
+    main: &ProcessInfo,
+    action: &str,
+) -> Result<bool> {
+    if profile.app != "chatgpt" {
+        return Ok(false);
+    }
     let Some(installed) = installation::detect() else {
         return Ok(false);
     };
     if !crate::platform::windows::paths::same(&main.executable, &installed.path)
         || !alive(main.pid, &main.created_at)
-        || !process::is_elevated(main.pid)?
+        || !process::needs_chatgpt_admin(main.pid)?
     {
         return Ok(false);
     }
-    require(
-        process::same_user(main.pid)?,
-        "目标进程不属于当前 Windows 用户。",
-    )?;
     launcher::run_chatgpt_admin(
         &engine.executable,
         &engine.storage.data,

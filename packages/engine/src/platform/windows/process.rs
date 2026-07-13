@@ -1,10 +1,11 @@
 use super::ffi::*;
 use crate::{
-    error::{Result, require},
+    error::{Error, Result, require},
     models::ProcessInfo,
 };
-use std::{collections::HashSet, ffi::c_void, mem::size_of};
+use std::{collections::HashSet, ffi::c_void, io, mem::size_of};
 use windows_sys::Win32::{
+    Foundation::ERROR_ACCESS_DENIED,
     Security::{
         GetLengthSid, GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER,
         TokenElevation, TokenUser,
@@ -12,22 +13,25 @@ use windows_sys::Win32::{
     System::Threading::{OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
 };
 
-fn query_token(pid: u32) -> Result<OwnedHandle> {
+fn query_token(pid: u32) -> io::Result<OwnedHandle> {
     unsafe {
         let process = OwnedHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid));
         if process.0.is_null() {
-            return Err(os_error("无法检查进程权限"));
+            return Err(io::Error::last_os_error());
         }
         let mut token = std::ptr::null_mut();
         if OpenProcessToken(process.0, TOKEN_QUERY, &mut token) == 0 {
-            return Err(os_error("无法读取进程令牌"));
+            return Err(io::Error::last_os_error());
         }
         Ok(OwnedHandle(token))
     }
 }
 
-pub fn is_elevated(pid: u32) -> Result<bool> {
-    let token = query_token(pid)?;
+fn token_error(error: io::Error) -> Error {
+    Error::new(format!("无法读取进程令牌：{error}"))
+}
+
+fn token_is_elevated(token: &OwnedHandle) -> Result<bool> {
     let mut elevation = TOKEN_ELEVATION::default();
     let mut returned = 0;
     if unsafe {
@@ -45,8 +49,11 @@ pub fn is_elevated(pid: u32) -> Result<bool> {
     Ok(elevation.TokenIsElevated != 0)
 }
 
-fn user_sid(pid: u32) -> Result<Vec<u8>> {
-    let token = query_token(pid)?;
+pub fn is_elevated(pid: u32) -> Result<bool> {
+    token_is_elevated(&query_token(pid).map_err(token_error)?)
+}
+
+fn token_user_sid(token: &OwnedHandle) -> Result<Vec<u8>> {
     let mut size = 0;
     unsafe {
         GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut size);
@@ -71,6 +78,10 @@ fn user_sid(pid: u32) -> Result<Vec<u8>> {
     }
 }
 
+fn user_sid(pid: u32) -> Result<Vec<u8>> {
+    token_user_sid(&query_token(pid).map_err(token_error)?)
+}
+
 pub(crate) fn current_user_sid() -> Result<String> {
     Ok(user_sid(std::process::id())?
         .iter()
@@ -81,6 +92,23 @@ pub(crate) fn current_user_sid() -> Result<String> {
 pub(crate) fn same_user(pid: u32) -> Result<bool> {
     Ok(user_sid(pid)? == user_sid(std::process::id())?)
 }
+
+pub(crate) fn needs_chatgpt_admin(pid: u32) -> Result<bool> {
+    let token = match query_token(pid) {
+        // The elevated helper verifies the target's token and user before acting.
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Ok(true),
+        token => token.map_err(token_error)?,
+    };
+    if !token_is_elevated(&token)? {
+        return Ok(false);
+    }
+    require(
+        token_user_sid(&token)? == user_sid(std::process::id())?,
+        "目标进程不属于当前 Windows 用户。",
+    )?;
+    Ok(true)
+}
+
 #[repr(C)]
 struct Entry {
     size: u32,
@@ -153,6 +181,15 @@ pub unsafe fn ticks(process: Handle) -> Option<(u64, f64)> {
         ))
     }
 }
+
+/// The handle must remain valid for the duration of the call.
+pub(super) unsafe fn image_path(process: Handle) -> Option<String> {
+    let mut path = vec![0u16; 32768];
+    let mut len = path.len() as u32;
+    (unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) } != 0)
+        .then(|| String::from_utf16_lossy(&path[..len as usize]))
+}
+
 fn read(process: Handle, address: usize, buffer: &mut [u8]) -> bool {
     unsafe {
         let mut got = 0;
@@ -232,14 +269,7 @@ pub fn scan() -> Result<Vec<ProcessInfo>> {
             if !process.0.is_null()
                 && let Some((created, cpu)) = ticks(process.0)
             {
-                let mut path = vec![0u16; 32768];
-                let mut len = path.len() as u32;
-                let executable =
-                    if QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) != 0 {
-                        String::from_utf16_lossy(&path[..len as usize])
-                    } else {
-                        String::new()
-                    };
+                let executable = image_path(process.0).unwrap_or_default();
                 let mut counters: Counters = std::mem::zeroed();
                 counters.size = size_of::<Counters>() as u32;
                 let memory = (K32GetProcessMemoryInfo(process.0, &mut counters, counters.size)

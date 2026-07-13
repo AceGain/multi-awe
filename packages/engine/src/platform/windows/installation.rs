@@ -1,5 +1,8 @@
 use super::ffi::*;
 use crate::models::Installation;
+use std::os::windows::io::{AsRawHandle, BorrowedHandle};
+use windows_sys::Win32::Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_SUCCESS};
+
 pub(crate) const FAMILY: &str = "OpenAI.Codex_2p2nqsd0c76g0";
 
 pub fn for_app(app: &str) -> Option<Installation> {
@@ -66,14 +69,21 @@ unsafe extern "system" {
     fn GetPackageFamilyName(process: Handle, length: *mut u32, name: *mut u16) -> i32;
 }
 
-/// The handle must remain valid for the duration of the call.
-pub(crate) unsafe fn is_chatgpt_package(process: Handle) -> bool {
+pub(crate) fn is_chatgpt_process(process: BorrowedHandle<'_>, installed: &Installation) -> bool {
+    let process = process.as_raw_handle();
     let mut name = [0u16; 65];
     let mut length = name.len() as u32;
-    unsafe {
-        GetPackageFamilyName(process, &mut length, name.as_mut_ptr()) == 0
-            && string(name.as_ptr()).eq_ignore_ascii_case(FAMILY)
+    let status = unsafe { GetPackageFamilyName(process, &mut length, name.as_mut_ptr()) };
+    match status as u32 {
+        ERROR_SUCCESS if !unsafe { string(name.as_ptr()) }.eq_ignore_ascii_case(FAMILY) => {
+            return false;
+        }
+        // UAC can start the Store executable directly without a package identity.
+        ERROR_SUCCESS | APPMODEL_ERROR_NO_PACKAGE => {}
+        _ => return false,
     }
+    unsafe { super::process::image_path(process) }
+        .is_some_and(|path| super::paths::same(&path, &installed.path))
 }
 
 pub fn detect() -> Option<Installation> {
