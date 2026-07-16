@@ -4,5 +4,6 @@ fn main() {
             "Release builds must embed frontend assets. Use `pnpm desktop:build` or enable `--features custom-protocol`."
         );
     }
+    println!("cargo:rerun-if-changed=icons");
     tauri_build::build()
 }
