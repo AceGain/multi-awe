@@ -37,16 +37,29 @@ pub fn dispatch(args: &[String]) -> Option<Result<()>> {
     }
 }
 
+/// A named mutex is held for the lifetime of each appearance helper. This also
+/// works when the helper is elevated and its command line cannot be inspected
+/// by the unelevated manager.
+pub fn appearance_alive(id: &str) -> bool {
+    let name = wide(format!("{}.{id}", crate::identity::APPEARANCE_MUTEX_PREFIX));
+    unsafe {
+        let mutex = OpenMutexW(0x0010_0000, 0, name.as_ptr());
+        if mutex.is_null() {
+            false
+        } else {
+            drop(OwnedHandle(mutex));
+            true
+        }
+    }
+}
+
 fn chatgpt_admin(args: &[String]) -> Result<()> {
     let action = arg(args, "--chatgpt-admin")?;
     let data = PathBuf::from(arg(args, "--data-dir")?);
     let id = arg(args, "--profile")?;
     require(uuid::Uuid::parse_str(&id).is_ok(), "实例 ID 无效。")?;
     require(
-        matches!(
-            action.as_str(),
-            "launch" | "focus" | "stop" | "force-stop" | "restart"
-        ),
+        matches!(action.as_str(), "focus" | "stop" | "force-stop" | "restart"),
         "ChatGPT 管理员操作无效。",
     )?;
     require(
@@ -59,14 +72,14 @@ fn chatgpt_admin(args: &[String]) -> Result<()> {
     )?;
     let store = Storage::new(data)?;
     let result = match action.as_str() {
-        "launch" => crate::admin::launch(&store, &id, false),
         "focus" => profiles::chatgpt_admin_focus(&store, &id),
         action => profiles::chatgpt_admin_lifecycle(&store, &id, action).and_then(|()| {
             if action == "restart" {
-                crate::admin::launch(&store, &id, true)
-            } else {
-                Ok(())
+                let installation =
+                    installation::detect().ok_or_else(|| Error::new("未检测到 ChatGPT 安装。"))?;
+                launcher::packaged(&installation, &std::env::current_exe()?, &store.data, &id)?;
             }
+            Ok(())
         }),
     };
     if let Err(error) = &result {
@@ -146,7 +159,29 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             }
             launcher::configure_proxy(&mut command, run.proxy.as_deref());
         } else {
-            command = crate::admin::chatgpt_command(&installation, profile, &run)?;
+            let executable = std::path::Path::new(&installation.path);
+            command
+                .current_dir(
+                    executable
+                        .parent()
+                        .ok_or_else(|| Error::new("ChatGPT 安装路径无效。"))?,
+                )
+                .arg("--do-not-de-elevate")
+                .arg(format!(
+                    "--user-data-dir={}",
+                    std::path::Path::new(&profile.root)
+                        .join("desktop-data")
+                        .display()
+                ))
+                .env(
+                    "CODEX_HOME",
+                    std::path::Path::new(&profile.root).join("codex-home"),
+                )
+                .env(
+                    "CODEX_ELECTRON_USER_DATA_PATH",
+                    std::path::Path::new(&profile.root).join("desktop-data"),
+                );
+            launcher::configure_proxy(&mut command, run.proxy.as_deref());
         }
         let backend_ready = if let Some(target) = &reopen_target {
             if target.role == "main" {
@@ -345,4 +380,23 @@ fn watch(args: &[String]) -> Result<()> {
         ReleaseMutex(mutex.0);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appearance_alive_tracks_the_helper_mutex() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let name = wide(format!("{}.{id}", crate::identity::APPEARANCE_MUTEX_PREFIX));
+        let mutex = unsafe { OwnedHandle(CreateMutexW(std::ptr::null(), 1, name.as_ptr())) };
+        assert!(!mutex.0.is_null());
+        assert!(appearance_alive(&id));
+        unsafe {
+            ReleaseMutex(mutex.0);
+        }
+        drop(mutex);
+        assert!(!appearance_alive(&id));
+    }
 }

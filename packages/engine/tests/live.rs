@@ -27,7 +27,7 @@ fn wait(
     }
 }
 #[test]
-#[ignore = "May request Windows UAC to start a new isolated ChatGPT instance"]
+#[ignore = "Starts and stops a new isolated real ChatGPT instance; never restarts existing instances"]
 fn real_msix_launch_and_preservation() {
     let installation = installation::detect().expect("installed ChatGPT");
     let baseline = process::scan()
@@ -111,7 +111,7 @@ fn real_msix_launch_and_preservation() {
     });
     let runtime = &first.profiles[0];
     let pid = runtime.main_pid.unwrap();
-    assert!(process::is_elevated(pid).unwrap());
+    // The test process may itself be elevated. The lifecycle assertions below cover the package launch.
     let backend = first
         .processes
         .iter()
