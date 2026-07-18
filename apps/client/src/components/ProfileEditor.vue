@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { cn } from 'cn'
+import { computed, onUnmounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { useForm } from '@tanstack/vue-form'
-import { ProfileInputSchema, type Profile, type ProfileInput } from '@multi-awe/shared'
+import { parseConfig, ProfileInputSchema, type Config, type Profile, type ProfileInput, type Request } from '@multi-awe/shared'
 import { FolderOpenIcon } from '@lucide/vue'
 import {
   Dialog,
@@ -12,17 +11,26 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import InstanceImportForm from '@/components/InstanceImportForm.vue'
 import ProxyFields from '@/components/ProxyFields.vue'
 import FieldHelp from '@/components/FieldHelp.vue'
 import { useManagerStore } from '@/stores/manager'
-import { chooseDirectory } from '@/services/native'
+import { chooseDirectory, native } from '@/services/native'
+
+type ImportScope = NonNullable<Extract<Request, { action: 'importInstance' }>['scope']>
 
 const props = defineProps<{
   profile?: Profile
@@ -37,7 +45,12 @@ type EditorSource = ProfileInput['source'] | 'migration'
 const editorSource = ref<EditorSource>(props.profile?.source ?? props.source ?? 'managed')
 const importing = computed(() => editorSource.value === 'migration')
 const importBusy = ref(false)
+const importError = ref('')
+const importPath = ref('')
+const importPassword = ref('')
+const importParts = ref<Array<'login' | 'instance'>>([])
 const busy = computed(() => importBusy.value || manager.busy.saveProfile)
+const importSelectionValid = computed(() => importParts.value.length > 0)
 const defaults: ProfileInput = props.profile
   ? structuredClone(JSON.parse(JSON.stringify(props.profile)))
   : {
@@ -55,10 +68,12 @@ const form = useForm({
   defaultValues: defaults,
   validators: { onSubmit: ProfileInputSchema },
   onSubmit: async ({ value }) => {
-    const profile = await manager.saveProfile(value, props.profile?.id)
-    if (!profile) {
+    if (importing.value) {
+      await submitImport(value)
       return
     }
+    const profile = await manager.saveProfile(value, props.profile?.id)
+    if (!profile) return
     if (launchAfter.value) await manager.action(profile.id, 'start')
     emit('saved', profile.id)
     emit('close')
@@ -79,14 +94,76 @@ const rootHelp = computed(() => props.profile
 function selectSource(value: unknown) {
   if (!value) return
   editorSource.value = value as EditorSource
+  if (editorSource.value === 'migration' && app.value !== 'chatgpt') form.setFieldValue('app', 'chatgpt')
   if (editorSource.value !== 'migration') form.setFieldValue('source', editorSource.value)
 }
-function imported(id: string) {
-  emit('imported', id)
-  emit('close')
+function updateImportParts(value: unknown) {
+  if (!Array.isArray(value)) return
+  importParts.value = value.filter((part): part is 'login' | 'instance' => part === 'login' || part === 'instance')
+}
+function clearPassword() {
+  importPassword.value = ''
 }
 function close() {
   if (!busy.value) emit('close')
+}
+async function submitImport(value: ProfileInput) {
+  importError.value = ''
+  if (value.app !== 'chatgpt') {
+    importError.value = '迁移包目前只支持导入 ChatGPT 实例。'
+    return
+  }
+  if (!importPath.value.trim()) {
+    importError.value = '请选择迁移包文件。'
+    return
+  }
+  if (!importSelectionValid.value) {
+    importError.value = '请至少选择一种导入类型。'
+    return
+  }
+  if ([...importPassword.value].length < 6 || [...importPassword.value].length > 1024) {
+    importError.value = '迁移包密码须为 6 到 1024 个字符。'
+    return
+  }
+  importBusy.value = true
+  try {
+    const scope: ImportScope = importParts.value.includes('instance') ? 'package' : 'login'
+    const result = await native<{ config: Config; profile: Profile }>({
+      action: 'importInstance',
+      path: importPath.value.trim(),
+      root: value.root,
+      name: value.name,
+      password: importPassword.value,
+      scope,
+    })
+    manager.config = parseConfig(result.config)
+    const profile = await manager.saveProfile({
+      ...value,
+      app: 'chatgpt',
+      source: 'imported',
+      root: result.profile.root,
+    }, result.profile.id)
+    if (!profile) return
+    if (launchAfter.value) await manager.action(profile.id, 'start')
+    toast.success('实例已导入', { description: '启动前可在实例详情核对代理设置。' })
+    void manager.refreshLogs().catch(() => {})
+    void manager.refresh()
+    emit('imported', profile.id)
+    emit('close')
+  } catch (reason) {
+    importError.value = reason instanceof Error ? reason.message : '导入未完成，请重试。'
+  } finally {
+    clearPassword()
+    importBusy.value = false
+  }
+}
+async function browseFile() {
+  try {
+    const path = await native<string | null>({ action: 'chooseMigrationFile', save: false })
+    if (path) importPath.value = path
+  } catch (reason) {
+    importError.value = reason instanceof Error ? reason.message : String(reason)
+  }
 }
 async function browse() {
   try {
@@ -96,6 +173,7 @@ async function browse() {
     toast.error('无法选择资料目录', { description: String(reason) })
   }
 }
+onUnmounted(clearPassword)
 </script>
 
 <template>
@@ -103,12 +181,12 @@ async function browse() {
     <DialogContent
       :aria-describedby="undefined"
       :show-close-button="!busy"
-      :class="cn('max-h-[90vh] overflow-y-auto sm:max-w-xl', importing && 'gap-4')"
+      class="max-h-[90vh] overflow-y-auto sm:max-w-xl"
       @escape-key-down="event => { if (busy) event.preventDefault() }"
       @interact-outside="event => { if (busy) event.preventDefault() }"
     >
       <DialogHeader>
-        <DialogTitle>{{ profile ? '编辑实例' : '添加实例' }}</DialogTitle>
+        <DialogTitle>{{ profile ? '编辑实例' : '新增实例' }}</DialogTitle>
       </DialogHeader>
       <FieldGroup v-if="!profile">
         <Field>
@@ -134,12 +212,11 @@ async function browse() {
           </ToggleGroup>
         </Field>
       </FieldGroup>
-      <InstanceImportForm v-if="importing" v-model:busy="importBusy" @imported="imported" />
-      <form v-else id="profile-form" @submit.prevent.stop="form.handleSubmit()">
+      <form id="profile-form" @submit.prevent.stop="form.handleSubmit()">
         <FieldGroup>
           <form.Field v-if="!profile" name="app" v-slot="{ field }">
             <Field>
-              <FieldLabel id="app-label">桌面应用</FieldLabel>
+              <FieldLabel id="app-label">实例类型</FieldLabel>
               <ToggleGroup type="single" variant="outline" :model-value="field.state.value" aria-labelledby="app-label"
                 @update:model-value="(value) => {
                   if (!value) return
@@ -147,9 +224,10 @@ async function browse() {
                   form.setFieldValue('name', `${value === 'opencode' ? 'OpenCode' : 'ChatGPT'} ${manager.profiles.length + 1}`)
                 }">
                 <ToggleGroupItem value="chatgpt">ChatGPT</ToggleGroupItem>
-                <ToggleGroupItem value="opencode">OpenCode（实验性）</ToggleGroupItem>
+                <ToggleGroupItem value="opencode" :disabled="importing">OpenCode（实验性）</ToggleGroupItem>
               </ToggleGroup>
-              <FieldDescription v-if="app === 'opencode'">支持官方 Electron 桌面版，使用内部隔离入口；升级后需重新验证。新实例需要单独配置模型和登录。</FieldDescription>
+              <FieldDescription v-if="importing">迁移包目前只支持导入 ChatGPT 实例。</FieldDescription>
+              <FieldDescription v-else-if="app === 'opencode'">支持官方 Electron 桌面版，使用内部隔离入口；升级后需重新验证。新实例需要单独配置模型和登录。</FieldDescription>
             </Field>
           </form.Field>
           <form.Field name="name" v-slot="{ field }">
@@ -200,7 +278,7 @@ async function browse() {
                 <FieldError :errors="field.state.meta.errors" />
               </Field>
             </form.Field>
-            <form.Field name="root" v-slot="{ field }">
+            <form.Field v-if="!importing" name="root" v-slot="{ field }">
               <Field :data-disabled="!!profile">
                 <div class="flex items-center gap-1">
                   <FieldLabel for="profile-root">资料目录</FieldLabel>
@@ -228,18 +306,94 @@ async function browse() {
                 </InputGroup>
               </Field>
             </form.Field>
-            <form.Field name="proxy" v-slot="{ field }">
-              <ProxyFields
-                :model-value="field.state.value"
-                :errors="
-                  field.state.meta.errors.map((error) =>
-                    typeof error === 'string' ? error : (error?.message ?? '代理配置无效'),
-                  )
-                "
-                @update:model-value="(value) => field.handleChange(value)"
-              />
-            </form.Field>
           </template>
+          <template v-if="importing">
+            <FieldSet :data-invalid="!importSelectionValid">
+              <FieldLegend>导入内容</FieldLegend>
+              <ToggleGroup
+                type="multiple"
+                variant="outline"
+                class="flex flex-wrap"
+                :model-value="importParts"
+                :disabled="busy"
+                @update:model-value="updateImportParts"
+              >
+                <ToggleGroupItem value="login">登录状态</ToggleGroupItem>
+                <ToggleGroupItem value="instance">实例资料</ToggleGroupItem>
+              </ToggleGroup>
+              <FieldDescription>至少选择一项。选择实例资料时会按迁移包内容恢复其依赖的登录配置。</FieldDescription>
+              <FieldError v-if="!importSelectionValid" :errors="['请至少选择一种导入类型。']" />
+            </FieldSet>
+            <Field :data-invalid="!importPath.trim() && !!importError">
+              <FieldLabel for="migration-path">资料包</FieldLabel>
+              <InputGroup>
+                <InputGroupInput
+                  id="migration-path"
+                  :model-value="importPath"
+                  :disabled="busy"
+                  placeholder="选择 .mawemig 文件"
+                  @update:model-value="(value: unknown) => { importPath = String(value) }"
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton type="button" :disabled="busy" aria-label="选择导入文件" @click="browseFile">
+                    <FolderOpenIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+              <FieldDescription>支持 ChatGPT 独立实例的迁移包。</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel for="migration-password">导入密码</FieldLabel>
+              <Input
+                id="migration-password"
+                v-model="importPassword"
+                type="password"
+                autocomplete="off"
+                :disabled="busy"
+              />
+              <FieldDescription>迁移包密码须为 6 到 1024 个字符。</FieldDescription>
+            </Field>
+            <FieldError v-if="importError" :errors="[importError]" />
+          </template>
+          <form.Field v-if="importing && source !== 'default'" name="root" v-slot="{ field }">
+            <Field :data-disabled="!!profile">
+              <div class="flex items-center gap-1">
+                <FieldLabel for="profile-root">资料目录</FieldLabel>
+                <FieldHelp label="资料目录" :text="rootHelp" />
+              </div>
+              <InputGroup>
+                <InputGroupInput
+                  id="profile-root"
+                  :model-value="field.state.value"
+                  :disabled="!!profile"
+                  :placeholder="rootPlaceholder"
+                  :title="profile ? field.state.value : rootPlaceholder"
+                  @update:model-value="(value: string | number) => field.handleChange(String(value))"
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    type="button"
+                    :disabled="!!profile"
+                    aria-label="选择资料目录"
+                    @click="browse"
+                  >
+                    <FolderOpenIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+            </Field>
+          </form.Field>
+          <form.Field v-if="source !== 'default'" name="proxy" v-slot="{ field }">
+            <ProxyFields
+              :model-value="field.state.value"
+              :errors="
+                field.state.meta.errors.map((error) =>
+                  typeof error === 'string' ? error : (error?.message ?? '代理配置无效'),
+                )
+              "
+              @update:model-value="(value) => field.handleChange(value)"
+            />
+          </form.Field>
           <Field v-if="!profile" orientation="horizontal">
             <Checkbox
               id="launch-after"
@@ -254,11 +408,8 @@ async function browse() {
         <Button variant="outline" type="button" :disabled="busy" @click="close">
           取消
         </Button>
-        <Button v-if="importing" form="instance-import-form" type="submit" :disabled="busy">
-          {{ importBusy ? '导入中…' : '导入并创建实例' }}
-        </Button>
-        <Button v-else form="profile-form" type="submit" :disabled="busy">
-          {{ manager.busy.saveProfile ? '保存中…' : '保存实例' }}
+        <Button form="profile-form" type="submit" :disabled="busy">
+          {{ busy ? (importing ? '导入中…' : '保存中…') : (importing ? '导入并创建实例' : '保存实例') }}
         </Button>
       </DialogFooter>
     </DialogContent>
