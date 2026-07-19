@@ -46,6 +46,18 @@ pub enum ImportScope {
     Login,
 }
 
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+pub struct ImportDestination {
+    pub root: String,
+    pub name: String,
+    #[ts(optional)]
+    pub note: Option<String>,
+    #[ts(optional)]
+    pub color: Option<String>,
+    #[ts(optional)]
+    pub proxy: Option<ProxyConfig>,
+}
+
 #[derive(Clone, Default)]
 pub struct Password(Zeroizing<String>);
 impl std::fmt::Debug for Password {
@@ -581,13 +593,16 @@ pub fn import(
     engine: &Engine,
     config: &mut Config,
     file: &Path,
-    root: &str,
-    name: &str,
+    destination: &ImportDestination,
     password: &Password,
     scope: ImportScope,
 ) -> Result<serde_json::Value> {
     // Deny concurrent writers while authenticating and replaying the same package handle.
-    let mut file = OpenOptions::new().read(true).share_mode(1).open(file)?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(file)
+        .map_err(|error| Error::new(format!("无法打开迁移包 {}：{error}", file.display())))?;
     let mut magic = [0; 8];
     file.read_exact(&mut magic)?;
     let (login, instance) = if magic == encrypted::MAGIC {
@@ -626,19 +641,22 @@ pub fn import(
         .unwrap_or_else(|| (String::new(), "#be185d".into()));
     let input = ProfileInput {
         app: "chatgpt".into(),
-        name: name.trim().into(),
-        note,
-        color,
+        name: destination.name.trim().into(),
+        note: destination.note.clone().unwrap_or(note),
+        color: destination.color.clone().unwrap_or(color),
         source: "managed".into(),
-        root: if root.trim().is_empty() {
+        root: if destination.root.trim().is_empty() {
             Path::new(&config.settings.default_root)
                 .join(&id)
                 .to_string_lossy()
                 .into_owned()
         } else {
-            root.trim().into()
+            destination.root.trim().into()
         },
-        proxy: config.settings.default_proxy.clone(),
+        proxy: destination
+            .proxy
+            .clone()
+            .unwrap_or_else(|| config.settings.default_proxy.clone()),
     };
     storage::validate_profile(&input)?;
     require(
@@ -825,6 +843,13 @@ mod tests {
     fn password(text: &str) -> Password {
         Password(Zeroizing::new(text.into()))
     }
+    fn destination_for(root: &Path, name: &str) -> ImportDestination {
+        ImportDestination {
+            root: root.to_str().unwrap().into(),
+            name: name.into(),
+            ..Default::default()
+        }
+    }
     fn fixture_file(parent: &Path) -> PathBuf {
         let file = parent.join("fixture.mawemig");
         fs::write(&file, FIXTURE).unwrap();
@@ -900,8 +925,7 @@ mod tests {
                 &engine,
                 &mut config,
                 &file,
-                root.to_str().unwrap(),
-                "Wrong password",
+                &destination_for(&root, "Wrong password"),
                 &password("wrong-password-1234567890"),
                 ImportScope::Package,
             )
@@ -928,13 +952,16 @@ mod tests {
         let result = engine
             .execute(crate::Request::ImportInstance {
                 path: file.to_string_lossy().into_owned(),
-                root: root.to_string_lossy().into_owned(),
-                name: "Synthetic migrated".into(),
+                destination: ImportDestination {
+                    note: Some("导入备注".into()),
+                    ..destination_for(&root, "Synthetic migrated")
+                },
                 password: pw.clone(),
                 scope: ImportScope::Package,
             })
             .unwrap();
         let profile: Profile = serde_json::from_value(result["profile"].clone()).unwrap();
+        assert_eq!(profile.note, "导入备注");
         let target = target_for_home(&root.join("codex-home")).unwrap();
         let secret = windows::read(&target).unwrap().unwrap();
         let _cleanup = TestCredential {
@@ -964,8 +991,7 @@ mod tests {
                 &engine,
                 &mut config,
                 &file,
-                root.to_str().unwrap(),
-                "Existing directory",
+                &destination_for(&root, "Existing directory"),
                 &pw,
                 ImportScope::Package,
             )
@@ -978,8 +1004,7 @@ mod tests {
                 &engine,
                 &mut config,
                 &file,
-                new_root.to_str().unwrap(),
-                "Synthetic migrated",
+                &destination_for(&new_root, "Synthetic migrated"),
                 &pw,
                 ImportScope::Package,
             )
@@ -1026,8 +1051,7 @@ mod tests {
                 &engine,
                 &mut config,
                 &file,
-                root.to_str().unwrap(),
-                "Collision",
+                &destination_for(&root, "Collision"),
                 &pw,
                 ImportScope::Package,
             )
@@ -1047,8 +1071,7 @@ mod tests {
                 &engine,
                 &mut config,
                 &file,
-                failed.to_str().unwrap(),
-                "Failed save",
+                &destination_for(&failed, "Failed save"),
                 &pw,
                 ImportScope::Package,
             )
@@ -1073,8 +1096,7 @@ mod tests {
             &engine,
             &mut config,
             &file,
-            "",
-            "Default destination",
+            &destination_for(Path::new(""), "Default destination"),
             &password(TEST_PASSWORD),
             ImportScope::Package,
         )
@@ -1161,8 +1183,7 @@ mod tests {
                 &manager,
                 &mut config,
                 &bundle,
-                destination.to_str().unwrap(),
-                name,
+                &destination_for(&destination, name),
                 &pw,
                 ImportScope::Package,
             )
@@ -1224,8 +1245,7 @@ mod tests {
             &manager,
             &mut config,
             &legacy,
-            source.to_str().unwrap(),
-            "Source",
+            &destination_for(&source, "Source"),
             &password(TEST_PASSWORD),
             ImportScope::Package,
         )
@@ -1273,8 +1293,7 @@ mod tests {
             &manager,
             &mut config,
             &bundle,
-            target.to_str().unwrap(),
-            "Imported",
+            &destination_for(&target, "Imported"),
             &pw,
             ImportScope::Package,
         )
@@ -1317,8 +1336,7 @@ mod tests {
             &manager,
             &mut config,
             &bundle,
-            login.to_str().unwrap(),
-            "Login only",
+            &destination_for(&login, "Login only"),
             &pw,
             ImportScope::Login,
         )
@@ -1349,8 +1367,7 @@ mod tests {
                 &manager,
                 &mut config,
                 &damaged,
-                rejected.to_str().unwrap(),
-                "Rejected",
+                &destination_for(&rejected, "Rejected"),
                 &pw,
                 ImportScope::Login
             )
@@ -1404,8 +1421,7 @@ mod tests {
             &manager,
             &mut config,
             &bundle,
-            root.to_str().unwrap(),
-            "Unsafe",
+            &destination_for(&root, "Unsafe"),
             &pw,
             ImportScope::Package,
         )

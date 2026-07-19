@@ -98,7 +98,9 @@ impl Storage {
     }
     pub fn write_runtime(&self, id: &str, record: &RuntimeRecord) -> Result<()> {
         require(uuid::Uuid::parse_str(id).is_ok(), "实例 ID 无效。")?;
-        write_json(&self.runtime_path(id), record, None)
+        let path = self.runtime_path(id);
+        write_json(&path, record, None)
+            .map_err(|e| Error::new(format!("无法保存实例运行状态 {}：{e}", path.display())))
     }
 }
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {

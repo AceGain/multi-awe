@@ -147,7 +147,12 @@ pub fn real(path: &Path) -> Result<PathBuf> {
         match std::fs::symlink_metadata(&ancestor) {
             Ok(_) => break,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                return Err(Error::new(format!(
+                    "无法检查资料位置 {}：{error}",
+                    ancestor.display()
+                )));
+            }
         }
         suffix.push(
             ancestor
@@ -159,7 +164,8 @@ pub fn real(path: &Path) -> Result<PathBuf> {
     }
     // Canonicalization must follow an existing link, including a dangling one. Treating
     // dangling links or inaccessible ancestors as absent would invent a different path.
-    let canonical = std::fs::canonicalize(ancestor)?;
+    let canonical = std::fs::canonicalize(&ancestor)
+        .map_err(|e| Error::new(format!("无法解析资料位置 {}：{e}", ancestor.display())))?;
     require(canonical.is_dir(), "资料位置指向文件。")?;
     let text = canonical.to_string_lossy();
     let mut resolved = PathBuf::from(text.strip_prefix("\\\\?\\").unwrap_or(&text));

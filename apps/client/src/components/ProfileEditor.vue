@@ -81,21 +81,27 @@ const form = useForm({
 })
 const app = form.useStore((state) => state.values.app)
 const source = form.useStore((state) => state.values.source)
-const rootPlaceholder = computed(() => source.value === 'managed'
-  ? `默认：${manager.config?.settings.defaultRoot || '自动建立独立目录'}（自定义目录须为空）`
-  : app.value === 'opencode' ? '选择由 MultiAWE 创建的 OpenCode 资料目录' : '选择包含 desktop-data 和 codex-home 的资料目录',
-)
-const rootHelp = computed(() => props.profile
-  ? '已有实例的资料目录不可修改。'
-  : source.value === 'managed'
+const rootPlaceholder = computed(() => {
+  if (importing.value) return '留空使用默认位置，或输入尚不存在的新目录'
+  if (source.value === 'managed') return `默认：${manager.config?.settings.defaultRoot || '自动建立独立目录'}（自定义目录须为空）`
+  return app.value === 'opencode' ? '选择由 MultiAWE 创建的 OpenCode 资料目录' : '选择包含 desktop-data 和 codex-home 的资料目录'
+})
+const rootHelp = computed(() => {
+  if (props.profile) return '已有实例的资料目录不可修改。'
+  if (importing.value) return '迁移包会恢复到新目录。留空可在默认资料位置自动创建。'
+  return source.value === 'managed'
     ? '留空将自动建立独立目录；选择自定义目录时，该目录必须为空。'
-    : '直接使用所选资料目录，并保留已有登录资料。',
-)
+    : '直接使用所选资料目录，并保留已有登录资料。'
+})
 function selectSource(value: unknown) {
   if (!value) return
   editorSource.value = value as EditorSource
-  if (editorSource.value === 'migration' && app.value !== 'chatgpt') form.setFieldValue('app', 'chatgpt')
-  if (editorSource.value !== 'migration') form.setFieldValue('source', editorSource.value)
+  if (editorSource.value === 'migration') {
+    form.setFieldValue('app', 'chatgpt')
+    form.setFieldValue('source', 'managed')
+  } else {
+    form.setFieldValue('source', editorSource.value)
+  }
 }
 function updateImportParts(value: unknown) {
   if (!Array.isArray(value)) return
@@ -133,19 +139,19 @@ async function submitImport(value: ProfileInput) {
       path: importPath.value.trim(),
       root: value.root,
       name: value.name,
+      note: value.note || undefined,
+      color: value.color !== defaults.color ? value.color : undefined,
+      proxy: value.proxy,
       password: importPassword.value,
       scope,
     })
     manager.config = parseConfig(result.config)
-    const profile = await manager.saveProfile({
-      ...value,
-      app: 'chatgpt',
-      source: 'imported',
-      root: result.profile.root,
-    }, result.profile.id)
-    if (!profile) return
-    if (launchAfter.value) await manager.action(profile.id, 'start')
-    toast.success('实例已导入', { description: '启动前可在实例详情核对代理设置。' })
+    const profile = result.profile
+    if (launchAfter.value && !(await manager.action(profile.id, 'start'))) {
+      toast.warning('实例已导入，启动请求失败', { id: 'manager-error', description: manager.error, duration: 8000 })
+    } else {
+      toast.success('实例已导入')
+    }
     void manager.refreshLogs().catch(() => {})
     void manager.refresh()
     emit('imported', profile.id)
