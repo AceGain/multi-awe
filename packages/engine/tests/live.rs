@@ -111,7 +111,7 @@ fn real_msix_launch_and_preservation() {
     });
     let runtime = &first.profiles[0];
     let pid = runtime.main_pid.unwrap();
-    // The test process may itself be elevated. The lifecycle assertions below cover the package launch.
+    assert_package_family(pid, &installation.family);
     let backend = first
         .processes
         .iter()
@@ -192,6 +192,7 @@ fn real_msix_launch_and_preservation() {
     let reopened = wait(&engine, &id, |_, p| p.state == "running" && p.visible);
     assert_ne!(reopened.profiles[0].main_pid, Some(pid));
     let reopened_pid = reopened.profiles[0].main_pid.unwrap();
+    assert_package_family(reopened_pid, &installation.family);
     let deadline = Instant::now() + Duration::from_secs(12);
     while window::app_id(reopened_pid).unwrap_or_default() != format!("Local.MultiGPT.{id}") {
         assert!(
@@ -214,6 +215,27 @@ fn real_msix_launch_and_preservation() {
     assert_eq!(std::fs::read(data_before).ok(), config_before);
     std::fs::write(root.join("passed.json"),serde_json::to_vec_pretty(&serde_json::json!({"installation":installation.version,"isolatedLaunch":true,"codexAttribution":true,"proxyInherited":true,"stableTaskbarIdentity":true,"liveAppearance":true,"reopenedDataPreserved":true,"existingInstancesUnaffected":true})).unwrap()).unwrap();
     println!("Evidence: {}", root.display());
+}
+
+fn assert_package_family(pid: u32, expected: &str) {
+    use multi_awe_engine::platform::windows::ffi::OwnedHandle;
+    use windows_sys::Win32::{
+        Storage::Packaging::Appx::{GetPackageFamilyName, PACKAGE_FAMILY_NAME_MAX_LENGTH},
+        System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+
+    let process = OwnedHandle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+    let mut name = [0u16; PACKAGE_FAMILY_NAME_MAX_LENGTH as usize + 1];
+    let mut length = name.len() as u32;
+    let status = unsafe { GetPackageFamilyName(process.0, &mut length, name.as_mut_ptr()) };
+    assert_eq!(
+        status, 0,
+        "ChatGPT updater requires a packaged main process"
+    );
+    assert_eq!(
+        String::from_utf16(&name[..length as usize - 1]).unwrap(),
+        expected
+    );
 }
 
 #[test]

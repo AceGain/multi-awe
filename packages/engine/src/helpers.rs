@@ -73,14 +73,7 @@ fn chatgpt_admin(args: &[String]) -> Result<()> {
     let store = Storage::new(data)?;
     let result = match action.as_str() {
         "focus" => profiles::chatgpt_admin_focus(&store, &id),
-        action => profiles::chatgpt_admin_lifecycle(&store, &id, action).and_then(|()| {
-            if action == "restart" {
-                let installation =
-                    installation::detect().ok_or_else(|| Error::new("未检测到 ChatGPT 安装。"))?;
-                launcher::packaged(&installation, &std::env::current_exe()?, &store.data, &id)?;
-            }
-            Ok(())
-        }),
+        action => profiles::chatgpt_admin_lifecycle(&store, &id, action),
     };
     if let Err(error) = &result {
         let _ = crate::logging::write(&store.data, Some(&id), "chatgptAdmin", &error.message);
