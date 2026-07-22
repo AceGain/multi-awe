@@ -1,4 +1,3 @@
-//! Package activation ABI is version-sensitive. Keep this adapter isolated and live-tested.
 use super::ffi::*;
 use crate::{
     error::{Error, Result},
@@ -42,6 +41,28 @@ pub(crate) fn configure_proxy(command: &mut Command, proxy: Option<&str>) {
     } else {
         command.arg("--no-proxy-server");
     }
+}
+
+pub(crate) fn chatgpt_command(
+    program: &Path,
+    executable: &Path,
+    root: &Path,
+    proxy: Option<&str>,
+) -> Result<Command> {
+    let desktop = root.join("desktop-data");
+    let mut command = hidden(program);
+    command
+        .current_dir(
+            executable
+                .parent()
+                .ok_or_else(|| Error::new("ChatGPT 安装路径无效。"))?,
+        )
+        .arg("--do-not-de-elevate")
+        .arg(format!("--user-data-dir={}", desktop.display()))
+        .env("CODEX_HOME", root.join("codex-home"))
+        .env("CODEX_ELECTRON_USER_DATA_PATH", desktop);
+    configure_proxy(&mut command, proxy);
+    Ok(command)
 }
 
 pub(crate) fn run_chatgpt_admin(exe: &Path, data: &Path, id: &str, action: &str) -> Result<()> {
@@ -97,18 +118,43 @@ pub(crate) fn start_chatgpt(
         return default_app(installation);
     }
     packaged(installation, exe, data, &profile.id)
-        .map_err(|e| Error::new(format!("无法激活 ChatGPT 的 MSIX 启动助手：{e}")))
+        .map_err(|e| Error::new(format!("无法启动 ChatGPT 独立实例：{e}")))
 }
 
 pub fn packaged(installation: &Installation, exe: &Path, data: &Path, id: &str) -> Result<()> {
-    packaged_helper(
+    let mut helper = hidden(exe);
+    helper
+        .args(["--package-launch", "--data-dir"])
+        .arg(data)
+        .args(["--profile", id]);
+    if super::installation::chatgpt_alias()?.is_some() {
+        helper.arg("--chatgpt-use-alias").spawn()?;
+        return Ok(());
+    }
+
+    // Older installs and elevated starts cannot use the per-user alias.
+    let activation = packaged_helper(
         installation,
         exe,
         &format!(
             "--package-launch --data-dir \"{}\" --profile {id}",
             data.display()
         ),
-    )
+    );
+    if let Err(error) = activation {
+        let _ = crate::logging::write(
+            data,
+            Some(id),
+            "chatgptLaunchFallback",
+            &format!("MSIX 启动助手不可用，改用已安装的 ChatGPT：{error}"),
+        );
+        helper.spawn().map_err(|e| {
+            Error::new(format!(
+                "无法启动 ChatGPT 助手：{e}（MSIX 启动失败：{error}）"
+            ))
+        })?;
+    }
+    Ok(())
 }
 
 pub(crate) fn reopen(
@@ -120,25 +166,34 @@ pub(crate) fn reopen(
 ) -> Result<()> {
     let pid = target.pid.to_string();
     let created = &target.created_at;
-    if installation.family == "ai.opencode.desktop" {
-        hidden(exe)
-            .args(["--package-reopen", "--data-dir"])
-            .arg(data)
-            .args(["--profile", id, "--pid", &pid, "--created", created])
-            .spawn()?;
-        Ok(())
-    } else {
-        packaged_helper(
-            installation,
-            exe,
-            &format!(
-                "--package-reopen --data-dir \"{}\" --profile {id} --pid {pid} --created {created}",
-                data.display()
-            ),
-        )
+    let mut helper = hidden(exe);
+    helper
+        .args(["--package-reopen", "--data-dir"])
+        .arg(data)
+        .args(["--profile", id, "--pid", &pid, "--created", created]);
+    // Reopen in the same package context as the running instance. Existing
+    // profiles may still be running a process from a breakaway or direct launch.
+    if installation.family == super::installation::FAMILY
+        && super::process::has_package_identity(target.pid)?
+    {
+        if super::installation::chatgpt_alias()?.is_some() {
+            helper.arg("--chatgpt-use-alias");
+        } else {
+            return packaged_helper(
+                installation,
+                exe,
+                &format!(
+                    "--package-reopen --data-dir \"{}\" --profile {id} --pid {pid} --created {created}",
+                    data.display()
+                ),
+            );
+        }
     }
+    helper.spawn()?;
+    Ok(())
 }
 
+// Compatibility path for installations without a usable AppExecutionAlias.
 fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> Result<()> {
     let _apartment = Apartment::new()?;
     unsafe {
@@ -173,7 +228,8 @@ fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> 
             &class,
             &Guid::new(1, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]),
             &mut factory,
-        ))?;
+        ))
+        .map_err(|e| Error::new(format!("获取 MSIX 启动类工厂失败：{e}")))?;
         let factory = Com(factory as _);
         let create: unsafe extern "system" fn(
             *mut *mut usize,
@@ -187,7 +243,8 @@ fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> 
             std::ptr::null_mut(),
             &iid,
             &mut activator,
-        ))?;
+        ))
+        .map_err(|e| Error::new(format!("创建 MSIX 启动接口失败：{e}")))?;
         let activator = Com(activator as _);
         let activate: unsafe extern "system" fn(
             *mut *mut usize,
@@ -207,7 +264,7 @@ fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> 
         const DAXAO_NO_ERROR_UI: u32 = 8;
         const DAXAO_CHECK_FOR_APPINSTALLER_UPDATES: u32 = 16;
         const DAXAO_CENTENNIAL_PROCESS: u32 = 32;
-        hr(activate(
+        let status = activate(
             activator.0,
             aumid.as_ptr(),
             program.as_ptr(),
@@ -218,9 +275,9 @@ fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> 
                 | DAXAO_CENTENNIAL_PROCESS,
             0,
             &mut process,
-        ))?;
+        );
         let _handle = OwnedHandle(process);
-        Ok(())
+        hr(status).map_err(|e| Error::new(format!("激活 MSIX 启动助手失败：{e}")))
     }
 }
 pub fn default_app(installation: &Installation) -> Result<()> {
@@ -243,4 +300,47 @@ pub fn appearance(exe: &Path, data: &Path, id: &str, pid: u32, created: &str) ->
         ])
         .spawn()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chatgpt_alias_and_image_launches_use_the_same_isolation_settings() {
+        let executable = Path::new(r"C:\Program Files\WindowsApps\OpenAI.Codex\app\ChatGPT.exe");
+        let alias = Path::new(r"C:\Aliases\chatgpt-desktop.exe");
+        let root = Path::new(r"C:\实例资料\GPT D");
+        let proxy = "http://127.0.0.1:8080";
+        for program in [alias, executable] {
+            let command = chatgpt_command(program, executable, root, Some(proxy)).unwrap();
+            assert_eq!(command.get_program(), program.as_os_str());
+            assert_eq!(command.get_current_dir(), executable.parent());
+            let args = command.get_args().collect::<Vec<_>>();
+            assert_eq!(
+                args,
+                [
+                    "--do-not-de-elevate",
+                    r"--user-data-dir=C:\实例资料\GPT D\desktop-data",
+                    "--proxy-server=http://127.0.0.1:8080",
+                ]
+            );
+            let env = command
+                .get_envs()
+                .collect::<std::collections::HashMap<_, _>>();
+            for (name, value) in [
+                ("CODEX_HOME", r"C:\实例资料\GPT D\codex-home"),
+                (
+                    "CODEX_ELECTRON_USER_DATA_PATH",
+                    r"C:\实例资料\GPT D\desktop-data",
+                ),
+                ("HTTPS_PROXY", proxy),
+            ] {
+                assert_eq!(
+                    env.get(std::ffi::OsStr::new(name)),
+                    Some(&Some(std::ffi::OsStr::new(value)))
+                );
+            }
+        }
+    }
 }

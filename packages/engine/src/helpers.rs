@@ -116,9 +116,21 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         storage::validate_root(profile, &config, &store.data, false)?;
         let installation = installation::for_app(&profile.app)
             .ok_or_else(|| Error::new("桌面应用安装状态已经变化。"))?;
-        let mut command = launcher::hidden(std::path::Path::new(&installation.path));
-        if profile.app == "opencode" {
+        let executable = std::path::Path::new(&installation.path);
+        let profile_root = std::path::Path::new(&profile.root);
+        let use_alias = profile.app == "chatgpt" && args.iter().any(|a| a == "--chatgpt-use-alias");
+        let alias = if use_alias {
+            installation::chatgpt_alias()?
+        } else {
+            None
+        };
+        require(
+            !reopen || !use_alias || alias.is_some(),
+            "ChatGPT 的 Windows 执行别名已不可用，请重试。",
+        )?;
+        let mut command = if profile.app == "opencode" {
             installation::check_opencode_isolation(&installation)?;
+            let mut command = launcher::hidden(executable);
             // Packaged Electron builds expose this internal isolation hook. It sets userData,
             // sessionData and all four XDG roots before acquiring the single-instance lock.
             for (key, _) in std::env::vars_os() {
@@ -151,31 +163,15 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
                 command.env(key, PathBuf::from(&profile.root).join(directory));
             }
             launcher::configure_proxy(&mut command, run.proxy.as_deref());
-        } else {
-            let executable = std::path::Path::new(&installation.path);
             command
-                .current_dir(
-                    executable
-                        .parent()
-                        .ok_or_else(|| Error::new("ChatGPT 安装路径无效。"))?,
-                )
-                .arg("--do-not-de-elevate")
-                .arg(format!(
-                    "--user-data-dir={}",
-                    std::path::Path::new(&profile.root)
-                        .join("desktop-data")
-                        .display()
-                ))
-                .env(
-                    "CODEX_HOME",
-                    std::path::Path::new(&profile.root).join("codex-home"),
-                )
-                .env(
-                    "CODEX_ELECTRON_USER_DATA_PATH",
-                    std::path::Path::new(&profile.root).join("desktop-data"),
-                );
-            launcher::configure_proxy(&mut command, run.proxy.as_deref());
-        }
+        } else {
+            launcher::chatgpt_command(
+                alias.as_deref().unwrap_or(executable),
+                executable,
+                profile_root,
+                run.proxy.as_deref(),
+            )?
+        };
         let backend_ready = if let Some(target) = &reopen_target {
             if target.role == "main" {
                 // In a running Electron instance, the same userData directory routes this
@@ -280,7 +276,32 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             }
             backend_identity = Some(identity);
         }
-        let child = match command.spawn() {
+        let spawned = command.spawn().or_else(|error| {
+            use windows_sys::Win32::Foundation::{
+                ERROR_CANT_ACCESS_FILE, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+            };
+            let alias_unavailable = matches!(
+                error.raw_os_error().map(|code| code as u32),
+                Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_CANT_ACCESS_FILE)
+            );
+            if alias.is_some() && alias_unavailable {
+                let _ = crate::logging::write(
+                    &store.data,
+                    Some(&id),
+                    "chatgptLaunchFallback",
+                    &format!("执行别名不可用，改用已安装的 ChatGPT：{error}"),
+                );
+                return Ok(launcher::chatgpt_command(
+                    executable,
+                    executable,
+                    profile_root,
+                    run.proxy.as_deref(),
+                )?
+                .spawn()?);
+            }
+            Err(Error::from(error))
+        });
+        let child = match spawned {
             Ok(child) => child,
             Err(error) => {
                 if let Some(identity) = backend_identity {

@@ -23,11 +23,10 @@ getrandom = "0.3"
 toml = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Etw", "Win32_System_Time", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Etw", "Win32_System_Time", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry"] }
 
 [dev-dependencies]
 tempfile = "3"
-windows-sys = { version = "0.61", features = ["Win32_Storage_Packaging_Appx"] }
 
 [[bin]]
 name = "engine-test-host"

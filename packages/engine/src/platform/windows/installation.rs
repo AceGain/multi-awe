@@ -1,7 +1,44 @@
 use super::ffi::*;
-use crate::models::Installation;
+use crate::{error::Result, models::Installation};
+use std::path::PathBuf;
+use windows_sys::Win32::{
+    Foundation::INVALID_HANDLE_VALUE,
+    Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, WIN32_FIND_DATAW,
+    },
+};
 
 pub(crate) const FAMILY: &str = "OpenAI.Codex_2p2nqsd0c76g0";
+
+pub(crate) fn chatgpt_alias() -> Result<Option<PathBuf>> {
+    // An elevated lifecycle helper must only execute the protected package image.
+    if super::process::is_elevated(std::process::id())? {
+        return Ok(None);
+    }
+    let Some(local) = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+    else {
+        return Ok(None);
+    };
+    let path = local
+        .join("Microsoft/WindowsApps")
+        .join(FAMILY)
+        .join("chatgpt-desktop.exe");
+    // The Windows SDK reports the reparse tag in dwReserved0 for an exact file lookup.
+    const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001b;
+    let registered = unsafe {
+        let mut entry = WIN32_FIND_DATAW::default();
+        let search = FindFirstFileW(wide(&path).as_ptr(), &mut entry);
+        if search == INVALID_HANDLE_VALUE {
+            return Ok(None);
+        }
+        FindClose(search);
+        entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            && entry.dwReserved0 == IO_REPARSE_TAG_APPEXECLINK
+    };
+    Ok(registered.then_some(path))
+}
 
 pub fn for_app(app: &str) -> Option<Installation> {
     match app {

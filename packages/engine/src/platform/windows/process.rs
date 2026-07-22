@@ -5,13 +5,30 @@ use crate::{
 };
 use std::{collections::HashSet, ffi::c_void, io, mem::size_of};
 use windows_sys::Win32::{
-    Foundation::ERROR_ACCESS_DENIED,
+    Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER},
     Security::{
         GetLengthSid, GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER,
         TokenElevation, TokenUser,
     },
+    Storage::Packaging::Appx::GetPackageFamilyName,
     System::Threading::{OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
 };
+
+pub(super) fn has_package_identity(pid: u32) -> Result<bool> {
+    let process = OwnedHandle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+    if process.0.is_null() {
+        return Err(os_error("无法打开 ChatGPT 进程"));
+    }
+    let mut length = 0;
+    match unsafe { GetPackageFamilyName(process.0, &mut length, std::ptr::null_mut()) } {
+        ERROR_INSUFFICIENT_BUFFER => Ok(true),
+        APPMODEL_ERROR_NO_PACKAGE => Ok(false),
+        status => Err(Error::new(format!(
+            "无法读取 ChatGPT 的 Windows 包身份：{}",
+            io::Error::from_raw_os_error(status as i32)
+        ))),
+    }
+}
 
 fn query_token(pid: u32) -> io::Result<OwnedHandle> {
     unsafe {
