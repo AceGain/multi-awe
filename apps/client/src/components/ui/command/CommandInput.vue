@@ -31,6 +31,7 @@ const { filterState } = useCommand()
   >
     <InputGroup class="bg-input/30 border-input/30 h-8! rounded-lg! shadow-none! *:data-[slot=input-group-addon]:pl-2!">
       <ListboxFilter
+        autocomplete="off"
         v-bind="{ ...forwardedProps, ...$attrs }"
         v-model="filterState.search"
         data-slot="command-input"

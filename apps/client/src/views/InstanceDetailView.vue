@@ -140,27 +140,27 @@ async function remove() {
       <div class="flex flex-col gap-3 p-3">
         <dl class="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
           <dt v-if="profile.note" class="text-muted-foreground">备注</dt>
-          <dd v-if="profile.note" class="break-all">{{ profile.note }}</dd>
+          <dd v-if="profile.note" class="break-all select-text">{{ profile.note }}</dd>
           <dt class="text-muted-foreground">资料位置</dt>
-          <dd class="break-all">
+          <dd class="break-all" :class="{ 'select-text': profile.source !== 'default' }">
             {{ profile.source === 'default' ? `由系统默认 ${profile.app === 'opencode' ? 'OpenCode' : 'ChatGPT'} 管理` : profile.root }}
           </dd>
           <dt class="text-muted-foreground">代理配置</dt>
           <dd>
             {{ profile.source === 'default' ? '应用自行管理' : proxyLabels[profile.proxy.mode]
-            }}{{ profile.proxy.mode === 'manual' ? ` · ${profile.proxy.url}` : '' }}
+            }}<span v-if="profile.proxy.mode === 'manual'" class="select-text"> · {{ profile.proxy.url }}</span>
             <Badge v-if="proxyPending" variant="outline" class="ml-2">等待重启</Badge>
           </dd>
           <dt class="text-muted-foreground">本次启动代理</dt>
           <dd>
-            {{ runtime?.appliedProxy ? runtime.proxy || '直连' : '未由管理器启动，尚未确认' }}
+            <span :class="{ 'select-text': runtime?.proxy }">{{ runtime?.appliedProxy ? runtime.proxy || '直连' : '未由管理器启动，尚未确认' }}</span>
           </dd>
           <dt class="text-muted-foreground">启动时间</dt>
           <dd>
             {{ runtime?.startedAt ? new Date(runtime.startedAt).toLocaleString() : '—' }}
           </dd>
           <dt class="text-muted-foreground">实例 ID</dt>
-          <dd class="break-all text-xs">{{ profile.id }}</dd>
+          <dd class="break-all text-xs select-text">{{ profile.id }}</dd>
         </dl>
         <div class="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" @click="editing = true">
@@ -238,7 +238,7 @@ async function remove() {
             class="flex flex-wrap gap-x-4 gap-y-1 text-sm"
           >
             <time class="text-muted-foreground">{{ new Date(log.time).toLocaleString() }}</time>
-            <span>{{ log.message }}</span>
+            <span class="select-text">{{ log.message }}</span>
           </li>
         </ol>
         <p v-else class="text-sm text-muted-foreground">暂无操作记录</p>

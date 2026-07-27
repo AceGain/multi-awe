@@ -1,18 +1,21 @@
 mod commands;
 mod lifecycle;
 mod tray;
+mod tray_chats;
+mod webview;
 use multi_awe_engine::Engine;
 use std::sync::{Arc, atomic::AtomicBool};
 use tauri::{Emitter, Manager};
+
 pub(crate) struct AppState {
     engine: Arc<Engine>,
+    companion: Arc<tray::Companion>,
     close_to_tray: AtomicBool,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(tray::InstanceTrays::default())
         .on_menu_event(tray::on_menu_event)
         .on_tray_icon_event(tray::on_tray_event)
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -34,11 +37,29 @@ pub fn run() {
                 .map(|c| c.settings.close_behavior == "tray")
                 .unwrap_or(true);
             let handle = app.handle().clone();
+            let companion = Arc::new(tray::Companion::new(
+                &engine.storage.data,
+                &engine.executable,
+            ));
+            companion.ensure_running(|| true);
+            let tray_companion = companion.clone();
+            let tray_engine = Arc::downgrade(&engine);
             engine.listen(Arc::new(move |snapshot| {
                 let _ = handle.emit("runtime-updated", &snapshot);
-                let app = handle.clone();
-                let _ = handle.run_on_main_thread(move || {
-                    tray::reconcile_native_chatgpt(&app, &snapshot);
+                tray_companion.ensure_running(|| {
+                    tray_engine
+                        .upgrade()
+                        .and_then(|engine| engine.storage.read().ok())
+                        .is_some_and(|config| {
+                            config.profiles.iter().any(|profile| {
+                                profile.source != "default"
+                                    && snapshot.profiles.iter().any(|state| {
+                                        state.id == profile.id
+                                            && (state.main_pid.is_some()
+                                                || state.state == "starting")
+                                    })
+                            })
+                        })
                 });
             }));
             let handle = app.handle().clone();
@@ -47,9 +68,13 @@ pub fn run() {
             }));
             app.manage(AppState {
                 engine: engine.clone(),
+                companion,
                 close_to_tray: AtomicBool::new(close_to_tray),
             });
             tray::create(app.handle())?;
+            if let Some(window) = app.get_webview_window("main") {
+                webview::configure(&window)?;
+            }
             engine.start_monitor();
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -67,12 +92,21 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(lifecycle::on_window_event)
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building MultiAWE")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                tray::restore_native_chatgpt(app);
                 app.state::<AppState>().engine.stop_sampling();
             }
         });
+}
+
+pub fn run_instance_trays(data: std::path::PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    let mut context = context();
+    context.config_mut().app.windows.clear();
+    tray::run_companion(data, context)
+}
+
+fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
 }

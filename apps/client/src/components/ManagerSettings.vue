@@ -162,7 +162,7 @@ function theme(value: unknown) {
                   <ToggleGroupItem value="exit">退出管理器</ToggleGroupItem>
                 </ToggleGroup>
                 <FieldDescription
-                  >已启动的实例继续运行；双击托盘图标可恢复管理器。</FieldDescription
+                  >退出管理器后，运行中的独立实例仍可通过托盘打开。点击 MultiAWE 图标可恢复已隐藏的窗口。</FieldDescription
                 >
               </FieldContent>
             </Field>
@@ -181,11 +181,11 @@ function theme(value: unknown) {
           <dt class="text-muted-foreground">OpenCode</dt>
           <dd>{{ manager.opencodeInstallation?.version ?? '未检测到' }}（实验性）</dd>
           <dt v-if="manager.opencodeInstallation" class="text-muted-foreground">OpenCode 路径</dt>
-          <dd v-if="manager.opencodeInstallation" class="break-all">{{ manager.opencodeInstallation.path }}</dd>
+          <dd v-if="manager.opencodeInstallation" class="break-all select-text">{{ manager.opencodeInstallation.path }}</dd>
           <dt class="text-muted-foreground">管理器数据</dt>
-          <dd class="break-all">{{ manager.dataDir }}</dd>
+          <dd class="break-all select-text">{{ manager.dataDir }}</dd>
           <dt v-if="manager.installation" class="text-muted-foreground">应用路径</dt>
-          <dd v-if="manager.installation" class="break-all">{{ manager.installation.path }}</dd>
+          <dd v-if="manager.installation" class="break-all select-text">{{ manager.installation.path }}</dd>
         </dl>
         <div class="flex flex-wrap gap-2">
           <Button
