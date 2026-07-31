@@ -75,15 +75,19 @@ async function browseFile() {
   <Dialog :open="true" @update:open="value => { if (!value) close() }">
     <DialogContent
       :show-close-button="!busy"
-      class="max-h-[90vh] overflow-y-auto sm:max-w-xl"
+      class="flex max-h-[90dvh] flex-col gap-0 overflow-clip p-0 sm:max-w-xl"
       @escape-key-down="event => { if (busy) event.preventDefault() }"
       @interact-outside="event => { if (busy) event.preventDefault() }"
     >
-      <DialogHeader>
+      <DialogHeader class="min-h-16 shrink-0 justify-center border-b px-6 py-4 pr-14">
         <DialogTitle>导出实例</DialogTitle>
         <DialogDescription>为 {{ profile.name }} 创建加密迁移包。迁移包与密码请分开保管。</DialogDescription>
       </DialogHeader>
-      <form id="instance-export-form" @submit.prevent.stop="form.handleSubmit()">
+      <form
+        id="instance-export-form"
+        class="min-h-0 overflow-y-auto overscroll-contain px-6 py-5 scroll-py-5 [scrollbar-gutter:stable]"
+        @submit.prevent.stop="form.handleSubmit()"
+      >
         <FieldGroup>
           <form.Field name="scope" v-slot="{ field }">
             <Field>
@@ -161,7 +165,7 @@ async function browseFile() {
           <FieldError v-if="error">{{ error }}</FieldError>
         </FieldGroup>
       </form>
-      <DialogFooter>
+      <DialogFooter class="shrink-0 border-t px-6 py-4">
         <Button variant="outline" :disabled="busy" @click="close">取消</Button>
         <Button type="submit" form="instance-export-form" :disabled="busy">
           {{ busy ? '导出中…' : '加密导出' }}
