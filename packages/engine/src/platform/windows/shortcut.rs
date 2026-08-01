@@ -250,13 +250,13 @@ mod tests {
         let path = temp.path().join("Profile B.lnk");
         let exe = std::env::current_exe().unwrap();
         let id = "60718c07-770d-4a1b-8b4e-f9a5c83154b7";
-        let chatgpt = super::super::icon::ensure_shortcut(temp.path(), "chatgpt").unwrap();
-        let opencode = super::super::icon::ensure_shortcut(temp.path(), "opencode").unwrap();
+        let chatgpt = super::super::icon::ensure_shortcut(temp.path()).unwrap();
+        let replacement = temp.path().join("replacement.ico");
+        std::fs::copy(&chatgpt, &replacement).unwrap();
         assert_eq!(chatgpt.file_name().unwrap(), "chatgpt-shortcut.ico");
-        assert_eq!(opencode.file_name().unwrap(), "opencode-shortcut.ico");
         create(&path, &exe, id, "Profile B", &chatgpt, false).unwrap();
         assert_eq!(
-            create(&path, &exe, id, "Profile B", &opencode, false)
+            create(&path, &exe, id, "Profile B", &replacement, false)
                 .unwrap_err()
                 .code,
             "SHORTCUT_EXISTS"
@@ -294,8 +294,8 @@ mod tests {
                 assert_eq!(index, 0);
             };
             check_link(&chatgpt);
-            create(&path, &exe, id, "Profile B", &opencode, true).unwrap();
-            check_link(&opencode);
+            create(&path, &exe, id, "Profile B", &replacement, true).unwrap();
+            check_link(&replacement);
         }
         assert!(
             create(

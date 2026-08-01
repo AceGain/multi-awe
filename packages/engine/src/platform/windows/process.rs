@@ -408,11 +408,6 @@ pub fn environment(pid: u32) -> Result<std::collections::BTreeMap<String, String
         let allowed: HashSet<&str> = [
             "CODEX_HOME",
             "CODEX_ELECTRON_USER_DATA_PATH",
-            "OPENCODE_DESKTOP_TEST_ROOT",
-            "XDG_DATA_HOME",
-            "XDG_CONFIG_HOME",
-            "XDG_CACHE_HOME",
-            "XDG_STATE_HOME",
             "HTTP_PROXY",
             "HTTPS_PROXY",
             "ALL_PROXY",

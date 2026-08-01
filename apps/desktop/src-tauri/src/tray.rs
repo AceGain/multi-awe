@@ -258,11 +258,7 @@ struct TrayDisplay {
 
 impl TrayDisplay {
     fn new(profile: Profile) -> Self {
-        let chats = if profile.app == "chatgpt" {
-            tray_chats::recent(&Path::new(&profile.root).join("codex-home"))
-        } else {
-            Vec::new()
-        };
+        let chats = tray_chats::recent(&Path::new(&profile.root).join("codex-home"));
         Self { chats, profile }
     }
 }
@@ -280,8 +276,7 @@ fn sync_instances(app: &AppHandle, profiles: Vec<TrayDisplay>) -> tauri::Result<
     for display in profiles {
         let profile = &display.profile;
         let old = shown.get(&profile.id);
-        let icon_changed = old
-            .is_none_or(|old| old.profile.color != profile.color || old.profile.app != profile.app);
+        let icon_changed = old.is_none_or(|old| old.profile.color != profile.color);
         if !icon_changed
             && old.is_some_and(|old| old.profile.name == profile.name && old.chats == display.chats)
         {
@@ -316,7 +311,7 @@ fn sync_instances(app: &AppHandle, profiles: Vec<TrayDisplay>) -> tauri::Result<
 }
 
 fn instance_icon(data: &Path, profile: &Profile) -> Option<Image<'static>> {
-    let installation = installation::for_app(&profile.app)?;
+    let installation = installation::detect()?;
     let path = icon::ensure(data, profile, &installation).ok()?;
     let ico = ico::IconDir::read(BufReader::new(File::open(path).ok()?)).ok()?;
     let entry = ico
@@ -361,15 +356,13 @@ fn instance_menu(app: &AppHandle, display: &TrayDisplay) -> tauri::Result<Menu<t
         }
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
-    if display.profile.app == "chatgpt" {
-        menu.append(&MenuItem::with_id(
-            app,
-            format!("chat:{id}:new"),
-            "新建会话",
-            true,
-            None::<&str>,
-        )?)?;
-    }
+    menu.append(&MenuItem::with_id(
+        app,
+        format!("chat:{id}:new"),
+        "新建会话",
+        true,
+        None::<&str>,
+    )?)?;
     for (action, label) in [("focus", "打开窗口"), ("manager", "在 MultiAWE 中查看")] {
         menu.append(&MenuItem::with_id(
             app,

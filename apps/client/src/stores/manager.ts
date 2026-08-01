@@ -24,7 +24,6 @@ export const useManagerStore = defineStore('manager', () => {
     config,
     profiles: savedProfiles,
     installation,
-    opencodeInstallation,
     candidates,
     dataDir,
     logs,
@@ -169,21 +168,12 @@ export const useManagerStore = defineStore('manager', () => {
     return execute('folder', () => native({ action: 'openFolder', target, id: id ?? null }))
   }
   function canFocus(id: string) {
-    const state = runtimeStore.runtime(id)?.state
-    return (
-      state === 'running' ||
-      (state === 'unknown' &&
-        profiles.value.some((profile) => profile.id === id && profile.app === 'opencode') &&
-        snapshot.value?.processes.some(
-          (process) => process.profileId === id && process.name.toLowerCase() === 'opencode-cli.exe',
-        ) === true)
-    )
+    return runtimeStore.runtime(id)?.state === 'running'
   }
   return {
     config,
     profiles,
     installation,
-    opencodeInstallation,
     candidates,
     dataDir,
     logs,

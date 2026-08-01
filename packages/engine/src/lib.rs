@@ -340,9 +340,8 @@ impl Engine {
             Request::Restart { id } => profiles::restart(self, &config, id),
             Request::ApplyAppearance { id } => profiles::appearance(self, &config, id),
             Request::Shortcut { id, name, replace } => {
-                let profile = profiles::get(&config, id)?;
-                let icon =
-                    platform::windows::icon::ensure_shortcut(&self.storage.data, &profile.app)?;
+                profiles::get(&config, id)?;
+                let icon = platform::windows::icon::ensure_shortcut(&self.storage.data)?;
                 let target = platform::windows::shortcut::desktop()?.join(format!("{name}.lnk"));
                 platform::windows::shortcut::create(
                     &target,
@@ -361,8 +360,7 @@ impl Engine {
                     "profile" => {
                         let profile = profiles::get(&config, id.as_deref().unwrap_or_default())?;
                         if profile.source == "default" {
-                            let path =
-                                platform::windows::paths::source_profile_directory(&profile.app)?;
+                            let path = platform::windows::paths::source_profile_directory()?;
                             platform::windows::shortcut::open(&path)?;
                             return Ok(json!({"message":"已打开目录。"}));
                         }
@@ -414,7 +412,6 @@ impl Engine {
             config,
             data_dir: self.storage.data.to_string_lossy().into_owned(),
             installation: platform::windows::installation::detect(),
-            opencode_installation: platform::windows::installation::detect_opencode(),
             candidates,
             logs: logging::read(&self.storage.data),
         }

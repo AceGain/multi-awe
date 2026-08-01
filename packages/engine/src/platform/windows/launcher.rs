@@ -19,7 +19,7 @@ pub fn hidden(exe: &Path) -> Command {
     command
 }
 
-pub(crate) fn configure_proxy(command: &mut Command, proxy: Option<&str>) {
+fn configure_proxy(command: &mut Command, proxy: Option<&str>) {
     for key in [
         "HTTP_PROXY",
         "HTTPS_PROXY",

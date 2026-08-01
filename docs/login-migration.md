@@ -20,9 +20,9 @@
 
 ## 支持范围
 
-Windows 下的 ChatGPT 源实例与独立实例支持迁移 `file` 登录和 `keyring` + encrypted secrets 登录。`auto`、direct keyring 和 OpenCode 暂无迁移支持。导出根据源配置选择登录文件，避免用旧登录文件覆盖当前授权。
+Windows 下的 ChatGPT 源实例与独立实例支持迁移 `file` 登录和 `keyring` + encrypted secrets 登录。`auto` 和 direct keyring 暂无迁移支持。导出根据源配置选择登录文件，避免用旧登录文件覆盖当前授权。
 
-详情页的“打开资料”可以打开 ChatGPT 源实例实际使用的 Codex 资料目录，以及 OpenCode 源实例的本地会话资料目录。资料目录尚未初始化时，请先启动对应应用。
+详情页的“打开资料”可以打开 ChatGPT 源实例实际使用的 Codex 资料目录。资料目录尚未初始化时，请先启动 ChatGPT。
 
 项目文件和其他资料若位于实例资料目录之外，需要单独迁移。完整导出会跳过目录中的符号链接和目录联接。实例资料中的绝对路径可能需要在目标电脑重新配置。登录有效期、设备注册与授权刷新由官方应用和服务决定。
 

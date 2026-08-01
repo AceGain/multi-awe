@@ -40,57 +40,6 @@ pub(crate) fn chatgpt_alias() -> Result<Option<PathBuf>> {
     Ok(registered.then_some(path))
 }
 
-pub fn for_app(app: &str) -> Option<Installation> {
-    match app {
-        "chatgpt" => detect(),
-        "opencode" => detect_opencode(),
-        _ => None,
-    }
-}
-
-/// Official per-user Electron installer. Tauri releases do not expose this isolation API.
-pub fn detect_opencode() -> Option<Installation> {
-    let directory = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-        .join("Programs/ai.opencode.desktop");
-    let exe = directory.join("OpenCode.exe");
-    let resources = directory.join("resources");
-    if !exe.is_file() || !resources.join("app.asar").is_file() {
-        return None;
-    }
-    let version = std::fs::read_to_string(resources.join("opencode-cli.version")).ok()?;
-    Some(Installation {
-        version: version.trim().into(),
-        path: exe.to_string_lossy().into_owned(),
-        family: "ai.opencode.desktop".into(),
-    })
-}
-
-pub fn check_opencode_isolation(installation: &Installation) -> crate::error::Result<()> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(
-        std::path::Path::new(&installation.path)
-            .parent()
-            .unwrap()
-            .join("resources/app.asar"),
-    )?;
-    let marker = b"OPENCODE_DESKTOP_TEST_ROOT";
-    let mut tail = Vec::new();
-    let mut buffer = [0u8; 65536];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        tail.extend_from_slice(&buffer[..count]);
-        if tail.windows(marker.len()).any(|w| w == marker) {
-            return Ok(());
-        }
-        tail.drain(..tail.len().saturating_sub(marker.len() - 1));
-    }
-    Err(crate::error::Error::new(
-        "此 OpenCode 版本未提供所需的资料隔离入口，无法启动独立实例。",
-    ))
-}
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetPackagesByPackageFamily(
