@@ -18,6 +18,7 @@ import { usePreferencesStore } from '@/stores/preferences'
 
 const manager = useManagerStore()
 const preferences = usePreferencesStore()
+const props = defineProps<{ inlineRecovery?: boolean }>()
 const recoveryOpen = ref(false)
 const theme = computed(() => preferences.theme === 'auto' ? 'system' : preferences.theme)
 
@@ -71,7 +72,7 @@ onMounted(() => {
 
 <template>
   <Toaster :theme="theme" position="bottom-right" close-button />
-  <AlertDialog :open="recoveryOpen" @update:open="recoveryOpen = $event">
+  <AlertDialog v-if="!props.inlineRecovery" :open="recoveryOpen" @update:open="recoveryOpen = $event">
     <AlertDialogContent>
       <AlertDialogHeader>
         <AlertDialogTitle>配置读取失败</AlertDialogTitle>
