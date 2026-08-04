@@ -20,31 +20,73 @@ fn has_user_data(process: &ProcessInfo, directory: &Path) -> bool {
         .any(|arg| paths::same(arg, &expected))
 }
 
+fn is_chatgpt_main(process: &ProcessInfo) -> bool {
+    process.name.eq_ignore_ascii_case("ChatGPT.exe") && !process.command.contains("--type=")
+}
+
+fn is_source_chatgpt(process: &ProcessInfo, installation: &Installation) -> bool {
+    is_chatgpt_main(process)
+        && paths::same(&process.executable, &installation.path)
+        && !process.command.contains("--user-data-dir")
+}
+
+/// Running profiles and the presence of the shared source-instance tray owner.
+pub struct TrayProfiles {
+    pub profiles: Vec<(Profile, u32)>,
+    pub source_running: bool,
+}
+
 /// Read only the process ownership needed by the independent tray process.
 pub fn tray_profiles(storage: &Storage) -> Result<Vec<Profile>> {
+    Ok(tray_profiles_with_pids(storage)?
+        .profiles
+        .into_iter()
+        .map(|(profile, _)| profile)
+        .collect())
+}
+
+/// Read independent profiles, their ChatGPT main processes, and source status.
+///
+/// The companion tray uses the process IDs to reconcile the native ChatGPT
+/// tray icon with its per-instance replacement. Keeping the process matching
+/// here ensures the companion and the manager use the same ownership rules.
+pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
     let config = storage.read()?;
     let mut profiles = config.profiles;
     profiles.retain(|profile| profile.source != "default");
-    if profiles.is_empty() {
-        return Ok(profiles);
-    }
     let processes = process::scan_named(&["ChatGPT.exe"])?;
-    profiles.retain(|profile| {
-        let record = storage.runtime(&profile.id);
-        let directory = isolated_user_data(profile);
-        processes.iter().any(|main| {
-            main.name.eq_ignore_ascii_case("ChatGPT.exe")
-                && !main.command.contains("--type=")
-                && (has_user_data(main, &directory)
-                    || main.command.is_empty()
-                        && record.identities.iter().any(|identity| {
-                            identity.role == "main"
-                                && identity.pid == main.pid
-                                && process::same_creation(&main.created_at, &identity.created_at)
-                        }))
-        })
+    let source_running = installation::detect().is_some_and(|installation| {
+        processes
+            .iter()
+            .any(|process| is_source_chatgpt(process, &installation))
     });
-    Ok(profiles)
+    let profiles = profiles
+        .into_iter()
+        .filter_map(|profile| {
+            let record = storage.runtime(&profile.id);
+            let directory = isolated_user_data(&profile);
+            processes
+                .iter()
+                .find(|main| {
+                    is_chatgpt_main(main)
+                        && (has_user_data(main, &directory)
+                            || main.command.is_empty()
+                                && record.identities.iter().any(|identity| {
+                                    identity.role == "main"
+                                        && identity.pid == main.pid
+                                        && process::same_creation(
+                                            &main.created_at,
+                                            &identity.created_at,
+                                        )
+                                }))
+                })
+                .map(|main| (profile, main.pid))
+        })
+        .collect();
+    Ok(TrayProfiles {
+        profiles,
+        source_running,
+    })
 }
 
 pub(crate) fn sample(
@@ -363,6 +405,43 @@ mod tests {
             io_sampling: IoSampling::default(),
         }
     }
+
+    fn chatgpt_process(command: &str, executable: &str) -> ProcessInfo {
+        let mut process = process();
+        process.name = "ChatGPT.exe".into();
+        process.command = command.into();
+        process.executable = executable.into();
+        process
+    }
+
+    #[test]
+    fn source_chatgpt_detection_excludes_isolated_and_renderer_processes() {
+        let installation = Installation {
+            version: "1.0.0".into(),
+            path: r"C:\ChatGPT\ChatGPT.exe".into(),
+            family: "OpenAI.Codex".into(),
+        };
+        assert!(is_source_chatgpt(
+            &chatgpt_process("ChatGPT.exe", r"C:\ChatGPT\ChatGPT.exe"),
+            &installation,
+        ));
+        assert!(!is_source_chatgpt(
+            &chatgpt_process(
+                r#"ChatGPT.exe --user-data-dir=C:\Profiles\A\desktop-data"#,
+                r"C:\ChatGPT\ChatGPT.exe",
+            ),
+            &installation,
+        ));
+        assert!(!is_source_chatgpt(
+            &chatgpt_process("ChatGPT.exe --type=renderer", r"C:\ChatGPT\ChatGPT.exe",),
+            &installation,
+        ));
+        assert!(!is_source_chatgpt(
+            &chatgpt_process("ChatGPT.exe", r"C:\Other\ChatGPT.exe"),
+            &installation,
+        ));
+    }
+
     #[test]
     fn cpu_normalized() {
         let mut p = process();
