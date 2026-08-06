@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
@@ -39,7 +40,9 @@ test('assistant configuration is authenticated and scoped to the desktop origin'
   })
   assert.equal(preflight.status, 204)
   assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), headers.Origin)
-  assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), { model: '', configured: false })
+  assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), {
+    model: '', provider: '', modelId: '', configured: false,
+  })
 
   const missingModel = await app.request('/api/chat', { method: 'POST', headers, body: '{}' })
   assert.equal(missingModel.status, 409)
@@ -53,13 +56,19 @@ test('assistant configuration is authenticated and scoped to the desktop origin'
   const configured = await app.request('/api/assistant', {
     method: 'POST', headers, body: JSON.stringify({ model, apiKey: 'fixture' }),
   })
-  assert.deepEqual(await configured.json(), { model, configured: true })
-  assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), { model, configured: true })
+  assert.deepEqual(await configured.json(), {
+    model, provider: 'openai', modelId: 'gpt-6.1-sol', configured: true,
+  })
+  assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), {
+    model, provider: 'openai', modelId: 'gpt-6.1-sol', configured: true,
+  })
 
   const sameProvider = await app.request('/api/assistant', {
     method: 'POST', headers, body: JSON.stringify({ model: 'openai/gpt-4o' }),
   })
-  assert.deepEqual(await sameProvider.json(), { model: 'openai/gpt-4o', configured: true })
+  assert.deepEqual(await sameProvider.json(), {
+    model: 'openai/gpt-4o', provider: 'openai', modelId: 'gpt-4o', configured: true,
+  })
 
   const previousAnthropicKey = process.env.ANTHROPIC_API_KEY
   delete process.env.ANTHROPIC_API_KEY
@@ -69,7 +78,7 @@ test('assistant configuration is authenticated and scoped to the desktop origin'
     })
     assert.equal(missingCredentials.status, 400)
     assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), {
-      model: 'openai/gpt-4o', configured: true,
+      model: 'openai/gpt-4o', provider: 'openai', modelId: 'gpt-4o', configured: true,
     })
   } finally {
     if (previousAnthropicKey === undefined) delete process.env.ANTHROPIC_API_KEY
@@ -106,7 +115,9 @@ test('Mastra streams a client tool call and reads its result on the next request
   const configured = await app.request('/api/assistant', {
     method: 'POST', headers, body: JSON.stringify({ model: 'openai/gpt-6.1-sol', apiKey: 'fixture' }),
   })
-  assert.deepEqual(await configured.json(), { model: 'openai/gpt-6.1-sol', configured: true })
+  assert.deepEqual(await configured.json(), {
+    model: 'openai/gpt-6.1-sol', provider: 'openai', modelId: 'gpt-6.1-sol', configured: true,
+  })
   const user = { id: 'user-1', role: 'user', parts: [{ type: 'text', text: '查看实例列表' }] }
   const request = (messages) => app.request('/api/chat', {
     method: 'POST', headers, body: JSON.stringify({ id: 'chat-1', trigger: 'submit-message', messages }),
@@ -133,4 +144,48 @@ test('Mastra streams a client tool call and reads its result on the next request
   assert.equal(continued.status, 200, await continued.clone().text())
   assert.match(await continued.text(), /B 正在运行。/)
   assert.equal(requestCount, 2)
+})
+
+test('custom providers use the configured OpenAI-compatible endpoint', async () => {
+  const requests = []
+  const server = createServer((request, response) => {
+    let body = ''
+    request.setEncoding('utf8')
+    request.on('data', chunk => { body += chunk })
+    request.on('end', () => {
+      requests.push({ url: request.url, authorization: request.headers.authorization, body: JSON.parse(body) })
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({
+        id: 'chatcmpl-multi-awe-test',
+        object: 'chat.completion',
+        created: 0,
+        model: 'local-model',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }))
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const baseUrl = `http://127.0.0.1:${address.port}/v1`
+  const customToken = randomUUID()
+  const customHeaders = { ...headers, Authorization: `Bearer ${customToken}` }
+  try {
+    const app = await createAssistantApp({ token: customToken })
+    const configured = await app.request('/api/assistant', {
+      method: 'POST', headers: customHeaders,
+      body: JSON.stringify({ provider: 'custom', model: 'local-model', baseUrl, apiKey: 'fixture' }),
+    })
+    assert.equal(configured.status, 200, await configured.clone().text())
+    assert.deepEqual(await configured.json(), {
+      model: 'custom/local-model', provider: 'custom', modelId: 'local-model', baseUrl, configured: true,
+    })
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].url, '/v1/chat/completions')
+    assert.equal(requests[0].authorization, 'Bearer fixture')
+    assert.equal(requests[0].body.model, 'local-model')
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
 })
