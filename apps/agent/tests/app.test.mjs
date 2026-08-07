@@ -70,6 +70,23 @@ test('assistant configuration is authenticated and scoped to the desktop origin'
     model: 'openai/gpt-4o', provider: 'openai', modelId: 'gpt-4o', configured: true,
   })
 
+  const profileId = randomUUID()
+  const advanced = await app.request('/api/assistant', {
+    method: 'POST', headers, body: JSON.stringify({
+      profileId, profileName: '本地配置', provider: 'openai', model: 'gpt-4o', apiKey: 'fixture',
+      temperature: 0.3, maxOutputTokens: 2048, topP: 0.8, topK: 20,
+      presencePenalty: 0.1, frequencyPenalty: 0.2, stopSequences: ['END'], seed: 7,
+      timeoutMs: 30_000, maxSteps: 12, maxRetries: 3,
+    }),
+  })
+  const advancedConfig = await advanced.json()
+  assert.deepEqual(advancedConfig, {
+    model: 'openai/gpt-4o', provider: 'openai', modelId: 'gpt-4o', profileId, profileName: '本地配置',
+    temperature: 0.3, maxOutputTokens: 2048, topP: 0.8, topK: 20,
+    presencePenalty: 0.1, frequencyPenalty: 0.2, stopSequences: ['END'], seed: 7,
+    timeoutMs: 30_000, maxSteps: 12, maxRetries: 3, configured: true,
+  })
+
   const previousAnthropicKey = process.env.ANTHROPIC_API_KEY
   delete process.env.ANTHROPIC_API_KEY
   try {
@@ -77,9 +94,7 @@ test('assistant configuration is authenticated and scoped to the desktop origin'
       method: 'POST', headers, body: JSON.stringify({ model: 'anthropic/claude-3-5-sonnet' }),
     })
     assert.equal(missingCredentials.status, 400)
-    assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), {
-      model: 'openai/gpt-4o', provider: 'openai', modelId: 'gpt-4o', configured: true,
-    })
+    assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), advancedConfig)
   } finally {
     if (previousAnthropicKey === undefined) delete process.env.ANTHROPIC_API_KEY
     else process.env.ANTHROPIC_API_KEY = previousAnthropicKey
@@ -188,4 +203,48 @@ test('custom providers use the configured OpenAI-compatible endpoint', async () 
   } finally {
     await new Promise(resolve => server.close(resolve))
   }
+})
+
+test('advanced model settings reach the chat model', async () => {
+  let observed
+  const model = new MockLanguageModelV4({
+    doStream: async (options) => {
+      observed = options
+      return { stream: simulateReadableStream({ chunks: [
+        { type: 'text-start', id: 'advanced' },
+        { type: 'text-delta', id: 'advanced', delta: 'OK' },
+        { type: 'text-end', id: 'advanced' },
+        { type: 'finish', finishReason: { unified: 'stop' }, usage: {
+          inputTokens: { total: 1, noCache: 1 },
+          outputTokens: { total: 1, text: 1 },
+        } },
+      ] }) }
+    },
+  })
+  const advancedToken = randomUUID()
+  const advancedHeaders = { ...headers, Authorization: `Bearer ${advancedToken}` }
+  const app = await createAssistantApp({ token: advancedToken, testModel: model })
+  const configured = await app.request('/api/assistant', {
+    method: 'POST', headers: advancedHeaders, body: JSON.stringify({
+      provider: 'openai', model: 'gpt-4o', apiKey: 'fixture', temperature: 0.4,
+      maxOutputTokens: 321, topP: 0.7, topK: 9, presencePenalty: 0.2,
+      frequencyPenalty: 0.1, stopSequences: ['DONE'], seed: 12,
+      timeoutMs: 25_000, maxSteps: 9, maxRetries: 4,
+    }),
+  })
+  assert.equal(configured.status, 200, await configured.clone().text())
+  const response = await app.request('/api/chat', {
+    method: 'POST', headers: advancedHeaders,
+    body: JSON.stringify({ messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] }),
+  })
+  assert.equal(response.status, 200, await response.clone().text())
+  await response.text()
+  assert.equal(observed.temperature, 0.4)
+  assert.equal(observed.maxOutputTokens, 321)
+  assert.equal(observed.topP, 0.7)
+  assert.equal(observed.topK, 9)
+  assert.equal(observed.presencePenalty, 0.2)
+  assert.equal(observed.frequencyPenalty, 0.1)
+  assert.deepEqual(observed.stopSequences, ['DONE'])
+  assert.equal(observed.seed, 12)
 })

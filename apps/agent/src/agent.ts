@@ -34,7 +34,26 @@ const multiAwe = createTool({
   }),
 })
 
-export function createAssistant(model: NonNullable<ConstructorParameters<typeof Agent>[0]['model']>) {
+export type AssistantRuntimeOptions = {
+  maxSteps?: number
+  modelSettings?: {
+    temperature?: number
+    maxOutputTokens?: number
+    topP?: number
+    topK?: number
+    presencePenalty?: number
+    frequencyPenalty?: number
+    stopSequences?: string[]
+    seed?: number
+    maxRetries?: number
+    timeout?: { totalMs?: number; stepMs?: number }
+  }
+}
+
+export function createAssistant(
+  model: NonNullable<ConstructorParameters<typeof Agent>[0]['model']>,
+  runtime?: () => AssistantRuntimeOptions,
+) {
   return new Agent({
     id: 'multi-awe-assistant',
     name: 'MultiAWE 助手',
@@ -42,5 +61,11 @@ export function createAssistant(model: NonNullable<ConstructorParameters<typeof 
     instructions: `你是 MultiAWE 桌面助手。使用用户的语言简洁回答。处理 MultiAWE 任务时遵守 multi-awe 技能。需要本机数据或动作时，一次调用一个 multiAwe 工具并等待结果。缺失参数由本机操作卡收集。取消之后等待用户的新指令。请勿要求用户把密码或 API 密钥发成聊天消息。`,
     skills: [multiAweSkill],
     tools: { multiAwe },
+    defaultOptions: runtime
+      ? () => {
+        const options = runtime()
+        return { maxSteps: options.maxSteps, modelSettings: options.modelSettings }
+      }
+      : undefined,
   })
 }

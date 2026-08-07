@@ -149,6 +149,12 @@ onMounted(() => {
           <AssistantModelForm
             :key="assistant.model.model" :model="assistant.model.model" :provider-id="assistant.model.providerId"
             :model-id="assistant.model.modelId" :url="assistant.model.baseUrl" :api="assistant.model.api" :can-cancel="assistant.model.configured"
+            :profile-id="assistant.model.profileId" :profile-name="assistant.model.profileName"
+            :temperature="assistant.model.temperature" :max-output-tokens="assistant.model.maxOutputTokens"
+            :top-p="assistant.model.topP" :top-k="assistant.model.topK"
+            :presence-penalty="assistant.model.presencePenalty" :frequency-penalty="assistant.model.frequencyPenalty"
+            :stop-sequences="assistant.model.stopSequences" :seed="assistant.model.seed"
+            :timeout-ms="assistant.model.timeoutMs" :max-steps="assistant.model.maxSteps" :max-retries="assistant.model.maxRetries"
             @close="closeModelForm" @configured="handleModelConfigured"
           />
         </div>
