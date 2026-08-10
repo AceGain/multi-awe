@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./assistant": "./src/assistant.ts"
+    "./assistant": "./src/assistant.ts",
+    "./assistant-attachments": "./src/assistant-attachments.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",
