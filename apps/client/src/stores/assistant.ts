@@ -1,19 +1,21 @@
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
-import { useChat } from '@ai-sdk/vue'
-import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from 'ai'
-import type { AssistantAction, AssistantToolInput } from '@multi-awe/shared/assistant'
+import { supportsAssistantReasoning, type AssistantAction } from '@multi-awe/shared/assistant'
+import {
+  GenerationError, newConversation, readConversation, saveConversation, turnEvents, turnHistory,
+  type Effort, type Message, type PendingTurn, type PermissionMode, type TurnEvent, type TurnInput,
+} from '@/services/assistant-conversation'
+import {
+  clearAttachments, deleteAttachment, loadAttachmentPreview, uploadAttachment, maxAttachmentsPerMessage, maxAttachmentBytesPerMessage, type AssistantAttachment,
+} from '@/services/assistant-attachments'
 import { stateLabels } from '@multi-awe/shared'
 import { desktop } from '@/services/native'
 import {
-  prepareAssistantAction, submitAssistantAction, type AssistantPlan, type AssistantToolOutput, type AssistantValue,
+  prepareAssistantAction, submitAssistantAction, type AssistantApprovalPolicy, type AssistantPlan, type AssistantToolOutput, type AssistantValue,
 } from '@/services/assistant-actions'
 import { useManagerStore } from '@/stores/manager'
 
-type AssistantMessage = UIMessage<unknown, Record<string, unknown>, {
-  multiAwe: { input: AssistantToolInput; output: AssistantToolOutput }
-}>
 type Endpoint = { url: string; token: string }
 export type AssistantProfile = {
   id: string
@@ -67,10 +69,12 @@ type Card = { busy: boolean; revision: number; plan?: AssistantPlan; error?: str
 
 class AssistantRequestError extends Error {
   readonly status: number
+  readonly code?: string
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -84,48 +88,11 @@ function result(status: AssistantToolOutput['status'], message: string): Result 
   return { kind: 'result', output: { status, message } }
 }
 
-const sessionStorageKey = 'multi-awe.assistant.session.v1'
 const activeProfileStorageKey = 'multi-awe.assistant.active-profile.v1'
 const browserSecrets = new Map<string, string>()
 
-function readSession(): { messages: AssistantMessage[]; draft: string } {
-  if (typeof localStorage === 'undefined') return { messages: [], draft: '' }
-  try {
-    const parsed = JSON.parse(localStorage.getItem(sessionStorageKey) ?? 'null') as { messages?: AssistantMessage[]; draft?: string } | null
-    const messages = Array.isArray(parsed?.messages) ? parsed.messages.slice(-500) : []
-    return { messages, draft: typeof parsed?.draft === 'string' ? parsed.draft.slice(0, 20_000) : '' }
-  } catch {
-    return { messages: [], draft: '' }
-  }
-}
-
-function writeSession(messages: AssistantMessage[], draft: string) {
-  if (typeof localStorage === 'undefined') return
-  try {
-    localStorage.setItem(sessionStorageKey, JSON.stringify({ messages: messages.slice(-500), draft: draft.slice(0, 20_000) }))
-  } catch {
-    // Session recovery is best effort when browser storage is unavailable.
-  }
-}
-
-function clearSession() {
-  if (typeof localStorage !== 'undefined') localStorage.removeItem(sessionStorageKey)
-}
-
-function restoreResultCards(messages: AssistantMessage[], cards: Record<string, Card>) {
-  for (const message of messages) {
-    for (const part of message.parts) {
-      if (!isToolUIPart(part) || getToolName(part) !== 'multiAwe' || part.state !== 'output-available') continue
-      const output = part.output
-      if (!output || typeof output !== 'object' || !('status' in output) || !('message' in output)) continue
-      if (!['ok', 'pending', 'error', 'cancelled'].includes(String(output.status)) || typeof output.message !== 'string') continue
-      cards[part.toolCallId] = {
-        busy: false,
-        revision: 0,
-        plan: { kind: 'result', output: output as AssistantToolOutput },
-      }
-    }
-  }
+function jsonPost(body: unknown): RequestInit {
+  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
 
 export const useAssistantStore = defineStore('assistant', () => {
@@ -146,14 +113,48 @@ export const useAssistantStore = defineStore('assistant', () => {
   const connecting = ref(false)
   const cards = shallowReactive<Record<string, Card>>(Object.create(null))
   const localIds = ref<string[]>([])
-  const continuationError = shallowRef<Error>()
-  const unsentOutputs = new Map<string, AssistantToolOutput>()
-  const conversation = ref(0)
-  const restoredSession = readSession()
-  const draft = ref(restoredSession.draft)
+  const session = ref(readConversation())
+  const draft = computed({ get: () => session.value.draft, set: value => { session.value.draft = value } })
+  const messages = computed(() => session.value.messages)
+  const error = shallowRef<Error>()
+  const storageError = ref('')
+  const uploadError = ref('')
+  const uploading = ref(false)
+  const generating = ref(false)
+  const stopping = ref(false)
+  const hasPendingAction = computed(() => Object.values(cards).some(card => card.busy || card.plan?.kind === 'form'))
+  const busy = computed(() => generating.value || stopping.value || uploading.value || hasPendingAction.value)
+  const canSend = computed(() => model.value?.configured && !busy.value && !session.value.pending && !modelChange.value &&
+    !!(draft.value.trim() || session.value.attachments.length))
+  const activeModelId = computed(() => session.value.modelId || model.value?.modelId || '')
+  const reasoningSupported = computed(() => !!model.value?.provider && supportsAssistantReasoning({
+    provider: model.value.provider, modelId: activeModelId.value, api: model.value.api, baseUrl: model.value.baseUrl,
+  }))
+  const activeEffort = computed<Effort>(() => reasoningSupported.value ? session.value.effort ?? model.value?.reasoningEffort ?? 'default' : 'default')
   let connection: Promise<void> | undefined
-  let lastContinuation: string | undefined
+  let streaming: AbortController | undefined
 
+  for (const message of messages.value) {
+    for (const part of message.parts) {
+      if (part.type !== 'tool') continue
+      // An interrupted desktop command may already have taken effect. Never dispatch it again on hydration.
+      if (!part.output) {
+        part.output = { status: 'cancelled', message: '上次会话中断，请核对本机状态后再发起操作。' }
+        if (!session.value.pending) {
+          session.value.pending = makeTurn({ type: 'tool-result', toolCallId: part.toolCallId, output: part.output })
+        }
+      }
+      cards[part.toolCallId] = { busy: false, revision: 0, plan: { kind: 'result', output: part.output } }
+    }
+  }
+  if (session.value.pending) error.value = new Error('上次回复尚未完成，可以重试。')
+  function persist() {
+    try {
+      saveConversation(session.value)
+      storageError.value = ''
+    } catch { storageError.value = '本机聊天存储空间不足，本次对话暂时无法保存。' }
+  }
+  watch(session, persist, { deep: true })
   async function assistantFetch(path: string, init?: RequestInit) {
     const address = endpoint.value
     if (!address) throw new Error('尚未连接助手服务。')
@@ -170,7 +171,8 @@ export const useAssistantStore = defineStore('assistant', () => {
       const body: unknown = await response.json().catch(() => undefined)
       const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
         ? body.error : `助手服务请求失败（HTTP ${response.status}）。`
-      throw new AssistantRequestError(message, response.status)
+      const code = body && typeof body === 'object' && 'code' in body && typeof body.code === 'string' ? body.code : undefined
+      throw new AssistantRequestError(message, response.status, code)
     }
     return response
   }
@@ -316,6 +318,7 @@ export const useAssistantStore = defineStore('assistant', () => {
           localUrl.username || localUrl.password) throw new Error('助手服务地址无效。')
         endpoint.value = { url: localUrl.origin, token: address.token }
         await readSettings()
+        if (model.value?.configured) await reconcileProvider()
         if (!model.value?.configured) {
           await loadProfiles()
           const activeProfile = profiles.value.find(profile => profile.id === activeProfileId.value)
@@ -368,48 +371,63 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   async function configureProfile(profile: AssistantProfile, apiKey?: string) {
-    const previousModel = model.value?.model
+    if (busy.value) throw new Error('请等待当前操作完成后再更换供应商。')
     await readSettings(profileRequest(profile, apiKey))
     if (!model.value?.configured) throw new Error('请填写模型供应商的 API 密钥。')
-    const nextModel = model.value.model
-    if (previousModel && nextModel && previousModel !== nextModel && (chat.messages.value.length || localIds.value.length)) {
-      const conversationModel = modelChange.value?.previousModel ?? previousModel
-      modelChange.value = nextModel === conversationModel ? undefined : { previousModel: conversationModel, model: nextModel }
+    await reconcileProvider()
+  }
+
+  function connectionKey() {
+    const settings = model.value
+    return JSON.stringify([settings?.provider, settings?.baseUrl, settings?.api])
+  }
+
+  async function reconcileProvider() {
+    const next = connectionKey()
+    if (session.value.providerKey && session.value.providerKey !== next) {
+      const previousModel = session.value.modelId
+      const pending = session.value.pending
+      if (pending) await assistantFetch('/api/assistant/turn/reset', jsonPost({ sessionId: session.value.sessionId }))
+      session.value.modelId = undefined
+      session.value.effort = undefined
+      if (pending) {
+        // A retry after a provider change rebuilds context on the selected endpoint.
+        pending.modelId = activeModelId.value
+        pending.reasoningEffort = activeEffort.value
+        pending.retryGeneration = true
+        pending.requestId = crypto.randomUUID()
+      }
+      if (messages.value.length && previousModel) {
+        modelChange.value = { previousModel, model: model.value?.model ?? activeModelId.value }
+      }
+    }
+    session.value.providerKey = next
+  }
+
+  function selectModel(id: string) {
+    const next = id.trim()
+    if (!next || next === activeModelId.value || busy.value || session.value.pending) return
+    const previousModel = activeModelId.value
+    session.value.modelId = next
+    session.value.providerKey = connectionKey()
+    if (!reasoningSupported.value) session.value.effort = 'default'
+    if (messages.value.length) {
+      modelChange.value = { previousModel, model: next }
     }
   }
 
-  const transport = new DefaultChatTransport<AssistantMessage>({
-    api: '/api/chat',
-    fetch: (_url, init) => assistantFetch('/api/chat', init),
-  })
+  function selectEffort(effort: Effort) {
+    if (!busy.value && !session.value.pending && reasoningSupported.value) session.value.effort = effort
+  }
 
-  const chat = useChat<AssistantMessage>(() => ({
-    id: `assistant-${conversation.value}`,
-    messages: conversation.value === 0 ? restoredSession.messages : [],
-    transport,
-    onFinish(event) {
-      const interrupted = event.isAbort || event.isDisconnect || event.isError || event.finishReason === 'interrupted'
-      for (const tool of event.message.parts) {
-        if (!isToolUIPart(tool) || tool.state !== 'input-available' || tool.providerExecuted || getToolName(tool) !== 'multiAwe') continue
-        if (cards[tool.toolCallId]) continue
-        if (interrupted) {
-          cards[tool.toolCallId] = { busy: true, revision: 0 }
-          void complete(tool.toolCallId, result('cancelled', '已停止本次工具请求。'), false)
-        } else {
-          void prepare(tool.toolCallId, tool.input)
-        }
-      }
-    },
-  }))
-  restoreResultCards(chat.messages.value, cards)
+  function selectPermission(mode: PermissionMode) {
+    if (!busy.value && !session.value.pending) session.value.permission = mode
+  }
 
-  watch([chat.messages, draft], ([messages, currentDraft]) => {
-    writeSession(messages, currentDraft)
-  }, { deep: true })
-
-  const generating = computed(() => chat.status.value === 'submitted' || chat.status.value === 'streaming')
-  const hasPendingAction = computed(() => Object.values(cards).some(card => card.busy || card.plan?.kind === 'form'))
-  const busy = computed(() => generating.value || hasPendingAction.value)
+  async function listConversationModels(signal: AbortSignal) {
+    if (!model.value?.provider) return []
+    return listModels({ provider: model.value.provider, baseUrl: model.value.baseUrl, api: model.value.api, id: model.value.profileId }, undefined, signal)
+  }
 
   function resolvePending(plan: Result): Result | undefined {
     const data = plan.output.data as { instanceId?: string; expectedState?: 'running' | 'stopped'; priorPid?: number; state?: string } | undefined
@@ -419,18 +437,18 @@ export const useAssistantStore = defineStore('assistant', () => {
       if (runtime?.error || runtime?.state === 'error') {
         return {
           ...plan, details: [plan.details, runtime.error].filter(Boolean).join('\n'),
-          output: { status: 'error', message: `${name} · ${runtime.error?.includes('超时') ? '操作超时' : '操作失败'}`, data: { ...data, state: runtime.state } },
+          output: { ...plan.output, status: 'error', message: `${name} · ${runtime.error?.includes('超时') ? '操作超时' : '操作失败'}`, data: { ...data, state: runtime.state } },
         }
       }
       if (runtime?.state === data.expectedState && (!data.priorPid || data.priorPid !== runtime.mainPid)) {
-        return { ...plan, output: { status: 'ok', message: `${name} · ${stateLabels[data.expectedState]}`, data: { ...data, state: runtime.state } } }
+        return { ...plan, output: { ...plan.output, status: 'ok', message: `${name} · ${stateLabels[data.expectedState]}`, data: { ...data, state: runtime.state } } }
       }
     } else if (data?.state && manager.snapshot?.ioSampling.state === 'ready') {
-      return { ...plan, output: { status: 'ok', message: '磁盘和网络采样已就绪。', data: { state: 'ready' } } }
+      return { ...plan, output: { ...plan.output, status: 'ok', message: '磁盘和网络采样已就绪。', data: { state: 'ready' } } }
     } else if (data?.state && manager.snapshot?.ioSampling.state === 'error') {
       return {
         ...plan, details: [plan.details, manager.snapshot.ioSampling.message].filter(Boolean).join('\n'),
-        output: { status: 'error', message: '磁盘和网络采样未能启动。', data: { state: 'error' } },
+        output: { ...plan.output, status: 'error', message: '磁盘和网络采样未能启动。', data: { state: 'error' } },
       }
     }
   }
@@ -472,35 +490,40 @@ export const useAssistantStore = defineStore('assistant', () => {
       cards[id] = { ...card, plan }
       plan = await waitForPending(plan)
     }
-    const local = localIds.value.includes(id)
-    cards[id] = { ...card, plan, error: undefined, busy: !local }
-    if (local) return
-    try {
-      await chat.addToolOutput({ tool: 'multiAwe', toolCallId: id, output: plan.output })
-    } catch (error) {
-      unsentOutputs.set(id, plan.output)
-      continuationError.value = new Error(messageFor(error))
-      return
-    } finally {
-      cards[id] = { ...card, plan, error: undefined, busy: false }
+    cards[id] = { ...card, plan, error: undefined, busy: false }
+    if (localIds.value.includes(id)) return
+    for (const message of messages.value) {
+      const tool = message.parts.find(part => part.type === 'tool' && part.toolCallId === id)
+      if (tool?.type === 'tool') { tool.output = plan.output; break }
     }
-    const messages = chat.messages.value
-    if (!continueChat || generating.value || unsentOutputs.size || !lastAssistantMessageIsCompleteWithToolCalls({ messages })) return
-    const callIds = messages.at(-1)?.parts.filter(isToolUIPart).map(part => part.toolCallId).join(',')
-    if (callIds && lastContinuation !== callIds) {
-      lastContinuation = callIds
-      try {
-        await chat.sendMessage()
-      } catch (error) {
-        continuationError.value = new Error(messageFor(error))
-      }
+    if (continueChat) {
+      session.value.pending = makeTurn({ type: 'tool-result', toolCallId: id, output: plan.output })
+      persist()
+      await runTurn()
+    }
+  }
+
+  function policyFor(id: string): AssistantApprovalPolicy {
+    return {
+      mode: localIds.value.includes(id) ? 'manual' : session.value.permission,
+      async review(operation) {
+        const response = await assistantFetch('/api/assistant/turn/review', jsonPost({ sessionId: session.value.sessionId, toolCallId: id, operation }))
+        const body = await response.json()
+        if (!['allow', 'deny'].includes(body?.decision) || typeof body.reason !== 'string' || !body.reason.trim()) {
+          throw new Error('AI 未返回有效的审批决定。')
+        }
+        return { approved: body.decision === 'allow', reason: body.reason }
+      },
     }
   }
 
   async function prepare(id: string, input: unknown) {
     if (cards[id]) return
     cards[id] = { busy: true, revision: 0 }
-    await complete(id, await prepareAssistantAction(input))
+    let plan: AssistantPlan
+    try { plan = await prepareAssistantAction(input, policyFor(id)) }
+    catch (cause) { plan = result('error', messageFor(cause)) }
+    await complete(id, plan)
   }
 
   async function submit(id: string, values: Record<string, AssistantValue>) {
@@ -509,9 +532,9 @@ export const useAssistantStore = defineStore('assistant', () => {
     cards[id] = { ...card, busy: true, error: undefined }
     let plan: AssistantPlan
     try {
-      plan = await submitAssistantAction(card.plan, values)
-    } catch (error) {
-      cards[id] = { ...card, busy: false, error: messageFor(error) }
+      plan = await submitAssistantAction(card.plan, values, policyFor(id))
+    } catch (cause) {
+      cards[id] = { ...card, busy: false, error: messageFor(cause) }
       return
     }
     await complete(id, plan)
@@ -523,58 +546,193 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   function localAction(action: AssistantAction) {
-    if (hasPendingAction.value) return
-    const id = `local-${localIds.value.length}`
+    if (busy.value) return
+    const id = 'local-' + crypto.randomUUID()
     localIds.value.push(id)
     void prepare(id, { action })
   }
 
-  async function send() {
-    const text = draft.value.trim()
-    if (!text || !model.value?.configured || busy.value || unsentOutputs.size) return
-    continuationError.value = undefined
-    draft.value = ''
-    await chat.sendMessage({ text })
-  }
-
-  async function retry() {
-    if (busy.value) return
-    await connect(true)
-    if (!model.value?.configured || !chat.messages.value.length) return
-    continuationError.value = undefined
-    try {
-      for (const [toolCallId, output] of unsentOutputs) {
-        await chat.addToolOutput({ tool: 'multiAwe', toolCallId, output })
-        unsentOutputs.delete(toolCallId)
-      }
-      const tail = chat.messages.value.at(-1)
-      if (tail?.role === 'assistant' && tail.parts.some(part => isToolUIPart(part) && part.state === 'output-available')) {
-        await chat.sendMessage()
-      } else {
-        await chat.regenerate()
-      }
-    } catch (error) {
-      continuationError.value = new Error(messageFor(error))
+  function makeTurn(input: TurnInput): PendingTurn {
+    return {
+      input, requestId: crypto.randomUUID(), responseId: crypto.randomUUID(),
+      historyEnd: messages.value.at(-1)?.id, modelId: activeModelId.value || undefined, reasoningEffort: activeEffort.value,
     }
   }
 
-  function reset() {
-    if (busy.value) return
-    modelChange.value = undefined
-    for (const id of Object.keys(cards)) delete cards[id]
-    localIds.value = []
+  async function runTurn() {
+    const turn = session.value.pending
+    if (!turn || generating.value) return
+    const controller = new AbortController()
+    streaming = controller
+    generating.value = true
+    error.value = undefined
+    let tool: Extract<TurnEvent, { type: 'tool' }> | undefined
+    let restoreResult = false
+    let answer = messages.value.find(message => message.id === turn.responseId)
+    if (!answer) {
+      messages.value.push({ id: turn.responseId, role: 'assistant', parts: [] })
+      answer = messages.value.at(-1)!
+    } else answer.parts = []
+    const responseIndex = messages.value.findIndex(message => message.id === turn.responseId)
+    const historyEnd = turn.retryGeneration ? messages.value[responseIndex - 1]?.id : turn.historyEnd
+    try {
+      const response = await assistantFetch('/api/assistant/turn', {
+        ...jsonPost({ sessionId: session.value.sessionId, requestId: turn.requestId, modelId: turn.modelId,
+          reasoningEffort: turn.reasoningEffort, history: turnHistory(messages.value, historyEnd),
+          input: turn.retryGeneration ? { type: 'retry' } : turn.input }),
+        signal: controller.signal,
+      })
+      for await (const event of turnEvents(response)) {
+        if (event.type === 'text') {
+          const last = answer.parts.at(-1)
+          if (last?.type === 'text') last.text += event.text
+          else answer.parts.push({ type: 'text', text: event.text })
+        } else if (event.type === 'tool') {
+          if (tool) throw new Error('助手同时请求了多个本机操作。')
+          tool = event
+        }
+      }
+      controller.signal.throwIfAborted()
+      if (tool) answer.parts.push({ type: 'tool', toolCallId: tool.toolCallId })
+      session.value.pending = undefined
+    } catch (cause) {
+      if (controller.signal.aborted) return
+      if (cause instanceof GenerationError) {
+        turn.retryGeneration = true
+        turn.requestId = crypto.randomUUID()
+      }
+      if (turn.input.type === 'tool-result' && !turn.retryGeneration && cause instanceof AssistantRequestError && cause.code === 'TOOL_CONTEXT_LOST') {
+        // A restarted sidecar can summarize the saved result without running the desktop operation again.
+        turn.retryGeneration = true
+        turn.requestId = crypto.randomUUID()
+        restoreResult = true
+      } else {
+        error.value = new Error(messageFor(cause))
+        return
+      }
+    } finally {
+      streaming = undefined
+      generating.value = false
+      persist()
+    }
+    if (restoreResult) await runTurn()
+    else if (tool) {
+      const existing = cards[tool.toolCallId]?.plan
+      if (existing?.kind === 'result') await complete(tool.toolCallId, existing)
+      else await prepare(tool.toolCallId, tool.input)
+    }
+  }
+
+  async function send() {
+    if (!canSend.value) return
+    session.value.modelId = activeModelId.value
+    session.value.effort = activeEffort.value
+    session.value.providerKey = connectionKey()
+    const text = draft.value.trim()
+    const files = [...session.value.attachments]
+    const turn = makeTurn({ type: 'message', text, attachmentIds: files.map(file => file.id) })
+    const parts: Message['parts'] = files.map(file => ({ type: 'attachment', file }))
+    if (text) parts.push({ type: 'text', text })
+    messages.value.push({ id: crypto.randomUUID(), role: 'user', parts })
+    session.value.pending = turn
     draft.value = ''
-    continuationError.value = undefined
-    unsentOutputs.clear()
-    lastContinuation = undefined
-    conversation.value++
-    clearSession()
+    session.value.attachments = []
+    uploadError.value = ''
+    await runTurn()
+  }
+
+  async function retry() {
+    if (busy.value || connecting.value || modelChange.value || !session.value.pending) return
+    await connect(true)
+    if (model.value?.configured && !modelChange.value) await runTurn()
+  }
+
+  async function stop() {
+    const current = streaming
+    if (!current || stopping.value) return
+    stopping.value = true
+    current.abort()
+    session.value.pending = undefined
+    try {
+      await assistantFetch('/api/assistant/turn/abort', jsonPost({ sessionId: session.value.sessionId }))
+    } catch (cause) { error.value = new Error('未能确认服务端已停止。' + messageFor(cause)) }
+    finally { stopping.value = false }
+  }
+
+  async function editFailedMessage() {
+    const pending = session.value.pending
+    if (busy.value || pending?.input.type !== 'message') return
+    const userIndex = pending.historyEnd ? messages.value.findIndex(message => message.id === pending.historyEnd) + 1 : 0
+    const user = messages.value[userIndex]
+    if (user?.role !== 'user') return
+    // The failed request may still exist on the server. Restore the edited history on the next turn.
+    stopping.value = true
+    try { await assistantFetch('/api/assistant/turn/reset', jsonPost({ sessionId: session.value.sessionId })) }
+    catch (cause) { error.value = new Error(messageFor(cause)); return }
+    finally { stopping.value = false }
+    draft.value = pending.input.text
+    session.value.attachments = user.parts.flatMap(part => part.type === 'attachment' ? [part.file] : [])
+    messages.value.splice(userIndex)
+    session.value.pending = undefined
+    error.value = undefined
+  }
+
+  async function attach(files: File[]) {
+    if (busy.value || session.value.pending) return
+    uploadError.value = ''
+    if (files.length + session.value.attachments.length > maxAttachmentsPerMessage) {
+      uploadError.value = '每条消息最多添加 4 个附件。'
+      return
+    }
+    if (files.reduce((n, f) => n + f.size, 0) + session.value.attachments.reduce((n, f) => n + f.size, 0) > maxAttachmentBytesPerMessage) {
+      uploadError.value = '每条消息的附件总大小最多为 16 MiB。'
+      return
+    }
+    uploading.value = true
+    try {
+      for (const file of files) session.value.attachments.push(await uploadAttachment(assistantFetch, session.value.sessionId, file))
+    } catch (cause) { uploadError.value = messageFor(cause) }
+    finally { uploading.value = false }
+  }
+
+  async function removeAttachment(id: string) {
+    if (busy.value || session.value.pending) return
+    uploading.value = true
+    try {
+      await deleteAttachment(assistantFetch, session.value.sessionId, id)
+      session.value.attachments = session.value.attachments.filter(file => file.id !== id)
+      uploadError.value = ''
+    } catch (cause) { uploadError.value = messageFor(cause) }
+    finally { uploading.value = false }
+  }
+
+  function preview(file: AssistantAttachment) {
+    return loadAttachmentPreview(assistantFetch, session.value.sessionId, file.id)
+  }
+
+  async function reset(keepSelectedModel = false) {
+    if (busy.value) return
+    const nextModelId = keepSelectedModel ? session.value.modelId : undefined
+    // Delete the old session's file bytes before dropping its local references.
+    uploading.value = true
+    try {
+      await assistantFetch('/api/assistant/turn/reset', jsonPost({ sessionId: session.value.sessionId }))
+      await clearAttachments(assistantFetch, session.value.sessionId)
+      session.value = { ...newConversation(), modelId: nextModelId, providerKey: connectionKey() }
+      modelChange.value = undefined
+      for (const id of Object.keys(cards)) delete cards[id]
+      localIds.value = []
+      error.value = undefined
+      uploadError.value = ''
+    } catch (cause) { uploadError.value = messageFor(cause) }
+    finally { uploading.value = false }
   }
 
   return {
-    cards, localIds, draft, model, modelChange, savedProfile, profilesLoading, profilesError, connectionError, connecting, generating, hasPendingAction, busy,
-    messages: chat.messages, error: computed(() => continuationError.value ?? chat.error.value), stop: chat.stop,
-    connect, send, retry, reset, submit, cancel, localAction,
-    loadProfiles, saveAndActivateProfile, testProfile, listModels,
+    cards, localIds, draft, model, modelChange, savedProfile, profilesLoading, profilesError, connectionError, connecting,
+    generating, hasPendingAction, busy, messages, error, storageError, uploadError, uploading, canSend, activeModelId, activeEffort, reasoningSupported,
+    pending: computed(() => session.value.pending), attachments: computed(() => session.value.attachments), permission: computed(() => session.value.permission),
+    connect, send, retry, stop, reset, submit, cancel, localAction, attach, removeAttachment, preview, editFailedMessage,
+    selectModel, selectEffort, selectPermission, listConversationModels, loadProfiles, saveAndActivateProfile, testProfile, listModels,
   }
 })
