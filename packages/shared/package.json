@@ -1,12 +1,13 @@
 {
   "name": "@multi-awe/shared",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./assistant": "./src/assistant.ts",
-    "./assistant-attachments": "./src/assistant-attachments.ts"
+    "./assistant-attachments": "./src/assistant-attachments.ts",
+    "./assistant-local": "./src/assistant-local.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

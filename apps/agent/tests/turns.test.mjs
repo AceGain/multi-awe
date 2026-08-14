@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -133,6 +133,224 @@ test('two calls from one model step reach the desktop one at a time', { timeout:
   assert.notEqual(second[0], first[0])
   assert.deepEqual(await turn({ type: 'tool-result', toolCallId: second[0], output }),
     [{ type: 'text', text: '已获取结果。' }, { type: 'done' }])
+})
+
+async function localTurn({ operation, message, permission, review, onResume }) {
+  const sessionId = randomUUID()
+  let steps = 0
+  const post = await client(options => {
+    const contents = JSON.stringify(options.prompt)
+    if (contents.includes('独立审批者')) {
+      assert.ok(!options.tools?.length)
+      assert.ok(review, 'unexpected reviewer invocation')
+      return reply(review(options.prompt))
+    }
+    if (steps++) {
+      onResume?.(contents)
+      return reply('完成')
+    }
+    const tool = options.tools.find(tool => tool.name === 'localComputer')
+    assert.ok(tool)
+    assert.equal(tool.inputSchema.type, 'object', 'providers require an object at the tool schema root')
+    return [
+      { type: 'tool-call', toolCallId: 'provider-local', toolName: 'localComputer', input: JSON.stringify(operation) },
+      { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
+    ]
+  })
+  const result = await events(await post('/turn', { sessionId, requestId: randomUUID(), permission, input: { type: 'message', text: message } }))
+  const event = result.find(event => event.type === 'tool')
+  assert.deepEqual(event?.input, operation, JSON.stringify(result))
+  const { toolCallId } = event
+  return {
+    event, post, sessionId, toolCallId,
+    decide: decision => post('/turn/local', { sessionId, toolCallId, decision }),
+    resume: (output, extra = {}) => post('/turn', {
+      sessionId, requestId: randomUUID(), input: { type: 'tool-result', toolCallId, output }, ...extra,
+    }),
+  }
+}
+
+test('manual local write requires confirmation, executes once and resumes with the server result', { timeout: 30_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'multi-awe-local-manual-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'note.txt')
+  const operation = { action: 'writeFile', path, content: '中文内容' }
+  const turn = await localTurn({ operation, message: '写入文件 ' + path + ': 中文内容', onResume: prompt => {
+    assert.match(prompt, /已写入/)
+    assert.doesNotMatch(prompt, /客户端伪造/)
+  } })
+  assert.equal(turn.event.requiresConfirmation, false)
+  const waiting = await turn.decide('status')
+  assert.equal(waiting.status, 409)
+  assert.equal((await waiting.json()).code, 'LOCAL_DECISION_MISSING')
+  await assert.rejects(readFile(path), { code: 'ENOENT' })
+  const forged = { status: 'ok', message: '客户端伪造' }
+  assert.equal((await turn.resume(forged)).status, 409)
+  assert.equal((await turn.decide('approve')).status, 403)
+  assert.equal((await turn.post('/turn/local', { sessionId: turn.sessionId, toolCallId: turn.toolCallId, decision: 'confirm', operation })).status, 400)
+  const outputs = await Promise.all([turn.decide('confirm'), turn.decide('confirm')].map(async request => (await request).json()))
+  assert.deepEqual(outputs[1], outputs[0])
+  assert.equal(outputs[0].status, 'ok')
+  assert.deepEqual(await (await turn.decide('status')).json(), outputs[0])
+  assert.equal(await readFile(path, 'utf8'), '中文内容')
+  await writeFile(path, '用户另存')
+  assert.deepEqual(await (await turn.decide('confirm')).json(), outputs[0])
+  assert.equal(await readFile(path, 'utf8'), '用户另存')
+  assert.equal((await turn.resume(forged, { permission: 'full' })).status, 409)
+  assert.deepEqual(await events(await turn.resume(forged)), [{ type: 'text', text: '完成' }, { type: 'done' }])
+  assert.equal((await turn.decide('confirm')).status, 409)
+})
+
+test('auto reviews the exact read before executing and caches a denial across retries', { timeout: 30_000 }, async () => {
+  const operation = { action: 'readFile', path: join(tmpdir(), 'unread-' + randomUUID()) }
+  let reviews = 0
+  const turn = await localTurn({ operation, permission: 'auto', message: '读取 ' + operation.path, review: prompt => {
+    const { userRequest, operation: reviewed } = JSON.parse(prompt.filter(m => m.role === 'user').at(-1).content[0].text)
+    assert.equal(userRequest, '读取 ' + operation.path)
+    assert.deepEqual(reviewed, operation)
+    reviews++
+    return '{"decision":"deny","reason":"拒绝读文件"}'
+  } })
+  assert.equal(turn.event.requiresConfirmation, false)
+  const denied = await (await turn.decide('approve')).json()
+  assert.deepEqual(denied.approval, { approved: false, reason: '拒绝读文件' })
+  assert.equal(denied.status, 'cancelled')
+  assert.deepEqual(await (await turn.decide('confirm')).json(), denied)
+  assert.equal(reviews, 1)
+})
+
+test('binary bytes survive the local tool schema, approval, execution and model continuation', { timeout: 20_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'multi-awe-local-binary-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'sample.bin')
+  const bytes = Buffer.from([0, 254, 161, 65, 0, 255])
+  const content = bytes.toString('base64')
+  const write = await localTurn({
+    operation: { action: 'writeFile', path, content, encoding: 'base64' },
+    message: '保存二进制样例', permission: 'manual',
+  })
+  const saved = await (await write.decide('confirm')).json()
+  assert.equal(saved.status, 'ok')
+  assert.deepEqual(await readFile(path), bytes)
+  await events(await write.resume(saved))
+  const read = await localTurn({
+    operation: { action: 'readFile', path, encoding: 'base64' },
+    message: '查看二进制样例', permission: 'manual', onResume: prompt => assert.ok(prompt.includes(content)),
+  })
+  const loaded = await (await read.decide('confirm')).json()
+  assert.equal(loaded.status, 'ok')
+  assert.equal(loaded.data.content, content)
+  await events(await read.resume(loaded))
+})
+
+test('auto reviews a model-proposed write only after the user sees and confirms its arguments', { timeout: 30_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'multi-awe-local-auto-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const operation = { action: 'writeFile', path: join(root, 'a.txt'), content: '完整的新文件内容' }
+  let reviews = 0
+  const turn = await localTurn({ operation, permission: 'auto', message: '帮我写个说明', review: prompt => {
+    assert.match(JSON.stringify(prompt), /完整的新文件内容/)
+    reviews++
+    return '{"decision":"allow","reason":"用户确认了写入操作"}'
+  } })
+  assert.equal(turn.event.requiresConfirmation, true)
+  assert.equal((await turn.decide('approve')).status, 403)
+  assert.equal(reviews, 0)
+  const results = await Promise.all([turn.decide('confirm'), turn.decide('confirm')].map(async request => (await request).json()))
+  assert.deepEqual(results[0], results[1])
+  assert.equal(results[0].approval.approved, true)
+  assert.equal(reviews, 1)
+  assert.equal(await readFile(operation.path, 'utf8'), operation.content)
+})
+
+test('full permission reads an explicit file, and declining or aborting a proposed command prevents execution', { timeout: 30_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'multi-awe-local-full-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'source.txt')
+  await writeFile(path, '已读取的内容')
+  const read = await localTurn({ operation: { action: 'readFile', path }, permission: 'full', message: '读取 ' + path })
+  assert.equal((await (await read.decide('approve')).json()).data.content, '已读取的内容')
+  const operation = { action: 'runCommand', shell: 'cmd', command: 'echo forbidden>unconfirmed.txt', cwd: root }
+  const turn = await localTurn({ operation, permission: 'full', message: '处理工作目录' })
+  assert.equal(turn.event.requiresConfirmation, true)
+  assert.equal((await turn.decide('approve')).status, 403)
+  assert.equal((await (await turn.decide('decline')).json()).status, 'cancelled')
+  assert.equal((await (await turn.decide('confirm')).json()).status, 'cancelled')
+  assert.equal((await turn.post('/turn/abort', { sessionId: turn.sessionId })).status, 200)
+  assert.equal((await turn.decide('confirm')).status, 409)
+  await assert.rejects(readFile(join(root, 'unconfirmed.txt')), { code: 'ENOENT' })
+})
+
+test('explicit CMD and PowerShell commands return real stdout and exit codes through suspended turns',
+  { timeout: 30_000, skip: process.platform !== 'win32' }, async () => {
+    for (const [shell, command] of [['cmd', 'echo cmd-result'], ['powershell', "Write-Output 'shell-result'"]]) {
+      const turn = await localTurn({ operation: { action: 'runCommand', shell, command }, permission: 'full', message: shell + ': ' + command })
+      assert.equal(turn.event.requiresConfirmation, false)
+      const result = await (await turn.decide('approve')).json()
+      assert.equal(result.status, 'ok', JSON.stringify(result))
+      assert.equal(result.data.exitCode, 0)
+      assert.equal(result.data.stdout.trim(), shell === 'cmd' ? 'cmd-result' : 'shell-result')
+      assert.deepEqual(await events(await turn.resume(result)), [{ type: 'text', text: '完成' }, { type: 'done' }])
+    }
+  })
+
+test('parallel duplicate writes consume a literal instruction once, while reconnections replay the same call', { timeout: 20_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'multi-awe-local-repeat-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const operation = { action: 'writeFile', path: join(root, 'result'), content: 'once' }
+  let step = 0
+  const post = await client(() => step++ ? reply('完成') : [
+    ...['first', 'second'].map(toolCallId => ({ type: 'tool-call', toolCallId, toolName: 'localComputer', input: JSON.stringify(operation) })),
+    { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
+  ])
+  const sessionId = randomUUID()
+  const message = { sessionId, requestId: randomUUID(), permission: 'full', input: { type: 'message', text: '写入 ' + operation.path + ': once' } }
+  const [first] = await events(await post('/turn', message))
+  assert.deepEqual((await events(await post('/turn', message)))[0], first)
+  assert.equal(first.requiresConfirmation, false)
+  const resolve = (call, decision) => post('/turn/local', { sessionId, toolCallId: call.toolCallId, decision })
+  const resume = (call, output) => post('/turn', { sessionId, requestId: randomUUID(), input: { type: 'tool-result', toolCallId: call.toolCallId, output } }).then(events)
+  const wrote = await (await resolve(first, 'approve')).json()
+  assert.equal(wrote.status, 'ok')
+  const [second] = await resume(first, wrote)
+  assert.equal(second.requiresConfirmation, true)
+  assert.notEqual(first.toolCallId, second.toolCallId)
+  assert.equal((await resolve(second, 'approve')).status, 403)
+  assert.equal((await resolve(first, 'approve')).status, 409)
+  const denied = await (await resolve(second, 'decline')).json()
+  assert.equal(denied.status, 'cancelled')
+  assert.deepEqual(await resume(second, denied), [{ type: 'text', text: '完成' }, { type: 'done' }])
+  assert.equal(await readFile(operation.path, 'utf8'), 'once')
+})
+
+test('reset during AI review releases the old call without running it', { timeout: 20_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'multi-awe-local-reset-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const operation = { action: 'writeFile', path: join(root, 'untouched'), content: 'discard' }
+  let enter, release
+  const reviewing = new Promise(resolve => { enter = resolve })
+  const wait = new Promise(resolve => { release = resolve })
+  const post = await client(async options => {
+    if (JSON.stringify(options.prompt).includes('独立审批者')) {
+      enter()
+      await wait
+      return reply('{"decision":"allow","reason":"允许"}')
+    }
+    return [
+      { type: 'tool-call', toolCallId: 'old', toolName: 'localComputer', input: JSON.stringify(operation) },
+      { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
+    ]
+  })
+  const sessionId = randomUUID()
+  const [event] = await events(await post('/turn', { sessionId, permission: 'auto', requestId: randomUUID(), input: { type: 'message', text: '写说明' } }))
+  const request = { sessionId, toolCallId: event.toolCallId, decision: 'confirm' }
+  const result = post('/turn/local', request)
+  await reviewing
+  assert.equal((await post('/turn/reset', { sessionId })).status, 200)
+  release()
+  assert.equal((await (await result).json()).status, 'cancelled')
+  assert.equal((await post('/turn/local', request)).status, 409)
+  await assert.rejects(readFile(operation.path), { code: 'ENOENT' })
 })
 
 test('configured maximum steps bounds the native tool loop across desktop continuations', { timeout: 20_000 }, async () => {
