@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { CheckIcon, CircleAlertIcon, ClockIcon, LoaderCircleIcon, XIcon } from '@lucide/vue'
-import { Badge } from '@/components/ui/badge'
+import { CheckIcon, ChevronRightIcon, CircleAlertIcon, ClockIcon, LoaderCircleIcon, XIcon } from '@lucide/vue'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Button } from '@/components/ui/button'
-import type { AssistantPlan, AssistantValue } from '@/services/assistant-actions'
+import type { AssistantPlan, AssistantToolOutput, AssistantValue } from '@/services/assistant-actions'
 import type { LocalRequest } from '@/services/assistant-conversation'
-import type { AssistantToolOutput } from '@/services/assistant-actions'
 import AssistantActionForm from './AssistantActionForm.vue'
 import AssistantLocalDetails from './AssistantLocalDetails.vue'
 
@@ -69,36 +68,29 @@ function localResult(data: AssistantToolOutput['data']) {
     v-else-if="plan?.kind === 'form'" :key="revision" :plan="plan" :busy="!!busy" :error="error"
     @submit="emit('submit', $event)" @cancel="emit('cancel')"
   />
-  <Card v-else-if="plan?.kind === 'result'" size="sm" class="w-full max-w-xl" :aria-busy="!!busy">
-    <CardHeader>
-      <CardTitle class="flex items-start justify-between gap-3">
-        <span class="min-w-0 break-words">{{ plan.output.message }}</span>
-        <Badge :variant="plan.output.status === 'error' ? 'destructive' : 'secondary'" class="shrink-0" role="status">
-          <component :is="statuses[plan.output.status].icon" data-icon="inline-start" />
-          {{ statuses[plan.output.status].label }}
-        </Badge>
-      </CardTitle>
-    </CardHeader>
-    <CardContent v-if="local || plan.details || plan.output.approval?.approved" class="flex min-w-0 flex-col gap-2">
-      <p v-if="plan.output.approval?.approved" class="break-words text-sm text-muted-foreground">
-        AI 已批准 · {{ plan.output.approval.reason }}
+  <Collapsible v-else-if="plan?.kind === 'result'" class="min-w-0" :aria-busy="!!busy">
+    <CollapsibleTrigger
+      class="group inline-flex max-w-full min-w-0 items-center gap-2 py-1 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      <component :is="statuses[plan.output.status].icon" class="size-4 shrink-0" :class="{ 'text-destructive': plan.output.status === 'error' }" aria-hidden="true" />
+      <span class="shrink-0" :class="{ 'text-destructive': plan.output.status === 'error' }">{{ statuses[plan.output.status].label }}</span>
+      <template v-if="local">
+        <span class="shrink-0">{{ local.input.action === 'runCommand' ? (local.input.shell === 'cmd' ? 'CMD' : 'PowerShell') : localTitles[local.input.action] }}</span>
+        <span class="truncate font-mono text-xs">{{ local.input.action === 'runCommand' ? local.input.command : local.input.path }}</span>
+      </template>
+      <span v-else class="truncate">{{ plan.output.message }}</span>
+      <ChevronRightIcon class="size-3.5 shrink-0 group-data-[state=open]:rotate-90" aria-hidden="true" />
+    </CollapsibleTrigger>
+    <CollapsibleContent class="mt-1 mb-2 ml-2 flex min-w-0 flex-col gap-3 border-l pl-4 text-sm select-text">
+      <p class="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{{ plan.output.message }}</p>
+      <p v-if="plan.output.approval" class="break-words text-muted-foreground">
+        {{ plan.output.approval.approved ? 'AI 已批准' : 'AI 拒绝' }} · {{ plan.output.approval.reason }}
       </p>
-      <p v-else-if="local && plan.output.approval" class="break-words text-sm text-muted-foreground">
-        AI 拒绝 · {{ plan.output.approval.reason }}
-      </p>
-      <details v-if="plan.details">
-        <summary class="cursor-pointer text-sm text-muted-foreground">查看详细结果</summary>
-        <p class="mt-2 max-h-60 overflow-y-auto break-words whitespace-pre-wrap text-sm">{{ plan.details }}</p>
-      </details>
-      <details v-if="local">
-        <summary class="cursor-pointer text-sm text-muted-foreground">查看本机操作和结果</summary>
-        <div class="mt-2 flex min-w-0 flex-col gap-2">
-          <AssistantLocalDetails :input="local.input" />
-          <pre v-if="plan.output.data != null" class="max-h-80 overflow-auto rounded-md border p-2 text-xs whitespace-pre-wrap break-all">{{ localResult(plan.output.data) }}</pre>
-        </div>
-      </details>
-    </CardContent>
-  </Card>
+      <p v-if="plan.details" class="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{{ plan.details }}</p>
+      <AssistantLocalDetails v-if="local" :input="local.input" />
+      <pre v-if="plan.output.data != null && (local || !plan.details)" class="max-h-80 overflow-auto bg-muted p-2 text-xs whitespace-pre-wrap break-all">{{ local ? localResult(plan.output.data) : JSON.stringify(plan.output.data, null, 2) }}</pre>
+    </CollapsibleContent>
+  </Collapsible>
   <p v-else class="flex items-center gap-2 py-1 text-sm text-muted-foreground" role="status">
     <LoaderCircleIcon class="size-4 animate-spin" aria-hidden="true" />
     正在准备操作…
