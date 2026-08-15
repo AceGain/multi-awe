@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GW_OWNER, GWL_EXSTYLE, SW_RESTORE, SW_SHOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GW_OWNER, GWL_EXSTYLE, SW_RESTORE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -97,7 +97,7 @@ fn windows_for(pid: Option<u32>) -> Vec<(usize, u32, String)> {
             let result = &mut *(context as *mut Enumeration);
             let mut pid = 0;
             GetWindowThreadProcessId(window, &mut pid);
-            if result.pid.is_some_and(|target| target != pid) {
+            if IsWindowVisible(window) == 0 || result.pid.is_some_and(|target| target != pid) {
                 return 1;
             }
             if result.pid.is_some() {
@@ -108,8 +108,7 @@ fn windows_for(pid: Option<u32>) -> Vec<(usize, u32, String)> {
                 if style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0 {
                     return 1;
                 }
-                // Exclude Electron utility windows and tray sinks even if they are visible
-                // while the app's actual document window is hidden.
+                // Exclude Electron utility windows and tray sinks from activation.
                 let mut class = [0u16; 64];
                 let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) as usize;
                 if !class[..len]
@@ -119,8 +118,6 @@ fn windows_for(pid: Option<u32>) -> Vec<(usize, u32, String)> {
                 {
                     return 1;
                 }
-            } else if IsWindowVisible(window) == 0 {
-                return 1;
             }
             let mut text = [0u16; 2048];
             let len = GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32);
@@ -188,35 +185,34 @@ pub(crate) enum Restore {
 }
 
 pub(crate) fn restore(pid: u32) -> Result<Restore> {
-    let Some((window, _, _)) = windows_for(Some(pid))
-        .into_iter()
-        .min_by_key(|(window, ..)| unsafe { IsWindowVisible(*window as Handle) == 0 })
-    else {
+    // A tray-hidden Electron window needs the application's own activation to resume rendering.
+    let Some((window, _, _)) = windows_for(Some(pid)).into_iter().next() else {
         return Ok(Restore::Missing);
     };
     let hwnd = window as Handle;
-    let same_window = || unsafe {
+    let visible_window = || unsafe {
         let mut owner = 0;
-        GetWindowThreadProcessId(hwnd, &mut owner) != 0 && owner == pid
+        GetWindowThreadProcessId(hwnd, &mut owner) != 0
+            && owner == pid
+            && IsWindowVisible(hwnd) != 0
     };
     unsafe {
-        if !same_window() {
+        if !visible_window() {
             return Ok(Restore::Missing);
         }
-        let minimized = IsIconic(hwnd) != 0;
-        if minimized || IsWindowVisible(hwnd) == 0 {
+        if IsIconic(hwnd) != 0 {
             require(
-                ShowWindowAsync(hwnd, if minimized { SW_RESTORE } else { SW_SHOW }) != 0,
+                ShowWindowAsync(hwnd, SW_RESTORE) != 0,
                 "无法显示此实例窗口。",
             )?;
             let deadline = Instant::now() + Duration::from_secs(1);
-            while same_window() && (IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0) {
+            while visible_window() && IsIconic(hwnd) != 0 {
                 if Instant::now() >= deadline {
                     return Err(Error::new("实例窗口未响应显示请求。"));
                 }
                 thread::sleep(Duration::from_millis(20));
             }
-            if !same_window() {
+            if !visible_window() {
                 return Ok(Restore::Missing);
             }
         }
@@ -401,11 +397,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn restores_hidden_and_minimized_app_windows_without_showing_tools() {
+    fn restores_minimized_app_windows_and_leaves_hidden_windows_to_the_app() {
         use std::{ptr::null_mut, sync::mpsc};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, PostQuitMessage,
-            SW_MINIMIZE, WM_CLOSE, WM_DESTROY, WS_OVERLAPPEDWINDOW,
+            SW_MINIMIZE, SW_SHOW, WM_CLOSE, WM_DESTROY, WS_OVERLAPPEDWINDOW,
         };
 
         #[repr(C)]
@@ -498,12 +494,10 @@ mod tests {
         let close = CloseWindow(main);
         let pid = std::process::id();
         assert!(!visible_pids().contains(&pid));
-        assert!(matches!(
-            restore(pid).unwrap(),
-            Restore::Shown | Restore::Focused
-        ));
-        assert_ne!(unsafe { IsWindowVisible(main) }, 0);
+        assert!(matches!(restore(pid).unwrap(), Restore::Missing));
+        assert_eq!(unsafe { IsWindowVisible(main) }, 0);
         assert_eq!(unsafe { IsWindowVisible(tool as Handle) }, 0);
+        assert_ne!(unsafe { ShowWindowAsync(main, SW_SHOW) }, 0);
         assert_ne!(unsafe { ShowWindowAsync(main, SW_MINIMIZE) }, 0);
         let deadline = Instant::now() + Duration::from_secs(1);
         while unsafe { IsIconic(main) } == 0 {

@@ -186,7 +186,8 @@ fn real_msix_launch_and_preservation() {
         "no isolated ChatGPT window to close"
     );
     wait(&engine, &id, |_, p| p.main_pid == Some(pid) && !p.visible);
-    engine.execute(Request::Focus { id: id.clone() }).unwrap();
+    let reopened = engine.execute(Request::Focus { id: id.clone() }).unwrap();
+    assert_eq!(reopened["message"], "已请求重新打开实例窗口。");
     wait(&engine, &id, |snapshot, p| {
         assert_origin_unchanged(snapshot);
         p.main_pid == Some(pid) && p.visible
