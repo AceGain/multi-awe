@@ -18,11 +18,13 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.107",
+    "@ast-grep/napi": "0.40.5",
     "@hono/node-server": "1.19.19",
     "@mastra/ai-sdk": "1.12.0",
     "@mastra/core": "1.85.0",
     "@mastra/hono": "1.7.27",
     "@mastra/memory": "1.41.2",
+    "@mastra/tavily": "1.1.3",
     "@multi-awe/shared": "workspace:*",
     "hono": "4.13.19",
     "zod": "4.6.7"
