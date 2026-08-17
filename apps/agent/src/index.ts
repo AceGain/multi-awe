@@ -11,9 +11,9 @@ const server = serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch }, ({ po
 })
 
 if (process.env.MULTIAWE_ASSISTANT_MANAGED === '1') {
-  process.stdin.once('end', () => {
+  process.stdin.once('end', async () => {
     server.close()
-    process.exit(0)
+    try { await app.close() } finally { process.exit(0) }
   })
   process.stdin.resume()
 }

@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     process::{Child, Stdio},
     sync::{Mutex, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -26,6 +26,16 @@ struct RunningServer {
 
 impl Drop for RunningServer {
     fn drop(&mut self) {
+        // EOF lets Mastra stop this sidecar's background processes before exit.
+        drop(self.child.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => std::thread::sleep(Duration::from_millis(40)),
+                Err(_) => break,
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

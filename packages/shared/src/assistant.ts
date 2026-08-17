@@ -1,11 +1,17 @@
 import * as v from 'valibot'
 
-export function supportsAssistantReasoning({ provider, modelId, baseUrl, api }: {
+type AssistantReasoningSettings = {
   provider: string
   modelId: string
   baseUrl?: string
   api?: 'chat' | 'responses' | 'anthropic-messages'
-}) {
+}
+
+export function isAgnesThinkingChat({ modelId, baseUrl, api }: AssistantReasoningSettings) {
+  return modelId.trim().toLowerCase() === 'agnes-3.0-flash' && !!baseUrl?.trim() && (api === 'chat' || api === undefined)
+}
+
+export function supportsAssistantReasoning({ provider, modelId, baseUrl, api }: AssistantReasoningSettings) {
   const model = modelId.trim().toLowerCase()
   const hasCustomUrl = !!baseUrl?.trim()
   if (api === 'anthropic-messages' || (!api && !hasCustomUrl && provider === 'anthropic')) {

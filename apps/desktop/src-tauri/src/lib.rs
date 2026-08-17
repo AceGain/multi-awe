@@ -35,6 +35,7 @@ pub fn run() {
             assistant_store::assistant_profile_save,
             assistant_store::assistant_profile_delete,
             assistant_store::assistant_secret_get,
+            assistant_store::assistant_tavily_key,
             assistant_store::assistant_secret_set,
             assistant_store::assistant_secret_delete,
             commands::assistant_recent_codex_chats,

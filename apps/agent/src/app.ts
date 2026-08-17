@@ -7,9 +7,10 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { chatRoute } from '@mastra/ai-sdk'
 import { Mastra } from '@mastra/core'
+import { createTavilySearchTool } from '@mastra/tavily'
 import { getProviderConfig } from '@mastra/core/llm'
 import { MastraServer, type HonoBindings, type HonoVariables } from '@mastra/hono'
-import { supportsAssistantReasoning } from '@multi-awe/shared/assistant'
+import { isAgnesThinkingChat, supportsAssistantReasoning } from '@multi-awe/shared/assistant'
 import { createAssistant, type AssistantRuntimeOptions } from './agent.ts'
 import { createAttachmentStore, isAttachmentRoute } from './attachments.ts'
 import { createTurnRoutes } from './turns.ts'
@@ -250,8 +251,8 @@ async function fetchModelCatalog(url: URL, provider: string, anthropic: boolean,
   return { models: [...models.values()] }
 }
 
-function modelConfig(settings: ModelSettings, apiKey: string) {
-  if (settings.api === 'anthropic-messages' || (settings.reasoningEffort && isAnthropicMessages(settings))) {
+function modelConfig(settings: ModelSettings, apiKey: string, requestThinkingDisplay = false) {
+  if (settings.api === 'anthropic-messages' || ((settings.reasoningEffort || requestThinkingDisplay) && isAnthropicMessages(settings))) {
     return createAnthropic({
       apiKey: apiKey || undefined,
       baseURL: settings.baseUrl,
@@ -265,6 +266,31 @@ function modelConfig(settings: ModelSettings, apiKey: string) {
     apiKey: apiKey || undefined,
     api: settings.api,
   }
+}
+
+// Mastra uses the same reasoning part type for summaries and provider thinking text.
+function reasoningDisplayProtocol(settings: ModelSettings) {
+  if (isAgnesThinkingChat(settings)) return 'agnes-chat'
+  if (isAnthropicMessages(settings) && supportsAssistantReasoning(settings)) return 'anthropic-messages'
+  if ((settings.api === 'responses' && (settings.baseUrl || settings.provider === 'openai')) ||
+      (!settings.api && !settings.baseUrl && settings.provider === 'openai')) return 'responses'
+}
+
+function withReasoningDisplay(
+  settings: ModelSettings, protocol: ReturnType<typeof reasoningDisplayProtocol>,
+  providerOptions: AssistantRuntimeOptions['providerOptions'], enableThinking: boolean,
+): AssistantRuntimeOptions['providerOptions'] {
+  if (protocol === 'agnes-chat' && enableThinking) {
+    return { ...providerOptions, [settings.provider]: { chat_template_kwargs: { enable_thinking: true } } }
+  }
+  if (protocol === 'responses' && supportsAssistantReasoning(settings) && !/^(?:o1|o3-mini)(?:-|$)/i.test(settings.modelId)) {
+    return { openai: { ...providerOptions?.openai, reasoningSummary: 'auto' } }
+  }
+  // Claude 4.x defaults to thinking off. Keep that default when no effort was selected.
+  if (protocol === 'anthropic-messages' && (settings.reasoningEffort || /^claude-\w+-5(?:-|$)/i.test(settings.modelId))) {
+    return { anthropic: { ...providerOptions?.anthropic, thinking: { type: 'adaptive', display: 'summarized' } } }
+  }
+  return providerOptions
 }
 
 function runtimeOptions(settings: ModelSettings): AssistantRuntimeOptions {
@@ -297,9 +323,10 @@ interface AssistantAppOptions {
   initialModel?: string
   testModel?: Parameters<typeof createAssistant>[0]
   attachmentRoot?: string
+  tavilyApiBaseURL?: string
 }
 
-export async function createAssistantApp({ token, initialModel, testModel, attachmentRoot }: AssistantAppOptions) {
+export async function createAssistantApp({ token, initialModel, testModel, attachmentRoot, tavilyApiBaseURL }: AssistantAppOptions) {
   if (!token) throw new Error('助手服务需要桌面端的认证凭据。')
 
   const initial = modelSchema.safeParse(initialModel).data
@@ -307,6 +334,9 @@ export async function createAssistantApp({ token, initialModel, testModel, attac
     ? { ...splitModel(initial), model: initial }
     : { model: '', provider: '', modelId: '' }
   let apiKey = ''
+  let tavilyKey = ''
+  const tavilySearch = (key?: string) => createTavilySearchTool({ apiKey: key || undefined, apiBaseURL: tavilyApiBaseURL })
+  let searchTool = tavilySearch()
   const canUseModel = (candidate = settings, key = apiKey) => {
     if (!candidate.model) return false
     if (candidate.baseUrl) return true
@@ -370,26 +400,49 @@ export async function createAssistantApp({ token, initialModel, testModel, attac
     }
     const { method, path } = context.req
     if ((path === '/api/assistant' && (method === 'GET' || method === 'POST')) ||
+        (path === '/api/assistant/tavily' && method === 'POST') ||
         (path === '/api/assistant/test' && method === 'POST') ||
         (path === '/api/assistant/models' && method === 'POST') ||
-        (method === 'POST' && ['/api/assistant/turn', '/api/assistant/turn/abort', '/api/assistant/turn/reset', '/api/assistant/turn/review', '/api/assistant/turn/local', '/api/chat'].includes(path)) ||
+        (method === 'POST' && ['/api/assistant/turn', '/api/assistant/turn/abort', '/api/assistant/turn/reset', '/api/assistant/turn/local', '/api/chat'].includes(path)) ||
         isAttachmentRoute(path, method)) return next()
     return context.json({ error: '助手服务没有此接口。' }, 404)
   })
   app.route('/api/assistant/attachments', attachments.routes)
-  app.route('/api/assistant/turn', createTurnRoutes((selection) => {
+  const turns = createTurnRoutes((selection) => {
     if (!canUseModel()) throw new HTTPException(409, { message: '请先在设置中配置 AI 供应商。' })
     const modelId = selection.modelId ?? settings.modelId
     if (!modelIdSchema.safeParse(modelId).success || !modelSchema.safeParse(settings.provider + '/' + modelId).success) {
       throw new HTTPException(400, { message: '模型标识无效。' })
     }
     const candidate = { ...settings, modelId, model: settings.provider + '/' + modelId }
-    candidate.reasoningEffort = selection.reasoningEffort === 'default' ? undefined
+    const protocol = reasoningDisplayProtocol(candidate)
+    const enableThinking = selection.reasoningEffort === 'enabled'
+    if (enableThinking && protocol !== 'agnes-chat') throw new HTTPException(400, { message: '当前模型或协议不支持此思考模式。' })
+    candidate.reasoningEffort = selection.reasoningEffort === 'default' || selection.reasoningEffort === 'enabled' ? undefined
       : selection.reasoningEffort ?? (supportsAssistantReasoning(candidate) ? settings.reasoningEffort : undefined)
     if (candidate.reasoningEffort && !supportsAssistantReasoning(candidate)) throw new HTTPException(400, { message: '当前模型或协议不支持设置推理强度。' })
-    return { settings: candidate, model: testModel ?? modelConfig(candidate, apiKey), options: runtimeOptions(candidate) }
-  }, attachments))
+    const options = runtimeOptions(candidate)
+    const providerOptions = withReasoningDisplay(candidate, protocol, options.providerOptions, enableThinking)
+    return {
+      settings: candidate,
+      searchTool: () => searchTool,
+      model: testModel ?? modelConfig(candidate, apiKey, protocol === 'anthropic-messages' && !!providerOptions?.anthropic),
+      options: { ...options, providerOptions },
+      reviewProviderOptions: options.providerOptions,
+      reasoningDisplay: protocol === 'agnes-chat' ? 'thinking' : protocol ? 'summary' : undefined,
+    }
+  }, attachments)
+  app.route('/api/assistant/turn', turns.routes)
   app.get('/api/assistant', (context) => context.json(config()))
+  app.post('/api/assistant/tavily', bodyLimit({ maxSize: 16_384 }), async context => {
+    const input = z.strictObject({ apiKey: z.string().trim().max(2048) }).safeParse(await context.req.json().catch(() => null))
+    if (!input.success) return context.json({ error: 'Tavily 密钥无效。' }, 400)
+    if (input.data.apiKey !== tavilyKey) {
+      tavilyKey = input.data.apiKey
+      searchTool = tavilySearch(tavilyKey)
+    }
+    return context.json({ configured: !!(tavilyKey || process.env.TAVILY_API_KEY) })
+  })
   app.post('/api/assistant/models', bodyLimit({ maxSize: 16_384 }), async (context) => {
     const input = modelCatalogSchema.safeParse(await context.req.json().catch(() => null)).data
     if (!input) return context.json({ error: '请检查供应商、API 地址和 API 密钥。' }, 400)
@@ -457,5 +510,5 @@ export async function createAssistantApp({ token, initialModel, testModel, attac
     : context.json({ error: '助手服务处理请求失败。' }, 500))
 
   await new MastraServer({ app, mastra, prefix: '/mastra-internal' }).init()
-  return app
+  return Object.assign(app, { close: turns.close })
 }
