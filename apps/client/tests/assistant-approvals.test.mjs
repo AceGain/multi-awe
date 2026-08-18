@@ -9,10 +9,14 @@ const sourceRoot = fileURLToPath(new URL('../src', import.meta.url))
 const profile = { id: 'instance-b', name: 'B', source: 'managed', proxy: { mode: 'direct', url: '' } }
 const start = { action: 'startInstance', target: 'B' }
 const requests = []
-const reviews = []
+let tavilySecret = null
 let server, manager, prepare, submit
 
-async function invoke(command, { request }) {
+async function invoke(command, { request, secret }) {
+  if (command === 'assistant_tavily_key') {
+    if (secret !== undefined) tavilySecret = secret || null
+    return tavilySecret
+  }
   if (command === 'assistant_endpoint') return { url: 'http://127.0.0.1:11223', token: 'test-only' }
   assert.equal(command, 'engine_request')
   requests.push(request)
@@ -21,14 +25,6 @@ async function invoke(command, { request }) {
   if (request.action === 'shortcut' && !request.replace) throw { code: 'SHORTCUT_EXISTS', message: '快捷方式已存在。' }
   return { message: '完成' }
 }
-
-const automatic = approved => ({
-  mode: 'auto',
-  async review(request) {
-    reviews.push(request)
-    return { approved, reason: approved ? '符合用户指令' : '超出用户指令' }
-  },
-})
 
 before(async () => {
   globalThis.isTauri = true
@@ -51,7 +47,7 @@ before(async () => {
 beforeEach(() => {
   manager.config = { revision: 1, profiles: [profile] }
   requests.length = 0
-  reviews.length = 0
+  tavilySecret = null
 })
 
 after(async () => {
@@ -68,81 +64,34 @@ test('a manual lifecycle action waits for confirmation before the first desktop 
   assert.equal(requests[0].action, 'start')
 })
 
-test('automatic approval runs the requested action and retains the decision', async () => {
-  const result = await prepare(start, automatic(true))
-  assert.equal(result.output.approval.reason, '符合用户指令')
-  assert.equal(reviews[0].targetId, profile.id)
-  assert.equal(requests[0].action, 'start')
+test('a Mastra-authorized desktop action executes with no additional approval', async () => {
+  const result = await prepare(start, true)
+  assert.equal(result.output.status, 'pending')
+  assert.equal(requests.filter(request => request.action === 'start').length, 1)
 })
 
-test('denial, review failures and invalid decisions never invoke a desktop command', async () => {
-  assert.equal((await prepare(start, automatic(false))).output.status, 'cancelled')
-  for (const review of [
-    async () => { throw new Error('模型连接失败') },
-    async () => ({ approved: 'true', reason: '无效决定' }),
-    async () => ({ approved: true, reason: '' }),
-  ]) {
-    assert.equal((await prepare(start, { mode: 'auto', review })).output.status, 'error')
-  }
-  assert.deepEqual(requests, [])
-})
-
-test('full access executes complete actions without a model review', async () => {
-  const policy = { mode: 'full', review: assert.fail }
-  assert.equal((await prepare(start, policy)).output.status, 'pending')
-  assert.equal(requests[0].action, 'start')
-})
-
-test('target selection and private form inputs are resolved before review', async () => {
-  const policy = automatic(false)
-  const chooser = await prepare({ action: 'startInstance' }, policy)
+test('authorized calls still collect missing targets and private form inputs', async () => {
+  const chooser = await prepare({ action: 'startInstance' }, true)
   assert.equal(chooser.kind, 'form')
-  assert.equal(reviews.length, 0)
-  assert.equal((await submit(chooser, { selectedId: profile.id }, policy)).output.status, 'cancelled')
-  assert.equal(reviews[0].targetId, profile.id)
-  assert.equal(reviews[0].parameters.targetResolution, 'selected-by-user')
-  assert.deepEqual(requests, [])
-
-  const card = await prepare({ action: 'exportInstance', target: 'B' }, automatic(true))
+  assert.equal((await submit(chooser, { selectedId: profile.id }, true)).output.status, 'pending')
+  const card = await prepare({ action: 'exportInstance', target: 'B' }, true)
   assert.equal(card.kind, 'form')
-  assert.equal(reviews.length, 1)
   const result = await submit(card, {
     scope: 'login', path: 'private/export', password: 'secret-password', confirmPassword: 'secret-password',
-  }, automatic(true))
+  }, true)
   assert.equal(result.output.status, 'ok')
-  assert.deepEqual(reviews[1], {
-    action: 'exportInstance', targetId: profile.id, parameters: { scope: 'login', hasPath: true, targetResolution: 'matched-request' },
-  })
-  assert.equal(requests[0].password, 'secret-password')
+  assert.equal(requests.find(request => request.action === 'exportInstance').password, 'secret-password')
   assert.ok(!JSON.stringify(result.output).includes('secret-password'))
 })
 
-test('overwriting a shortcut requires a decision on the changed operation', async () => {
-  const result = await prepare({ action: 'createShortcut', target: 'B', values: { name: 'B' } }, {
-    mode: 'auto',
-    async review(request) {
-      reviews.push(request)
-      return { approved: !request.parameters.replace, reason: '仅允许创建' }
-    },
-  })
-  assert.equal(result.output.status, 'cancelled')
-  assert.deepEqual(reviews.map(request => request.parameters.replace), [false, true])
-  assert.deepEqual(requests.map(request => request.replace), [false])
+test('overwriting requires a tool call whose arguments include replacement', async () => {
+  const input = { action: 'createShortcut', target: 'B', values: { name: 'B' } }
+  assert.equal((await prepare(input, true)).output.status, 'error')
+  assert.equal((await prepare({ ...input, values: { ...input.values, replace: true } }, true)).output.status, 'ok')
+  assert.deepEqual(requests.filter(request => request.action === 'shortcut').map(request => request.replace), [false, true])
 })
 
-test('a configuration change invalidates an outstanding model decision', async () => {
-  const result = await prepare(start, {
-    mode: 'auto',
-    async review() {
-      manager.config = { ...manager.config, revision: 2 }
-      return { approved: true, reason: '允许启动' }
-    },
-  })
-  assert.equal(result.output.status, 'cancelled')
-  assert.deepEqual(requests, [])
-})
-
-async function conversationFixture(t, input, requiresConfirmation, resolveLocal) {
+async function conversationFixture(t, input, requiresConfirmation, resolveLocal, turnParts = event => [event], settings = {}) {
   const saved = new Map()
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -160,9 +109,10 @@ async function conversationFixture(t, input, requiresConfirmation, resolveLocal)
   const toolCallId = 'one-local-operation'
   t.mock.method(globalThis, 'fetch', async (address, init) => {
     if (address.pathname === '/api/assistant') {
-      return Response.json({ model: 'test/fixture', modelId: 'fixture', configured: true, provider: 'test' })
+      return Response.json({ model: 'test/fixture', modelId: 'fixture', configured: true, provider: 'test', ...settings })
     }
     const body = JSON.parse(init.body)
+    if (address.pathname === '/api/assistant/tavily') return Response.json({ configured: !!body.apiKey })
     if (address.pathname === '/api/assistant/turn/abort') {
       aborts.push(body)
       return Response.json({ ok: true })
@@ -176,7 +126,7 @@ async function conversationFixture(t, input, requiresConfirmation, resolveLocal)
     const event = body.input.type === 'message'
       ? { type: 'tool', toolCallId, input, requiresConfirmation }
       : { type: 'text', text: '已收到本机操作结果。' }
-    return new Response([event, { type: 'done' }].map(item => JSON.stringify(item)).join('\n'))
+    return new Response([...turnParts(event), { type: 'done' }].map(item => JSON.stringify(item)).join('\n'))
   })
   const { useAssistantStore } = await server.ssrLoadModule('/src/stores/assistant.ts')
   async function open() {
@@ -187,6 +137,89 @@ async function conversationFixture(t, input, requiresConfirmation, resolveLocal)
   }
   return { open, calls, localCalls, aborts, toolCallId }
 }
+
+test('public summaries retain their position through tool continuation and reload without entering model history', async t => {
+  const summary = (id, text) => ({ type: 'reasoning-summary', id, text })
+  const thinking = (id, text) => ({ ...summary(id, text), kind: 'thinking' })
+  const text = text => ({ type: 'text', text })
+  const fixture = await conversationFixture(t, { action: 'readFile', path: 'sample.txt' }, true,
+    () => Response.json({ status: 'ok', message: '读取完成' }), event => event.type === 'tool'
+      ? [thinking('first', '确认'), text('正在读取。'), summary('second', '等待'), thinking('first', '文件路径。'), summary('second', '确认。'), event]
+      : [summary('after', '已核对结果。'), event])
+  const store = await fixture.open()
+  store.draft = '读取 sample.txt'
+  await store.send()
+  const before = store.messages.at(-1).parts
+  assert.deepEqual(before.slice(0, -1), [thinking('first', '确认文件路径。'), text('正在读取。'), summary('second', '等待确认。')])
+  assert.equal(before.at(-1).toolCallId, fixture.toolCallId)
+  await store.submit(fixture.toolCallId, {})
+  assert.deepEqual(store.messages.at(-1).parts, [summary('after', '已核对结果。'), text('已收到本机操作结果。')])
+  const replayed = JSON.stringify(fixture.calls[1].history)
+  assert.match(replayed, /正在读取/)
+  assert.doesNotMatch(replayed, /确认文件路径|等待确认|reasoning-summary/)
+  assert.deepEqual((await fixture.open()).messages, store.messages)
+})
+
+test('Agnes Chat exposes a per-conversation thinking switch and restores it only for compatible settings', async t => {
+  const settings = { modelId: 'agnes-3.0-flash', api: 'chat', provider: 'custom', baseUrl: 'https://proxy.example/v1', reasoningEffort: 'high' }
+  const fixture = await conversationFixture(t, undefined, false, undefined, () => [{ type: 'text', text: '完成' }], settings)
+  const store = await fixture.open()
+  assert.equal(store.reasoningMode, 'toggle')
+  assert.deepEqual(store.effortOptions.map(item => item.id), ['default', 'enabled'])
+  store.selectEffort('high')
+  assert.equal(store.activeEffort, 'default')
+  store.selectEffort('enabled')
+  store.draft = '测试'
+  await store.send()
+  assert.equal(fixture.calls[0].reasoningEffort, 'enabled')
+  const restored = await fixture.open()
+  assert.equal(restored.activeEffort, 'enabled')
+  restored.selectModel('other')
+  assert.equal(restored.reasoningMode, 'none')
+  assert.equal(restored.activeEffort, 'default')
+  restored.selectModel(settings.modelId)
+  assert.equal(restored.activeEffort, 'default')
+  restored.model = { ...restored.model, api: 'responses' }
+  assert.equal(restored.reasoningMode, 'none')
+  restored.selectModel('gpt-5')
+  assert.deepEqual(restored.effortOptions.map(item => item.id), ['default', 'low', 'medium', 'high'])
+  restored.selectEffort('high')
+  restored.selectEffort('enabled')
+  assert.equal(restored.activeEffort, 'high')
+})
+
+test('choosing full access sends the clock query and continues the conversation without a confirmation card', async t => {
+  const clock = { action: 'runCommand', shell: 'cmd', command: 'time /t' }
+  const fixture = await conversationFixture(t, clock, false, assert.fail, () => [
+    { type: 'local-result', toolCallId: fixture.toolCallId, input: clock, output: { status: 'ok', message: '命令退出码 0', data: '12:34' } },
+    { type: 'text', text: '12:34' },
+  ])
+  const store = await fixture.open()
+  assert.equal(store.permission, 'manual')
+  store.selectPermission('full')
+  store.draft = '现在几点'
+  await store.send()
+  assert.deepEqual(fixture.calls.map(call => [call.input.type, call.permission]), [['message', 'full']])
+  assert.deepEqual(fixture.localCalls, [])
+  assert.equal(store.cards[fixture.toolCallId].plan.output.data, '12:34')
+  assert.equal((await fixture.open()).cards[fixture.toolCallId].plan.output.data, '12:34')
+  assert.equal(store.hasPendingAction, false)
+})
+
+test('native workspace cards preserve operation names, PID targets and structured arguments across reload', async t => {
+  const input = { action: 'workspaceTool', tool: 'ast_edit', args: { path: 'sample.ts', transform: 'add-import', importSpec: { module: 'node:path', names: ['join'] } } }
+  const fixture = await conversationFixture(t, input, true, () => Response.json({ status: 'cancelled', message: '已取消' }))
+  const store = await fixture.open()
+  store.draft = '添加导入'
+  await store.send()
+  const restored = await fixture.open()
+  assert.deepEqual(restored.cards[fixture.toolCallId].local.input, input)
+  const { operationTitle, operationTarget } = await server.ssrLoadModule('/src/components/assistant/workspace-operation.ts')
+  assert.equal(operationTitle(input), '编辑代码结构')
+  assert.equal(operationTarget(input), 'sample.ts')
+  assert.equal(operationTitle({ action: 'workspaceTool', tool: 'delete', args: { recursive: true } }), '递归删除目录及内容')
+  assert.equal(operationTarget({ action: 'workspaceTool', tool: 'kill_process', args: { pid: '123' } }), 'PID 123')
+})
 
 test('a local proposal requiring confirmation survives reload and sends only the explicit decision', async t => {
   const input = { action: 'writeFile', path: 'sample.txt', content: 'example text' }
@@ -224,6 +257,36 @@ test('a manual read waits for explicit confirmation and preserves the returned f
   assert.equal(fixture.localCalls.length, 1)
 })
 
+test('an AI referral retains its reason across reload and accepts the human decision', async t => {
+  const input = { action: 'agentTool', tool: 'web_search', args: { query: 'Mastra' } }
+  const fixture = await conversationFixture(t, input, true, () => Response.json({ status: 'pending', message: '已批准' }),
+    event => event.type === 'tool' ? [{ ...event, reviewReason: '需要核对搜索范围' }] : [event])
+  const store = await fixture.open()
+  store.selectPermission('auto')
+  store.draft = '查找资料'
+  await store.send()
+  assert.equal(fixture.localCalls.length, 0)
+  const reopened = await fixture.open()
+  assert.equal(reopened.cards[fixture.toolCallId].local.reviewReason, '需要核对搜索范围')
+  await reopened.submit(fixture.toolCallId, {})
+  assert.deepEqual(fixture.localCalls.map(call => call.decision), ['confirm'])
+})
+
+test('a question in full access collects multiple answers after reload without an approval request', async t => {
+  const question = { question: '选哪些？', selectionMode: 'multi_select', options: [{ label: 'A' }, { label: 'B' }] }
+  const fixture = await conversationFixture(t, question, undefined, assert.fail)
+  const store = await fixture.open()
+  store.selectPermission('full')
+  store.draft = '问我'
+  await store.send()
+  const reopened = await fixture.open()
+  assert.deepEqual(reopened.cards[fixture.toolCallId].question, question)
+  await reopened.submit(fixture.toolCallId, { answer: ['A', 'B'] })
+  assert.deepEqual(fixture.calls.at(-1).input.output.data, ['A', 'B'])
+  assert.deepEqual(fixture.localCalls, [])
+  assert.equal(reopened.hasPendingAction, false)
+})
+
 test('a binary file receipt retains its full Base64 payload for continuation and restored cards', async t => {
   const input = { action: 'readFile', path: 'sample.bin', encoding: 'base64' }
   const bytes = Buffer.from(Array.from({ length: 8192 }, (_, index) => index % 256))
@@ -253,8 +316,9 @@ test('a disconnected authorized read is reconciled with a status-only request on
   store.selectPermission('auto')
   store.draft = '读取 sample.txt'
   await store.send()
+  await store.submit(fixture.toolCallId, {})
   assert.equal(fixture.localCalls.length, 1)
-  assert.equal(store.cards[fixture.toolCallId].local.decision, 'approve')
+  assert.equal(store.cards[fixture.toolCallId].local.decision, 'confirm')
   const restored = await fixture.open()
   assert.equal(fixture.localCalls.length, 1)
   restored.cancel(fixture.toolCallId)
@@ -272,11 +336,12 @@ test('checking a decision that never reached the service returns the card to man
     return Response.json({ status: 'ok', message: '已读取。' })
   })
   const store = await fixture.open()
-  store.selectPermission('full')
+  store.selectPermission('manual')
   store.draft = '读取 sample.txt'
   await store.send()
   await store.submit(fixture.toolCallId, {})
-  assert.deepEqual(fixture.localCalls.map(call => call.decision), ['approve', 'status'])
+  await store.submit(fixture.toolCallId, {})
+  assert.deepEqual(fixture.localCalls.map(call => call.decision), ['confirm', 'status'])
   assert.equal(store.cards[fixture.toolCallId].local.decision, undefined)
   assert.equal(store.hasPendingAction, true)
   await store.submit(fixture.toolCallId, {})
