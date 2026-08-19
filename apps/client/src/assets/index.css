@@ -176,3 +176,23 @@
     cursor: pointer;
   }
 }
+
+@layer components {
+  .typeset-chat {
+    --typeset-flow: 0.75em;
+    overflow-wrap: anywhere;
+  }
+  .typeset-chat > * + *, .typeset-chat :where(blockquote, li) > * + * { margin-block-start: var(--typeset-flow); }
+  .typeset-chat :where(h1, h2, h3, h4, h5, h6) { @apply font-heading font-semibold leading-snug; }
+  .typeset-chat :where(h1) { @apply text-xl; }
+  .typeset-chat :where(h2) { @apply text-lg; }
+  .typeset-chat :where(h3) { @apply text-base; }
+  .typeset-chat :where(ul, ol) { @apply ps-6; }
+  .typeset-chat :where(ul) { @apply list-disc; }
+  .typeset-chat :where(ol) { @apply list-decimal; }
+  .typeset-chat :where(blockquote) { @apply border-s-2 ps-3 text-muted-foreground; }
+  .typeset-chat :where(a) { @apply text-primary underline underline-offset-2; }
+  .typeset-chat :where(code:not([data-slot])) { @apply rounded bg-muted px-1 font-mono text-[0.9em]; }
+  .typeset-chat :where(th, td) { @apply border-b px-2 py-1.5 text-start align-top; }
+  .typeset-chat :where(th) { @apply font-semibold; }
+}

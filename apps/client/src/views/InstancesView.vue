@@ -7,6 +7,7 @@ import { toast } from 'vue-sonner'
 import { BoxesIcon, FolderInputIcon, PlusIcon, RefreshCwIcon } from '@lucide/vue'
 import type { Profile, ProfileInput } from '@multi-awe/shared'
 import { useManagerStore } from '@/stores/manager'
+import { useSettingsDialogStore } from '@/stores/settings-dialog'
 import { desktop } from '@/services/native'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -24,6 +25,7 @@ import ProfileEditor from '@/components/ProfileEditor.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 const manager = useManagerStore()
 const router = useRouter()
+const settings = useSettingsDialogStore()
 const isDesktop = desktop
 const importing = ref(false)
 const editor = ref<{
@@ -83,7 +85,7 @@ watch([() => manager.loading, () => manager.installation], ([loading, installati
       id: 'installation-missing',
       description: '请在设置的“本机环境”中重新检测。',
       duration: 8000,
-      action: { label: '打开设置', onClick: () => { void router.push('/settings') } },
+      action: { label: '打开设置', onClick: () => settings.show('general') },
     })
   } else toast.dismiss('installation-missing')
 }, { immediate: true })

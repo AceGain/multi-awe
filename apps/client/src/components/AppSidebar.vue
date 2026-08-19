@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
-  BoxesIcon, ChevronRightIcon, CrosshairIcon, FolderOpenIcon, InfoIcon, MessageCircleIcon,
+  BoxesIcon, ChevronRightIcon, CrosshairIcon, FolderOpenIcon, InfoIcon, SparklesIcon,
   PencilIcon, PlayIcon, PlusIcon, SearchIcon, SettingsIcon,
 } from '@lucide/vue'
 import { ContextMenuGroup, ContextMenuItem, ContextMenuSeparator } from 'reka-ui'
@@ -36,10 +36,12 @@ import ProfileIcon from '@/components/ProfileIcon.vue'
 import ProfileEditor from '@/components/ProfileEditor.vue'
 import { desktop } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
+import { useSettingsDialogStore } from '@/stores/settings-dialog'
 
 const route = useRoute()
 const router = useRouter()
 const manager = useManagerStore()
+const settings = useSettingsDialogStore()
 const { isMobile, state, setOpenMobile } = useSidebar()
 const commandOpen = ref(false)
 const createOpen = ref(false)
@@ -48,9 +50,8 @@ const editingProfile = computed(() => manager.profiles.find((profile) => profile
 const groupOpen = ref(true)
 const isIconSidebar = computed(() => !isMobile.value && state.value === 'collapsed')
 const navigation = [
-  { to: '/instances', name: 'instances', label: '实例', icon: BoxesIcon },
-  { to: '/assistant', name: 'assistant', label: '助手', icon: MessageCircleIcon },
-  { to: '/settings', name: 'settings', label: '设置', icon: SettingsIcon },
+  { to: '/assistant', label: '助手', icon: SparklesIcon },
+  { to: '/instances', label: '实例', icon: BoxesIcon },
 ]
 function navigate() {
   setOpenMobile(false)
@@ -62,6 +63,11 @@ function openCommand() {
 function openCreate() {
   setOpenMobile(false)
   createOpen.value = true
+}
+function openSettings() {
+  commandOpen.value = false
+  navigate()
+  settings.show()
 }
 function openDetails(id: string) {
   navigate()
@@ -81,7 +87,7 @@ function selectCommand(to: string) {
   void router.push(to)
 }
 function commandShortcut(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+  if (!settings.open && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
     if (commandOpen.value) commandOpen.value = false
     else openCommand()
@@ -128,19 +134,19 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
           </SidebarMenuButton>
         </SidebarMenuItem>
         <SidebarMenuItem>
-          <SidebarMenuButton as-child :is-active="route.name === 'instances'" tooltip="实例">
-            <RouterLink to="/instances" @click="navigate"
-              ><BoxesIcon /><span>实例</span></RouterLink
-            >
-          </SidebarMenuButton>
-          <SidebarMenuBadge>{{ manager.profiles.length }}</SidebarMenuBadge>
-        </SidebarMenuItem>
-        <SidebarMenuItem>
           <SidebarMenuButton as-child :is-active="route.name === 'assistant'" tooltip="助手">
             <RouterLink to="/assistant" @click="navigate">
-              <MessageCircleIcon /><span>助手</span>
+              <SparklesIcon /><span>助手</span>
             </RouterLink>
           </SidebarMenuButton>
+        </SidebarMenuItem>
+        <SidebarMenuItem>
+          <SidebarMenuButton as-child :is-active="route.name === 'instances'" tooltip="实例">
+            <RouterLink to="/instances" @click="navigate">
+              <BoxesIcon /><span>实例</span>
+            </RouterLink>
+          </SidebarMenuButton>
+          <SidebarMenuBadge>{{ manager.profiles.length }}</SidebarMenuBadge>
         </SidebarMenuItem>
       </SidebarMenu>
     </div>
@@ -239,10 +245,15 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
     <SidebarFooter>
       <SidebarMenu>
         <SidebarMenuItem>
-          <SidebarMenuButton as-child :is-active="route.matched.some(record => record.name === 'settings')" tooltip="设置">
-            <RouterLink to="/settings" @click="navigate"
-              ><SettingsIcon /><span>设置</span></RouterLink
-            >
+          <SidebarMenuButton
+            type="button"
+            tooltip="设置"
+            aria-haspopup="dialog"
+            :aria-expanded="settings.open"
+            :is-active="settings.open"
+            @click="openSettings"
+          >
+            <SettingsIcon /><span>设置</span>
           </SidebarMenuButton>
         </SidebarMenuItem>
       </SidebarMenu>
@@ -265,6 +276,9 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
           @select="selectCommand(item.to)"
         >
           <component :is="item.icon" /><span>{{ item.label }}</span>
+        </CommandItem>
+        <CommandItem value="/settings" @select="openSettings">
+          <SettingsIcon /><span>设置</span>
         </CommandItem>
       </CommandGroup>
       <CommandGroup v-if="manager.profiles.length" heading="ChatGPT">

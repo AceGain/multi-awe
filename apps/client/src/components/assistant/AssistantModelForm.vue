@@ -47,7 +47,7 @@ const protocols: { value: Protocol; label: string }[] = [
   { value: 'anthropic-messages', label: 'Messages' },
 ]
 const reasoningOptions = [
-  { value: 'default', label: '模型默认' },
+  { value: 'default', label: '默认' },
   { value: 'low', label: '低' },
   { value: 'medium', label: '中' },
   { value: 'high', label: '高' },
@@ -315,7 +315,7 @@ onUnmounted(cancelCatalog)
     <form v-else-if="ready" class="min-w-0" @submit.prevent="submit">
       <Card class="min-w-0 overflow-visible pb-0">
         <CardHeader v-if="assistant.model?.configured">
-          <CardTitle class="break-words">当前模型</CardTitle>
+          <CardTitle class="break-words">已启用的默认模型</CardTitle>
           <p class="break-all text-sm text-muted-foreground">{{ assistant.model.model }}</p>
         </CardHeader>
         <CardContent class="flex flex-col gap-5">
@@ -374,14 +374,14 @@ onUnmounted(cancelCatalog)
           <Separator />
 
           <FieldSet :disabled="disabled">
-            <FieldLegend>模型</FieldLegend>
-            <FieldGroup class="grid gap-4 @min-[48rem]/workspace:grid-cols-2">
+            <FieldLegend>模型参数</FieldLegend>
+            <FieldGroup class="grid gap-4 @min-[32rem]/settings:grid-cols-2">
               <form.Field
                 v-slot="{ field }" name="modelId"
                 :validators="{ onSubmit: ({ value }) => /^[a-zA-Z0-9][a-zA-Z0-9._:@-]*(\/[a-zA-Z0-9][a-zA-Z0-9._:@-]*)*$/.test(value.trim()) ? undefined : '请输入供应商提供的模型 ID。' }"
               >
-                <Field class="@min-[48rem]/workspace:col-span-2" :data-invalid="field.state.meta.errors.length > 0">
-                  <FieldLabel :for="formId + '-model'">模型</FieldLabel>
+                <Field class="@min-[32rem]/settings:col-span-2" :data-invalid="field.state.meta.errors.length > 0">
+                  <FieldLabel :for="formId + '-model'">默认模型</FieldLabel>
                   <div class="flex min-w-0 flex-wrap items-center gap-2">
                     <Button
                       v-if="models.length && !manualModel"
@@ -389,7 +389,7 @@ onUnmounted(cancelCatalog)
                       aria-haspopup="dialog" :aria-expanded="choosingModel" :aria-invalid="field.state.meta.errors.length > 0"
                       @click="choosingModel = true"
                     >
-                      <span class="truncate">{{ selectedModelLabel || '选择模型' }}</span>
+                      <span class="truncate">{{ selectedModelLabel || '选择默认模型' }}</span>
                       <ChevronDownIcon data-icon="inline-end" class="shrink-0" />
                     </Button>
                     <Input
@@ -450,7 +450,7 @@ onUnmounted(cancelCatalog)
             </CollapsibleTrigger>
             <CollapsibleContent class="pt-3">
               <FieldSet :disabled="disabled">
-                <FieldGroup class="grid gap-4 @min-[48rem]/workspace:grid-cols-3">
+                <FieldGroup class="grid gap-4 @min-[32rem]/settings:grid-cols-3">
                   <form.Field v-for="item in runtimeFields" :key="item.name" v-slot="{ field }" :name="item.name">
                     <Field>
                       <FieldLabel :for="formId + '-' + item.name">{{ item.label }}</FieldLabel>
@@ -502,7 +502,7 @@ onUnmounted(cancelCatalog)
         </CardFooter>
       </Card>
     </form>
-    <CommandDialog v-model:open="choosingModel" title="选择模型" description="搜索供应商返回的模型。">
+    <CommandDialog v-model:open="choosingModel" title="选择默认模型" description="搜索供应商返回的模型。">
       <CommandInput placeholder="搜索模型…" aria-label="搜索模型" />
       <CommandList>
         <CommandEmpty>没有匹配的模型</CommandEmpty>
