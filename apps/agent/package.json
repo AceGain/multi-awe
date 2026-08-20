@@ -1,6 +1,6 @@
 {
   "name": "@multi-awe/agent",
-  "version": "1.4.3",
+  "version": "1.4.9",
   "private": true,
   "type": "module",
   "files": [
