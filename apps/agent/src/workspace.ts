@@ -3,7 +3,7 @@ import { open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { LocalFilesystem, LocalSandbox, Workspace, WORKSPACE_TOOLS, type FileContent, type ReadOptions, type WorkspaceToolsConfig, type WriteOptions } from '@mastra/core/workspace'
-import { additionalWorkspaceTools, agentToolNames, isLocalComputerInput, type LocalComputerInput } from '@multi-awe/shared/assistant-local'
+import { additionalWorkspaceTools, agentToolNames, isLocalComputerInput, operationPath, type LocalComputerInput } from '@multi-awe/shared/assistant-local'
 
 const { FILESYSTEM, SANDBOX } = WORKSPACE_TOOLS
 const fileLimit = 128 * 1024
@@ -26,7 +26,7 @@ export const desktopWorkspaceTools = Object.values(workspaceToolConfig).map(tool
 
 // These are display and approval records, including the format used by saved chats.
 // Mastra owns the tools' schemas, execution and model-facing results.
-export function workspaceOperation(name: string, args: unknown): LocalComputerInput | undefined {
+export function workspaceOperation(name: string, args: unknown, filesystem?: LocalFilesystem): LocalComputerInput | undefined {
   if (!args || typeof args !== 'object') return
   const { path, content, offset, limit, encoding, showLineNumbers, overwrite, command, cwd, timeout, tail, background } = args as Record<string, unknown>
   let operation: unknown
@@ -44,7 +44,11 @@ export function workspaceOperation(name: string, args: unknown): LocalComputerIn
     const tool = additionalWorkspaceTools.find(tool => tool === name)
     if (tool) operation = { action: 'workspaceTool', tool, args }
   }
-  return isLocalComputerInput(operation) ? operation : undefined
+  if (!isLocalComputerInput(operation)) return
+  if (!filesystem || operation.action === 'agentTool') return operation
+  const target = operationPath(operation)
+  const resolvedPath = target && filesystem.resolveAbsolutePath(target)
+  return resolvedPath && resolvedPath !== target ? { ...operation, resolvedPath } : operation
 }
 
 function checkedPath(filesystem: LocalFilesystem, path: string) {
@@ -133,13 +137,15 @@ function windowsOutputEncoding() {
 }
 
 const outputEncoding = windowsOutputEncoding()
-export function createDesktopWorkspace() {
-  const filesystem = new DesktopFilesystem({ basePath: homedir(), contained: false })
+export function createDesktopWorkspace(
+  basePath = process.env.MULTIAWE_ASSISTANT_WORKSPACE || join(process.env.LOCALAPPDATA || homedir(), 'MultiAWE', 'Agent'),
+) {
+  const filesystem = new DesktopFilesystem({ basePath, contained: false })
   // Keep sidecar and model credentials out of child processes.
   const env = Object.fromEntries(['SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'SystemDrive', 'TEMP', 'TMP', 'USERPROFILE',
     'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData']
     .flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
-  const sandbox = new LocalSandbox({ workingDirectory: homedir(), env, outputEncoding, timeout: 30_000 })
+  const sandbox = new LocalSandbox({ workingDirectory: filesystem.basePath, env, outputEncoding, timeout: 30_000 })
   return new Workspace({
     filesystem, sandbox,
     tools: {
@@ -149,8 +155,7 @@ export function createDesktopWorkspace() {
         const operation = workspaceOperation(toolName, input)
         if (!operation) throw new Error('本机工具参数无效。')
         if (operation.action === 'runCommand') {
-          // Use the same home-relative directory shown on the approval card,
-          // including when the sidecar itself was launched from inside that home.
+          // Resolve relative command directories the same way as file tool paths.
           if (operation.cwd) Object.assign(input as object, { cwd: checkedPath(filesystem, operation.cwd) })
           if (operation.timeout !== undefined && (operation.timeout <= 0 || (!operation.background && operation.timeout > 30))) {
             throw new Error('超时须为正数，前台命令最长运行 30 秒。')

@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { createWorkspaceTools } from '@mastra/core/workspace'
 import { createDesktopWorkspace, workspaceOperationFailed } from '../src/workspace.ts'
 
-const workspace = createDesktopWorkspace()
+const workspaceParent = await mkdtemp(join(tmpdir(), 'multi-awe 本机工作区-'))
+const workspacePath = join(workspaceParent, 'Agent')
+const workspace = createDesktopWorkspace(workspacePath)
+after(async () => {
+  await workspace.stop()
+  await rm(workspaceParent, { force: true, recursive: true })
+})
 const tools = await createWorkspaceTools(workspace)
 const read = tools.read_file
 const write = tools.write_file
@@ -19,10 +25,11 @@ async function tempDirectory(t) {
   return directory
 }
 
-test('native write and read use home-relative paths, UTF-8, line ranges and overwrite control', async t => {
-  const path = join(await tempDirectory(t), '子目录', '文档.txt')
+test('native write and read use workspace-relative paths, UTF-8, line ranges and overwrite control', async () => {
+  const relativePath = join('子目录', '文档.txt')
+  const path = join(workspacePath, relativePath)
   const content = '第一行\r\n第二行\n🎨'
-  assert.match(await write.execute({ path: relative(homedir(), path), content }, {}), /Wrote/)
+  assert.match(await write.execute({ path: relativePath, content }, {}), /Wrote/)
   assert.deepEqual(await readFile(path), Buffer.from(content))
   const selected = await read.execute({ path, offset: 2, limit: 1, showLineNumbers: false }, {})
   assert.match(selected, /lines 2-2 of 3/)
@@ -67,8 +74,9 @@ test('native Windows shell reports Unicode stdout, stderr, cwd and original exit
   assert.match(output, /第一行/)
   assert.match(output, /错误/)
   assert.ok(output.includes(cwd), output)
-  const relativeCwd = await shell.execute({ cwd: relative(homedir(), cwd), command: 'cd' }, {})
+  const relativeCwd = await shell.execute({ cwd: relative(workspacePath, cwd), command: 'cd' }, {})
   assert.equal(relativeCwd.trim(), cwd)
+  assert.equal((await shell.execute({ command: 'cd' }, {})).trim(), workspacePath)
   assert.match(output, /Exit code: 7$/)
   assert.match(await shell.execute({ command: 'powershell.exe -NoProfile -Command "exit 9"' }, {}), /Exit code: 9$/)
   assert.match(await shell.execute({ command: 'time /t' }, {}), /\d{1,2}:\d{2}/)
@@ -105,8 +113,8 @@ test('native file tools list, stat, grep, edit, structurally rename and delete r
 
 test('native multi-file patches apply together and failed preflight leaves existing files unchanged', async t => {
   const root = await tempDirectory(t)
-  const first = relative(homedir(), join(root, 'first.txt')).replaceAll('\\', '/')
-  const next = relative(homedir(), join(root, 'next.txt')).replaceAll('\\', '/')
+  const first = relative(workspacePath, join(root, 'first.txt')).replaceAll('\\', '/')
+  const next = relative(workspacePath, join(root, 'next.txt')).replaceAll('\\', '/')
   await writeFile(join(root, 'first.txt'), 'before\n')
   const apply = lines => tools.apply_patch.execute({ patch: ['*** Begin Patch', ...lines, '*** End Patch'].join('\n') }, {})
   const rejected = await apply(['*** Add File: ' + next, '+uncommitted', '*** Update File: ' + first, '@@', '-absent', '+after'])
@@ -123,8 +131,8 @@ test('native multi-file patches apply together and failed preflight leaves exist
 })
 
 test('a workspace can read, wait for and stop its own background processes', windows, async t => {
-  const owner = createDesktopWorkspace()
-  const other = createDesktopWorkspace()
+  const owner = createDesktopWorkspace(workspacePath)
+  const other = createDesktopWorkspace(workspacePath)
   t.after(() => Promise.all([owner.stop(), other.stop()]))
   const owned = await createWorkspaceTools(owner)
   const foreign = await createWorkspaceTools(other)

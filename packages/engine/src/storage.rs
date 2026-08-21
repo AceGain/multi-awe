@@ -27,6 +27,12 @@ impl Storage {
         file.lock()?;
         Ok(file)
     }
+    pub fn default_profile_root(&self) -> PathBuf {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.data.clone())
+            .join("MultiAWE/Profiles")
+    }
     pub fn read(&self) -> Result<Config> {
         let path = self.data.join("config.json");
         if !path.exists() {
@@ -35,12 +41,7 @@ impl Storage {
                 revision: 0,
                 profiles: Vec::new(),
                 settings: Settings {
-                    default_root: std::env::var_os("LOCALAPPDATA")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| self.data.clone())
-                        .join("MultiAWE/Profiles")
-                        .to_string_lossy()
-                        .into_owned(),
+                    default_root: self.default_profile_root().to_string_lossy().into_owned(),
                     default_proxy: ProxyConfig {
                         mode: "system".into(),
                         url: String::new(),

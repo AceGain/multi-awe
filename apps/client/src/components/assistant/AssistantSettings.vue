@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { LoaderCircleIcon } from '@lucide/vue'
 import { RouterLink, useRoute } from 'vue-router'
 import AssistantModelForm from '@/components/assistant/AssistantModelForm.vue'
+import AssistantWorkspaceSettings from '@/components/assistant/AssistantWorkspaceSettings.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -28,6 +29,7 @@ onMounted(() => { void assistant.connect() })
 </script>
 
 <template>
+  <AssistantWorkspaceSettings v-if="desktop" class="mb-5 border-b pb-5" />
   <section aria-labelledby="assistant-settings-title" class="flex w-full min-w-0 flex-col gap-4">
     <header class="flex flex-wrap items-center justify-between gap-2">
       <h2 id="assistant-settings-title" class="text-lg font-semibold">AI 供应商</h2>

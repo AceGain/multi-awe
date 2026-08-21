@@ -474,7 +474,7 @@ async function executeTurn(record: Conversation, turn: Turn, run: TurnStream, in
       }
       if (event.type === 'tool_suspended') collectSuspension(event)
       if (event.type === 'tool_start' || event.type === 'tool_approval_required') {
-        const input = workspaceOperation(event.toolName, event.args)
+        const input = workspaceOperation(event.toolName, event.args, record.workspace.filesystem)
         if (!input || record.aborted) {
           if (event.type === 'tool_approval_required') session.respondToToolApproval({ toolCallId: event.toolCallId, decision: 'decline' })
           return
