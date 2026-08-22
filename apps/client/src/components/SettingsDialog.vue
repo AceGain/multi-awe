@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { BotIcon, MonitorIcon, MoonIcon, PaintbrushIcon, SettingsIcon, SunIcon, XIcon } from '@lucide/vue'
-import { computed, defineAsyncComponent, useId } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
+import ManagerSettings from '@/components/ManagerSettings.vue'
+import SettingsRow from '@/components/SettingsRow.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Sidebar, SidebarContent, SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import ManagerSettings from '@/components/ManagerSettings.vue'
 import { desktop } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
@@ -18,8 +17,6 @@ const AssistantSettings = defineAsyncComponent(() => import('@/components/assist
 const manager = useManagerStore()
 const preferences = usePreferencesStore()
 const settings = useSettingsDialogStore()
-const sectionTitleId = useId()
-const themeLabelId = useId()
 
 const sections = {
   appearance: { label: '外观', icon: PaintbrushIcon },
@@ -50,19 +47,10 @@ function updateTheme(value: unknown) {
       :show-close-button="false"
       class="h-[min(40rem,calc(100svh-2rem))] grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-[min(54rem,calc(100%-2rem))] sm:grid-cols-[11rem_minmax(0,1fr)] sm:grid-rows-[auto_minmax(0,1fr)]"
     >
-      <DialogTitle class="sr-only">设置</DialogTitle>
       <DialogDescription class="sr-only">管理外观、常规选项和助手配置。</DialogDescription>
 
-      <header class="row-start-1 flex min-w-0 items-center justify-between gap-2 border-b py-2 pr-3 pl-4 sm:col-start-2 sm:pl-6">
-        <Breadcrumb aria-label="当前设置分类">
-          <BreadcrumbList>
-            <BreadcrumbItem>设置</BreadcrumbItem>
-            <BreadcrumbSeparator />
-            <BreadcrumbItem>
-              <BreadcrumbPage :id="sectionTitleId">{{ sections[settings.section].label }}</BreadcrumbPage>
-            </BreadcrumbItem>
-          </BreadcrumbList>
-        </Breadcrumb>
+      <header class="row-start-1 flex min-w-0 items-center justify-between gap-3 py-3 pr-3 pl-4 sm:col-start-2 sm:pl-7">
+        <h2 class="font-heading text-lg font-semibold">{{ sections[settings.section].label }}</h2>
         <DialogClose as-child>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭设置" title="关闭设置">
             <XIcon aria-hidden="true" />
@@ -75,13 +63,16 @@ function updateTheme(value: unknown) {
         class="row-start-2 min-w-0 w-full border-sidebar-border border-b sm:col-start-1 sm:row-span-2 sm:row-start-1 sm:border-r sm:border-b-0"
       >
         <SidebarContent>
-          <SidebarGroup>
+          <SidebarGroup class="sm:p-3">
+            <DialogTitle class="sr-only sm:not-sr-only sm:mb-3 sm:flex sm:h-8 sm:items-center sm:px-2 sm:text-lg sm:font-semibold">
+              设置
+            </DialogTitle>
             <nav aria-label="设置分类">
-              <SidebarMenu class="flex-row sm:flex-col">
+              <SidebarMenu class="flex-row sm:flex-col sm:gap-1.5">
                 <SidebarMenuItem v-for="(item, section) in sections" :key="section" class="min-w-0 flex-1 sm:flex-none">
                   <SidebarMenuButton
                     type="button"
-                    class="justify-center sm:justify-start"
+                    class="justify-center sm:h-9 sm:justify-start"
                     :is-active="settings.section === section"
                     :aria-current="settings.section === section ? 'true' : undefined"
                     @click="settings.section = section"
@@ -98,12 +89,11 @@ function updateTheme(value: unknown) {
 
       <section
         :key="settings.section"
-        :aria-labelledby="sectionTitleId"
-        class="@container/settings row-start-3 min-h-0 min-w-0 overflow-y-auto overscroll-contain scroll-pb-20 px-4 py-4 sm:col-start-2 sm:row-start-2 sm:px-6"
+        :aria-label="sections[settings.section].label"
+        class="@container/settings row-start-3 min-h-0 min-w-0 overflow-y-auto overscroll-contain scroll-pb-4 px-4 pb-4 sm:col-start-2 sm:row-start-2 sm:px-7"
       >
-        <FieldGroup v-if="settings.section === 'appearance'">
-          <Field orientation="responsive">
-            <FieldLabel :id="themeLabelId">界面主题</FieldLabel>
+        <SettingsRow v-if="settings.section === 'appearance'" title="界面主题">
+          <template #actions>
             <ToggleGroup
               type="single"
               variant="outline"
@@ -111,7 +101,7 @@ function updateTheme(value: unknown) {
               class="max-w-full flex-wrap"
               :model-value="preferences.theme"
               :disabled="!!manager.busy.settings || (desktop && manager.loading && !manager.config)"
-              :aria-labelledby="themeLabelId"
+              aria-label="界面主题"
               @update:model-value="updateTheme"
             >
               <ToggleGroupItem v-for="item in themes" :key="item.value" :value="item.value">
@@ -119,8 +109,8 @@ function updateTheme(value: unknown) {
                 {{ item.label }}
               </ToggleGroupItem>
             </ToggleGroup>
-          </Field>
-        </FieldGroup>
+          </template>
+        </SettingsRow>
 
         <template v-else-if="settings.section === 'general'">
           <p v-if="!desktop" class="text-sm text-muted-foreground">请在桌面应用中管理本机设置。</p>

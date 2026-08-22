@@ -85,7 +85,7 @@ onMounted(() => {
     <Teleport v-if="desktop" to="#page-actions">
       <Button
         type="button" variant="ghost" size="sm" class="workspace-action"
-        aria-label="AI 供应商" title="AI 供应商" aria-haspopup="dialog" @click="settings.show('agent')"
+        aria-label="AI 供应商" title="AI 供应商" aria-haspopup="dialog" @click="settings.showProvider()"
       >
         <Settings2Icon data-icon="inline-start" /> <span class="action-label">AI 供应商</span>
       </Button>
@@ -139,7 +139,7 @@ onMounted(() => {
               <EmptyTitle>尚未配置 AI 供应商</EmptyTitle>
               <EmptyDescription>配置供应商、模型和 API 密钥后，即可开始对话。</EmptyDescription>
             </EmptyHeader>
-            <Button type="button" size="sm" aria-haspopup="dialog" @click="settings.show('agent')">配置 AI 供应商</Button>
+            <Button type="button" size="sm" aria-haspopup="dialog" @click="settings.showProvider()">配置 AI 供应商</Button>
           </Empty>
           <Empty v-else-if="assistant.model?.configured && !assistant.messages.length && !assistant.localIds.length && !canRecover" class="m-auto">
             <EmptyHeader>
