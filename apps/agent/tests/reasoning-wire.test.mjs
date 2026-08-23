@@ -16,7 +16,6 @@ function responsesFixture(model) {
   const completed = { id: 'resp_fixture', model, created_at: 1, status: 'completed', output: [completedMessage], usage }
   const part = { item_id: reasoning.id, output_index: 0, summary_index: 0 }
   return {
-    probe: completed,
     stream: [
       { type: 'response.created', response: { ...completed, status: 'in_progress', output: [] } },
       { type: 'response.output_item.added', output_index: 0, item: reasoning },
@@ -37,7 +36,6 @@ function messagesFixture(model, includeThinking = true) {
   const message = { id: 'msg_fixture', type: 'message', role: 'assistant', model, stop_sequence: null, usage }
   const textIndex = includeThinking ? 2 : 0
   return {
-    probe: { ...message, content: [{ type: 'text', text: answer }], stop_reason: 'end_turn' },
     stream: [
       { type: 'message_start', message: { ...message, content: [], stop_reason: null } },
       ...(includeThinking ? [
@@ -63,10 +61,6 @@ function chatFixture(model, reasoningChunks = []) {
     ...metadata, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }],
   })
   return {
-    probe: {
-      ...metadata, object: 'chat.completion',
-      choices: [{ index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }],
-    },
     stream: [
       chunk({ role: 'assistant' }),
       ...reasoningChunks.map(text => chunk({ reasoning_content: text })),
@@ -82,18 +76,13 @@ async function runFixture(t, { model, api, reasoningEffort, fixture, endpoint, e
     for await (const chunk of request) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString())
     captured.push({ path: request.url, body })
-    if (body.stream) {
-      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      for (const event of fixture.stream) {
-        if (event.type) response.write(`event: ${event.type}\n`)
-        response.write(`data: ${JSON.stringify(event)}\n\n`)
-      }
-      if (api === 'chat') response.write('data: [DONE]\n\n')
-      response.end()
-    } else {
-      response.writeHead(200, { 'Content-Type': 'application/json' })
-      response.end(JSON.stringify(fixture.probe))
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    for (const event of fixture.stream) {
+      if (event.type) response.write(`event: ${event.type}\n`)
+      response.write(`data: ${JSON.stringify(event)}\n\n`)
     }
+    if (api === 'chat') response.write('data: [DONE]\n\n')
+    response.end()
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
@@ -108,6 +97,7 @@ async function runFixture(t, { model, api, reasoningEffort, fixture, endpoint, e
     provider: 'custom', model, api, apiKey: 'fixture', baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
   })
   assert.equal(configured.status, 200, await configured.clone().text())
+  assert.deepEqual(captured, [])
   const turn = { sessionId: randomUUID(), requestId: randomUUID(), reasoningEffort, input: { type: 'message', text: '请检查当前设置。' } }
   const read = async () => {
     const response = await post('/api/assistant/turn', turn)
@@ -128,8 +118,9 @@ async function runFixture(t, { model, api, reasoningEffort, fixture, endpoint, e
     assert.ok(events.indexOf(summaries.at(-1)) < events.findIndex(e => e.type === 'text'))
   }
   assert.deepEqual(await read(), events)
-  assert.deepEqual(captured.map(request => request.path), [endpoint, endpoint])
-  return captured[1].body
+  assert.deepEqual(captured.map(request => request.path), [endpoint])
+  assert.match(JSON.stringify(captured[0].body), /请检查当前设置。/)
+  return captured[0].body
 }
 
 test('Responses requests a public summary at default effort and replays it with the final answer', async t => {
