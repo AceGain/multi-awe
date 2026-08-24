@@ -30,6 +30,7 @@ export type PendingTurn = {
   reasoningEffort: Effort
   permission?: PermissionMode
   retryGeneration?: boolean
+  dispatched?: boolean
 }
 export type Conversation = {
   sessionId: string
@@ -73,7 +74,8 @@ const messagePart = v.variant('type', [
 const storedMessage = v.object({ id: nonempty, role: v.picklist(['user', 'assistant']), parts: v.array(v.unknown()) })
 const pendingTurn = v.object({
   requestId: uuid, responseId: uuid, historyEnd: v.optional(nonempty), modelId: v.optional(nonempty),
-  reasoningEffort: effort, permission: v.optional(v.picklist(['manual', 'auto', 'full'])), retryGeneration: v.optional(v.boolean()),
+  reasoningEffort: effort, permission: v.optional(v.picklist(['manual', 'auto', 'full'])),
+  retryGeneration: v.optional(v.boolean()), dispatched: v.optional(v.boolean()),
   input: v.variant('type', [
     v.object({ type: v.literal('message'), text: v.string(), attachmentIds: v.array(uuid) }),
     v.object({ type: v.literal('tool-result'), toolCallId: nonempty, output: toolOutput }),
@@ -111,14 +113,8 @@ function storedValue(key: string) {
   } catch { /* An unreadable session should not prevent the assistant opening. */ }
 }
 
-export function readConversation(): Conversation {
+function restoreConversation(saved: Record<string, unknown>): Conversation {
   const session = newConversation()
-  const saved = storedValue(storageKey)
-  if (!saved) {
-    const old = storedValue(legacyKey)
-    if (old) return { ...session, draft: typeof old.draft === 'string' ? old.draft : '', messages: legacyMessages(old.messages) }
-    return session
-  }
   const validId = v.safeParse(uuid, saved.sessionId)
   if (validId.success) session.sessionId = validId.output
   if (typeof saved.draft === 'string') session.draft = saved.draft
@@ -154,9 +150,32 @@ export function readConversation(): Conversation {
   return session
 }
 
-export function saveConversation(session: Conversation) {
+export function readStoredConversation(): Conversation | undefined {
+  const saved = storedValue(storageKey)
+  if (saved) return restoreConversation(saved)
+  const old = storedValue(legacyKey)
+  if (old) return { ...newConversation(), draft: typeof old.draft === 'string' ? old.draft : '', messages: legacyMessages(old.messages) }
+}
+
+export function readConversation(): Conversation {
+  return readStoredConversation() ?? newConversation()
+}
+
+export function deserializeConversation(snapshot: string): Conversation {
+  const saved: unknown = JSON.parse(snapshot)
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !('sessionId' in saved) || !v.is(uuid, saved.sessionId)) {
+    throw new Error('本机保存的助手会话格式无效。')
+  }
+  return restoreConversation(saved as Record<string, unknown>)
+}
+
+export function serializeConversation(session: Conversation) {
   const pending = session.pending ? v.parse(pendingTurn, session.pending) : undefined
-  localStorage.setItem(storageKey, JSON.stringify({ ...session, pending, messages: session.messages.slice(-500) }))
+  return JSON.stringify({ ...session, pending, messages: session.messages.slice(-500) })
+}
+
+export function saveConversation(session: Conversation) {
+  localStorage.setItem(storageKey, serializeConversation(session))
   localStorage.removeItem(legacyKey)
 }
 

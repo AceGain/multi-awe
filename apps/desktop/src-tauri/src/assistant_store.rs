@@ -1,3 +1,5 @@
+use crate::assistant_state;
+use multi_awe_engine::storage::write_json;
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::c_void,
@@ -79,7 +81,7 @@ pub(crate) struct AssistantProfileInput {
     pub max_retries: Option<u32>,
 }
 
-fn store_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn store_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map(|path| path.join("assistant"))
@@ -101,24 +103,7 @@ fn read_profiles(path: &Path) -> Result<Vec<AssistantProfile>, String> {
 }
 
 fn write_profiles(path: &Path, profiles: &[AssistantProfile]) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(profiles).map_err(|error| error.to_string())?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("无法创建助手配置目录：{error}"))?;
-    }
-    let temp = path.with_extension("json.tmp");
-    fs::write(&temp, bytes).map_err(|error| format!("无法保存助手供应商配置：{error}"))?;
-    let previous = fs::read(path).ok();
-    if path.exists() {
-        fs::remove_file(path).map_err(|error| format!("无法更新助手供应商配置：{error}"))?;
-    }
-    if let Err(error) = fs::rename(&temp, path) {
-        let _ = fs::remove_file(&temp);
-        if let Some(previous) = previous {
-            let _ = fs::write(path, previous);
-        }
-        return Err(format!("无法更新助手供应商配置：{error}"));
-    }
-    Ok(())
+    write_json(path, &profiles, None).map_err(|error| format!("无法保存助手供应商配置：{error}"))
 }
 
 fn validate_profile(profile: &AssistantProfile) -> Result<(), String> {
@@ -349,84 +334,82 @@ fn credential_delete(_id: &str) -> Result<(), String> {
     Err("助手安全密钥存储仅支持 Windows。".into())
 }
 
-pub(crate) async fn list(app: AppHandle) -> Result<Vec<AssistantProfile>, String> {
-    tauri::async_runtime::spawn_blocking(move || read_profiles(&store_path(&app)?))
-        .await
-        .map_err(|error| error.to_string())?
-}
-
 pub(crate) async fn save(
     app: AppHandle,
     input: AssistantProfileInput,
 ) -> Result<AssistantProfile, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let input_id = input.id.clone();
-        let id = input_id
-            .clone()
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let timestamp = now();
-        let path = store_path(&app)?;
-        let mut profiles = read_profiles(&path)?;
-        let existing = input_id
-            .as_deref()
-            .and_then(|id| profiles.iter().find(|item| item.id == id));
-        let profile = AssistantProfile {
-            id,
-            name: input.name.trim().to_string(),
-            provider: input.provider.trim().to_string(),
-            model: input.model.trim().to_string(),
-            base_url: input.base_url.and_then(|url| {
-                let trimmed = url.trim().trim_end_matches('/').to_string();
-                (!trimmed.is_empty()).then_some(trimmed)
-            }),
-            api: input.api,
-            reasoning_effort: input.reasoning_effort,
-            temperature: input.temperature,
-            max_output_tokens: input.max_output_tokens,
-            top_p: input.top_p,
-            top_k: input.top_k,
-            presence_penalty: input.presence_penalty,
-            frequency_penalty: input.frequency_penalty,
-            stop_sequences: input.stop_sequences,
-            seed: input.seed,
-            timeout_ms: input.timeout_ms,
-            max_steps: input.max_steps,
-            max_retries: input.max_retries,
-            created_at: existing.map_or(timestamp, |item| item.created_at),
-            updated_at: timestamp,
-        };
-        validate_profile(&profile)?;
-        let previous_secret = if input.api_key.is_some() {
-            credential_read(&profile.id)?
-        } else {
-            None
-        };
-        if let Some(secret) = input.api_key.as_deref() {
-            if secret.trim().is_empty() {
-                credential_delete(&profile.id)?;
+        let directory = store_dir(&app)?;
+        assistant_state::transaction(&directory, |tx| {
+            let input_id = input.id.clone();
+            let id = input_id
+                .clone()
+                .unwrap_or_else(|| Uuid::new_v4().to_string());
+            let timestamp = now();
+            let path = directory.join(STORE_FILE);
+            let mut profiles = read_profiles(&path)?;
+            let existing = input_id
+                .as_deref()
+                .and_then(|id| profiles.iter().find(|item| item.id == id));
+            let profile = AssistantProfile {
+                id,
+                name: input.name.trim().to_string(),
+                provider: input.provider.trim().to_string(),
+                model: input.model.trim().to_string(),
+                base_url: input.base_url.and_then(|url| {
+                    let trimmed = url.trim().trim_end_matches('/').to_string();
+                    (!trimmed.is_empty()).then_some(trimmed)
+                }),
+                api: input.api,
+                reasoning_effort: input.reasoning_effort,
+                temperature: input.temperature,
+                max_output_tokens: input.max_output_tokens,
+                top_p: input.top_p,
+                top_k: input.top_k,
+                presence_penalty: input.presence_penalty,
+                frequency_penalty: input.frequency_penalty,
+                stop_sequences: input.stop_sequences,
+                seed: input.seed,
+                timeout_ms: input.timeout_ms,
+                max_steps: input.max_steps,
+                max_retries: input.max_retries,
+                created_at: existing.map_or(timestamp, |item| item.created_at),
+                updated_at: timestamp,
+            };
+            validate_profile(&profile)?;
+            assistant_state::set_active_profile(tx, &profile.id)?;
+            let previous_secret = if input.api_key.is_some() {
+                credential_read(&profile.id)?
             } else {
-                credential_write(&profile.id, secret.trim())?;
-            }
-        }
-        if let Some(index) = profiles.iter().position(|item| item.id == profile.id) {
-            profiles[index] = profile.clone();
-        } else {
-            profiles.push(profile.clone());
-        }
-        if let Err(error) = write_profiles(&path, &profiles) {
-            if input.api_key.is_some() {
-                match previous_secret {
-                    Some(secret) => {
-                        let _ = credential_write(&profile.id, &secret);
-                    }
-                    None => {
-                        let _ = credential_delete(&profile.id);
-                    }
+                None
+            };
+            if let Some(secret) = input.api_key.as_deref() {
+                if secret.trim().is_empty() {
+                    credential_delete(&profile.id)?;
+                } else {
+                    credential_write(&profile.id, secret.trim())?;
                 }
             }
-            return Err(error);
-        }
-        Ok(profile)
+            if let Some(index) = profiles.iter().position(|item| item.id == profile.id) {
+                profiles[index] = profile.clone();
+            } else {
+                profiles.push(profile.clone());
+            }
+            if let Err(error) = write_profiles(&path, &profiles) {
+                if input.api_key.is_some() {
+                    match previous_secret {
+                        Some(secret) => {
+                            let _ = credential_write(&profile.id, &secret);
+                        }
+                        None => {
+                            let _ = credential_delete(&profile.id);
+                        }
+                    }
+                }
+                return Err(error);
+            }
+            Ok(profile)
+        })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -435,20 +418,21 @@ pub(crate) async fn save(
 pub(crate) async fn delete(app: AppHandle, id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         Uuid::parse_str(&id).map_err(|_| "供应商配置 ID 无效。".to_string())?;
-        let path = store_path(&app)?;
-        let mut profiles = read_profiles(&path)?;
-        let previous_profiles = profiles.clone();
-        let previous_secret = credential_read(&id)?;
-        profiles.retain(|profile| profile.id != id);
-        credential_delete(&id)?;
-        if let Err(error) = write_profiles(&path, &profiles) {
-            let _ = write_profiles(&path, &previous_profiles);
-            if let Some(secret) = previous_secret {
-                let _ = credential_write(&id, &secret);
+        let directory = store_dir(&app)?;
+        assistant_state::transaction(&directory, |_| {
+            let path = directory.join(STORE_FILE);
+            let mut profiles = read_profiles(&path)?;
+            let previous_secret = credential_read(&id)?;
+            profiles.retain(|profile| profile.id != id);
+            credential_delete(&id)?;
+            if let Err(error) = write_profiles(&path, &profiles) {
+                if let Some(secret) = previous_secret {
+                    let _ = credential_write(&id, &secret);
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-        Ok(())
+            Ok(())
+        })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -499,11 +483,35 @@ pub(crate) async fn assistant_tavily_key(secret: Option<String>) -> Result<Optio
     .map_err(|error| error.to_string())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AssistantProfiles {
+    profiles: Vec<AssistantProfile>,
+    active_profile_id: Option<String>,
+}
+
 #[tauri::command]
 pub(crate) async fn assistant_profiles_list(
     app: AppHandle,
-) -> Result<Vec<AssistantProfile>, String> {
-    list(app).await
+    legacy_active_profile_id: Option<String>,
+) -> Result<AssistantProfiles, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let directory = store_dir(&app)?;
+        assistant_state::transaction(&directory, |tx| {
+            let profiles = read_profiles(&directory.join(STORE_FILE))?;
+            let active_profile_id = assistant_state::select_profile(
+                tx,
+                &profiles,
+                legacy_active_profile_id.as_deref(),
+            )?;
+            Ok(AssistantProfiles {
+                profiles,
+                active_profile_id,
+            })
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

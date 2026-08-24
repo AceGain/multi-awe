@@ -17,7 +17,7 @@ const catalog = ref<AssistantCatalogModel[]>([])
 const loading = ref(false)
 const catalogError = ref('')
 const query = ref('')
-const locked = computed(() => !assistant.model?.configured || assistant.busy || !!assistant.pending)
+const locked = computed(() => assistant.connecting || !assistant.model?.configured || assistant.busy || !!assistant.pending)
 const manualId = computed(() => {
   const id = query.value.trim()
   return /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{0,239}$/.test(id) && !catalog.value.some(entry => entry.id === id) ? id : undefined
@@ -81,7 +81,7 @@ function keydown(event: KeyboardEvent) {
       <InputGroupTextarea
         v-model="assistant.draft" rows="1" aria-label="发给助手的指令" class="max-h-40 min-h-11 px-3.5 pt-3 pb-1"
         :placeholder="assistant.hasPendingAction ? '请先完成对话中的操作' : '发给助手的指令'"
-        :disabled="!assistant.model?.configured" @keydown="keydown"
+        :disabled="!assistant.sessionReady" @keydown="keydown"
       />
       <InputGroupAddon align="block-end" class="flex-wrap gap-1 px-2 pt-0 pb-2">
         <div class="flex items-center gap-0.5">
@@ -110,7 +110,7 @@ function keydown(event: KeyboardEvent) {
           >
             <NativeSelectOption v-for="item in assistant.effortOptions" :key="item.id" :value="item.id">{{ assistant.reasoningMode === 'toggle' ? item.label : '推理 · ' + item.label }}</NativeSelectOption>
           </NativeSelect>
-          <InputGroupButton v-if="assistant.canStop" type="button" variant="outline" size="icon-sm" class="ml-1 rounded-[0.25rem]" :aria-label="assistant.generating ? '停止生成' : '停止本机操作'" @click="assistant.stop()">
+          <InputGroupButton v-if="assistant.canStop" type="button" variant="outline" size="icon-sm" class="ml-1 rounded-[0.25rem]" :aria-label="assistant.waitingForRuntime ? '取消发送' : assistant.generating ? '停止生成' : '停止本机操作'" @click="assistant.stop()">
             <SquareIcon />
           </InputGroupButton>
           <InputGroupButton v-else type="submit" variant="default" size="icon-sm" class="ml-1 rounded-[0.25rem] disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" aria-label="发送" :disabled="!assistant.canSend">

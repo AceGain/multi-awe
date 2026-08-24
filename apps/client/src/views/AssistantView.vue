@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useElementSize, useResizeObserver } from '@vueuse/core'
-import { ArrowDownIcon, ChevronRightIcon, LoaderCircleIcon, PlusIcon, Settings2Icon, SparklesIcon } from '@lucide/vue'
+import { ArrowDownIcon, ChevronRightIcon, PlusIcon, Settings2Icon, SparklesIcon } from '@lucide/vue'
 import AssistantAttachmentChip from '@/components/assistant/AssistantAttachmentChip.vue'
 import AssistantComposer from '@/components/assistant/AssistantComposer.vue'
 import AssistantActionCard from '@/components/assistant/AssistantActionCard.vue'
@@ -90,7 +90,7 @@ onMounted(() => {
         <Settings2Icon data-icon="inline-start" /> <span class="action-label">AI 供应商</span>
       </Button>
       <Button
-        variant="ghost" size="sm" class="workspace-action" aria-label="新对话" title="新对话" :disabled="assistant.busy || !hasContent"
+        variant="ghost" size="sm" class="workspace-action" aria-label="新对话" title="新对话" :disabled="!assistant.sessionReady || assistant.busy || !hasContent"
         @click="openNewChat"
       >
         <PlusIcon data-icon="inline-start" /> <span class="action-label">新对话</span>
@@ -123,17 +123,28 @@ onMounted(() => {
               <EmptyDescription>助手使用本机实例、设置和托盘会话。</EmptyDescription>
             </EmptyHeader>
           </Empty>
-          <p v-else-if="assistant.connecting" class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-            <LoaderCircleIcon class="size-4 animate-spin" aria-hidden="true" /> 正在连接助手服务…
-          </p>
-          <Alert v-else-if="assistant.connectionError" variant="destructive">
-            <AlertTitle>无法连接助手服务</AlertTitle>
+          <Alert v-else-if="assistant.sessionLoadError" variant="destructive">
+            <AlertTitle>无法读取本机对话</AlertTitle>
             <AlertDescription class="flex flex-col items-start gap-2">
-              <p class="break-words">{{ assistant.connectionError }}</p>
-              <Button variant="outline" size="sm" @click="assistant.connect(true)">重新连接</Button>
+              <p class="break-words">{{ assistant.sessionLoadError }}</p>
+              <Button variant="outline" size="sm" @click="assistant.connect(true)">重新读取</Button>
             </AlertDescription>
           </Alert>
-          <Empty v-else-if="assistant.model && !assistant.model.configured" class="m-auto">
+          <Alert v-else-if="assistant.providerRestoreError || (assistant.connectionError && !assistant.pending)" variant="destructive">
+            <AlertTitle>{{ assistant.providerRestoreError ? '无法恢复 AI 供应商配置' : '无法连接助手服务' }}</AlertTitle>
+            <AlertDescription class="flex flex-col items-start gap-2">
+              <p class="break-words">{{ assistant.providerRestoreError || assistant.connectionError }}</p>
+              <div class="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" @click="assistant.connect(true)">
+                  {{ assistant.providerRestoreError ? '重新读取' : '重新连接' }}
+                </Button>
+                <Button v-if="assistant.providerRestoreError" variant="outline" size="sm" aria-haspopup="dialog" @click="settings.showProvider()">
+                  编辑 AI 供应商
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
+          <Empty v-else-if="!assistant.connecting && !assistant.savedProfile && assistant.model?.configured === false" class="m-auto">
             <EmptyHeader>
               <EmptyMedia variant="icon"><Settings2Icon /></EmptyMedia>
               <EmptyTitle>尚未配置 AI 供应商</EmptyTitle>
@@ -141,7 +152,7 @@ onMounted(() => {
             </EmptyHeader>
             <Button type="button" size="sm" aria-haspopup="dialog" @click="settings.showProvider()">配置 AI 供应商</Button>
           </Empty>
-          <Empty v-else-if="assistant.model?.configured && !assistant.messages.length && !assistant.localIds.length && !canRecover" class="m-auto">
+          <Empty v-else-if="assistant.sessionReady && !assistant.messages.length && !assistant.localIds.length && !canRecover" class="m-auto">
             <EmptyHeader>
               <EmptyMedia variant="icon"><SparklesIcon /></EmptyMedia>
               <EmptyTitle>你想让助手做什么？</EmptyTitle>
@@ -189,12 +200,13 @@ onMounted(() => {
             />
           </div>
 
+          <p v-if="assistant.waitingForRuntime" class="text-sm text-muted-foreground" role="status">正在准备本机助手服务…</p>
           <Alert v-if="assistant.error" variant="destructive">
             <AlertTitle>助手未能完成回复</AlertTitle>
             <AlertDescription class="flex flex-col items-start gap-2">
               <p class="break-words">{{ assistant.error.message }}</p>
               <div v-if="assistant.pending" class="flex gap-2">
-                <Button variant="outline" size="sm" :disabled="assistant.busy || assistant.connecting" @click="assistant.retry()">重试回复</Button>
+                <Button variant="outline" size="sm" :disabled="assistant.busy || !!assistant.modelChange" @click="assistant.retry()">重试回复</Button>
                 <Button v-if="assistant.pending.input.type === 'message'" variant="ghost" size="sm" :disabled="assistant.busy" @click="assistant.editFailedMessage()">返回编辑</Button>
               </div>
             </AlertDescription>

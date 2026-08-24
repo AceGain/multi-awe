@@ -11,8 +11,19 @@ const start = { action: 'startInstance', target: 'B' }
 const requests = []
 let tavilySecret = null
 let server, manager, prepare, submit
+let conversation
 
-async function invoke(command, { request, secret }) {
+async function invoke(command, { request, secret, legacySnapshot, snapshot, revision } = {}) {
+  if (command === 'assistant_profiles_list') return { profiles: [], activeProfileId: null }
+  if (command === 'assistant_conversation_load') {
+    if (conversation.snapshot === null && legacySnapshot) conversation = { snapshot: legacySnapshot, revision: 1 }
+    return { ...conversation }
+  }
+  if (command === 'assistant_conversation_save') {
+    assert.equal(revision, conversation.revision)
+    conversation = { snapshot, revision: revision + 1 }
+    return conversation.revision
+  }
   if (command === 'assistant_tavily_key') {
     if (secret !== undefined) tavilySecret = secret || null
     return tavilySecret
@@ -48,6 +59,7 @@ beforeEach(() => {
   manager.config = { revision: 1, profiles: [profile] }
   requests.length = 0
   tavilySecret = null
+  conversation = { snapshot: null, revision: 0 }
 })
 
 after(async () => {
@@ -91,7 +103,7 @@ test('overwriting requires a tool call whose arguments include replacement', asy
   assert.deepEqual(requests.filter(request => request.action === 'shortcut').map(request => request.replace), [false, true])
 })
 
-async function conversationFixture(t, input, requiresConfirmation, resolveLocal, turnParts = event => [event], settings = {}) {
+function mockConversationStorage(t) {
   const saved = new Map()
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -103,6 +115,125 @@ async function conversationFixture(t, input, requiresConfirmation, resolveLocal,
     if (prior) Object.defineProperty(globalThis, 'localStorage', prior)
     else delete globalThis.localStorage
   })
+}
+
+test('migrated history is available before startup, and a queued send can be canceled or submitted once', async t => {
+  mockConversationStorage(t)
+  const { newConversation, saveConversation } = await server.ssrLoadModule('/src/services/assistant-conversation.ts')
+  const history = [{ id: 'previous', role: 'user', parts: [{ type: 'text', text: '之前的消息' }] }]
+  saveConversation({ ...newConversation(), messages: history, draft: '刚发送的消息' })
+  const savedProfile = { id: crypto.randomUUID(), provider: 'openai', model: 'gpt-4o', name: '已保存的供应商' }
+
+  const localService = Promise.withResolvers()
+  const savedTurn = Promise.withResolvers()
+  t.mock.method(window.__TAURI_INTERNALS__, 'invoke', async (command, args) => {
+    if (command === 'assistant_endpoint') return localService.promise
+    if (command === 'assistant_profiles_list') return { profiles: [savedProfile], activeProfileId: savedProfile.id }
+    if (command === 'assistant_secret_get') {
+      assert.equal(args.id, savedProfile.id)
+      return 'local-fixture-key'
+    }
+    const result = await invoke(command, args)
+    if (command === 'assistant_conversation_save' && JSON.parse(args.snapshot).pending?.input.type === 'message') {
+      savedTurn.resolve()
+    }
+    return result
+  })
+
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (address, init) => {
+    assert.equal(address.origin, 'http://127.0.0.1:11223')
+    const request = `${init.method ?? 'GET'} ${address.pathname}`
+    calls.push(request)
+    if (request === 'GET /api/assistant') return Response.json({ model: '', configured: false })
+    if (request === 'POST /api/assistant/tavily') return Response.json({ configured: false })
+    if (request === 'POST /api/assistant') {
+      const profile = JSON.parse(init.body)
+      assert.equal(profile.profileId, savedProfile.id)
+      assert.equal(profile.model, savedProfile.model)
+      assert.equal(profile.apiKey, 'local-fixture-key')
+      return Response.json({ provider: savedProfile.provider, modelId: savedProfile.model,
+        model: 'openai/gpt-4o', profileId: savedProfile.id, configured: true })
+    }
+    assert.equal(request, 'POST /api/assistant/turn')
+    assert.equal(JSON.parse(init.body).input.text, '刚发送的消息')
+    return new Response('{"type":"text","text":"收到"}\n{"type":"done"}\n')
+  })
+
+  const { useAssistantStore } = await server.ssrLoadModule('/src/stores/assistant.ts')
+  setActivePinia(createPinia())
+  const assistant = useAssistantStore()
+  const connecting = assistant.connect()
+  await Promise.all([assistant.loadConversation(), assistant.loadProfiles()])
+  assert.deepEqual(assistant.messages, history)
+  assert.equal(assistant.draft, '刚发送的消息')
+  assert.equal(assistant.activeModelId, 'gpt-4o')
+  assert.equal(assistant.canSend, true)
+  assert.deepEqual(calls, [])
+
+  const cancelled = assistant.send()
+  await savedTurn.promise
+  assert.equal(JSON.parse(conversation.snapshot).pending.input.text, '刚发送的消息')
+  assert.equal(assistant.waitingForRuntime, true)
+  assert.deepEqual(calls, [])
+  await assistant.stop()
+  assert.deepEqual(assistant.messages, history)
+  assert.equal(assistant.draft, '刚发送的消息')
+  assert.equal(assistant.pending, undefined)
+  assert.equal(JSON.parse(conversation.snapshot).pending, undefined)
+  assert.deepEqual(calls, [])
+
+  const sending = assistant.send()
+  localService.resolve({ url: 'http://127.0.0.1:11223', token: 'test-only' })
+  await Promise.all([connecting, cancelled, sending])
+  assert.deepEqual(calls, ['GET /api/assistant', 'POST /api/assistant/tavily', 'POST /api/assistant', 'POST /api/assistant/turn'])
+  assert.deepEqual(assistant.messages.at(-1).parts, [{ type: 'text', text: '收到' }])
+
+  localStorage.removeItem('multi-awe.assistant.session.v2')
+  setActivePinia(createPinia())
+  const reopened = useAssistantStore()
+  await reopened.loadConversation()
+  assert.deepEqual(reopened.messages, assistant.messages)
+})
+
+test('a saved provider restore failure can be retried without re-entering the configuration', async t => {
+  mockConversationStorage(t)
+  const savedProfile = { id: crypto.randomUUID(), provider: 'openai', model: 'gpt-4o', name: '已保存的供应商' }
+  let credentialAvailable = false
+  t.mock.method(window.__TAURI_INTERNALS__, 'invoke', async (command, args) => {
+    if (command === 'assistant_profiles_list') return { profiles: [savedProfile], activeProfileId: savedProfile.id }
+    if (command === 'assistant_secret_get') {
+      assert.equal(args.id, savedProfile.id)
+      if (!credentialAvailable) throw new Error('无法读取已保存的密钥。')
+      return 'local-fixture-key'
+    }
+    return invoke(command, args)
+  })
+  t.mock.method(globalThis, 'fetch', async (address, init) => {
+    if (address.pathname === '/api/assistant/tavily') return Response.json({ configured: false })
+    assert.equal(address.pathname, '/api/assistant')
+    if (init.method !== 'POST') return Response.json({ model: '', configured: false })
+    assert.equal(JSON.parse(init.body).profileId, savedProfile.id)
+    return Response.json({ model: 'openai/gpt-4o', profileId: savedProfile.id, configured: true })
+  })
+
+  const { useAssistantStore } = await server.ssrLoadModule('/src/stores/assistant.ts')
+  setActivePinia(createPinia())
+  const assistant = useAssistantStore()
+  await assistant.connect()
+  assert.equal(assistant.providerRestoreError, '无法读取已保存的密钥。')
+  assert.equal(assistant.connectionError, '')
+  assert.equal(assistant.savedProfile.id, savedProfile.id)
+
+  credentialAvailable = true
+  await assistant.connect(true)
+  assert.equal(assistant.providerRestoreError, '')
+  assert.equal(assistant.model.profileId, savedProfile.id)
+  assert.equal(assistant.model.configured, true)
+})
+
+async function conversationFixture(t, input, requiresConfirmation, resolveLocal, turnParts = event => [event], settings = {}) {
+  mockConversationStorage(t)
   const calls = []
   const localCalls = []
   const aborts = []
@@ -137,6 +268,28 @@ async function conversationFixture(t, input, requiresConfirmation, resolveLocal,
   }
   return { open, calls, localCalls, aborts, toolCallId }
 }
+
+test('a failed local save leaves the message editable and never submits it to the model', async t => {
+  const fixture = await conversationFixture(t, undefined, false, assert.fail)
+  const store = await fixture.open()
+  let canSave = false
+  t.mock.method(window.__TAURI_INTERNALS__, 'invoke', (command, args) => {
+    if (command === 'assistant_conversation_save' && !canSave) throw new Error('无法保存本机对话。')
+    return invoke(command, args)
+  })
+  store.draft = '需要保留的草稿'
+  await store.send()
+  assert.equal(store.error.message, '无法保存本机对话。')
+  assert.equal(store.pending.input.text, '需要保留的草稿')
+  assert.deepEqual(fixture.calls, [])
+
+  canSave = true
+  await store.editFailedMessage()
+  assert.equal(store.draft, '需要保留的草稿')
+  assert.equal(store.pending, undefined)
+  assert.equal(JSON.parse(conversation.snapshot).draft, '需要保留的草稿')
+  assert.deepEqual(fixture.calls, [])
+})
 
 test('public summaries retain their position through tool continuation and reload without entering model history', async t => {
   const summary = (id, text) => ({ type: 'reasoning-summary', id, text })

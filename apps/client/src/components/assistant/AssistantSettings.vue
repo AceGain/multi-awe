@@ -62,7 +62,7 @@ onMounted(() => { void assistant.connect() })
     <SettingsRow
       v-model:editing="editingProvider"
       title="AI 供应商"
-      :edit-label="assistant.model?.configured ? '编辑' : '配置'"
+      :edit-label="assistant.model?.configured || assistant.savedProfile ? '编辑' : '配置'"
       :edit-disabled="providerBusy"
     >
       <template #summary>
@@ -70,17 +70,17 @@ onMounted(() => { void assistant.connect() })
         <p v-else-if="assistant.connecting" class="flex items-center gap-2" role="status">
           <LoaderCircleIcon class="size-4 animate-spin" aria-hidden="true" /> 正在连接助手服务…
         </p>
-        <div v-else-if="assistant.connectionError" role="alert">
-          <p class="text-destructive">无法连接助手服务</p>
-          <p>{{ assistant.connectionError }}</p>
+        <div v-else-if="assistant.connectionError || assistant.providerRestoreError" role="alert">
+          <p class="text-destructive">{{ assistant.connectionError ? '无法连接助手服务' : '无法恢复 AI 供应商配置' }}</p>
+          <p>{{ assistant.connectionError || assistant.providerRestoreError }}</p>
         </div>
         <p v-else-if="assistant.busy">完成或取消当前对话后可编辑供应商配置。</p>
         <p v-else-if="assistant.model?.configured" class="select-text">{{ assistant.model.model }}</p>
         <p v-else>尚未启用模型</p>
       </template>
-      <template v-if="assistant.connectionError || canOpenAssistant" #actions>
-        <Button v-if="assistant.connectionError" type="button" variant="ghost" size="sm" @click="assistant.connect(true)">
-          重新连接
+      <template v-if="assistant.connectionError || assistant.providerRestoreError || canOpenAssistant" #actions>
+        <Button v-if="assistant.connectionError || assistant.providerRestoreError" type="button" variant="ghost" size="sm" @click="assistant.connect(true)">
+          {{ assistant.connectionError ? '重新连接' : '重新读取' }}
         </Button>
         <Button v-else as-child variant="ghost" size="sm">
           <RouterLink :to="{ name: 'assistant' }" @click="settings.open = false">

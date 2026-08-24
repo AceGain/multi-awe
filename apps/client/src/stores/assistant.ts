@@ -1,11 +1,12 @@
-import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
 import { isAgnesThinkingChat, supportsAssistantReasoning, type AssistantAction } from '@multi-awe/shared/assistant'
 import { isAssistantQuestion, isLocalComputerInput, type AssistantQuestion } from '@multi-awe/shared/assistant-local'
 import {
-  GenerationError, newConversation, parseLocalOutput, readConversation, saveConversation, turnEvents, turnHistory,
-  type Effort, type LocalDecision, type LocalRequest, type Message, type PendingTurn, type PermissionMode, type TurnEvent, type TurnInput,
+  deserializeConversation, GenerationError, newConversation, parseLocalOutput, readConversation, readStoredConversation,
+  saveConversation, serializeConversation, turnEvents, turnHistory,
+  type Conversation, type Effort, type LocalDecision, type LocalRequest, type Message, type PendingTurn, type PermissionMode, type TurnEvent, type TurnInput,
 } from '@/services/assistant-conversation'
 import {
   clearAttachments, deleteAttachment, loadAttachmentPreview, uploadAttachment, maxAttachmentsPerMessage, maxAttachmentBytesPerMessage, type AssistantAttachment,
@@ -18,6 +19,7 @@ import {
 import { useManagerStore } from '@/stores/manager'
 
 type Endpoint = { url: string; token: string }
+type StoredConversation = { snapshot: string | null; revision: number }
 export type AssistantProfile = {
   id: string
   name: string
@@ -92,6 +94,10 @@ function result(status: AssistantToolOutput['status'], message: string): Result 
 const activeProfileStorageKey = 'multi-awe.assistant.active-profile.v1'
 const browserSecrets = new Map<string, string>()
 
+function legacyActiveProfileId() {
+  try { return localStorage.getItem(activeProfileStorageKey) ?? undefined } catch { return undefined }
+}
+
 function jsonPost(body: unknown): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
@@ -102,7 +108,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   const model = shallowRef<AssistantModelSettings>()
   const modelChange = shallowRef<{ previousModel: string; model: string }>()
   const profiles = ref<AssistantProfile[]>([])
-  const activeProfileId = ref(localStorage.getItem(activeProfileStorageKey) ?? undefined)
+  const activeProfileId = ref(desktop ? undefined : legacyActiveProfileId())
   const savedProfile = computed(() =>
     profiles.value.find(profile => profile.id === activeProfileId.value) ??
     profiles.value.find(profile => profile.id === model.value?.profileId) ??
@@ -111,13 +117,16 @@ export const useAssistantStore = defineStore('assistant', () => {
   const profilesLoading = ref(false)
   const profilesError = ref('')
   const connectionError = ref('')
+  const providerRestoreError = ref('')
   const tavilyConfigured = ref(false)
   const tavilyKeySaved = ref(false)
   const tavilyError = ref('')
   const connecting = ref(false)
   const cards = shallowReactive<Record<string, Card>>(Object.create(null))
   const localIds = ref<string[]>([])
-  const session = ref(readConversation())
+  const session = ref(desktop ? newConversation() : readConversation())
+  const sessionReady = ref(!desktop)
+  const sessionLoadError = ref('')
   const draft = computed({ get: () => session.value.draft, set: value => { session.value.draft = value } })
   const messages = computed(() => session.value.messages)
   const error = shallowRef<Error>()
@@ -125,17 +134,25 @@ export const useAssistantStore = defineStore('assistant', () => {
   const uploadError = ref('')
   const uploading = ref(false)
   const generating = ref(false)
+  const waitingForRuntime = ref(false)
   const stopping = ref(false)
   const hasPendingAction = computed(() => Object.values(cards).some(card =>
     card.busy || card.plan?.kind === 'form' || ((card.local || card.question) && !card.plan),
   ))
   const busy = computed(() => generating.value || stopping.value || uploading.value || hasPendingAction.value)
-  const canSend = computed(() => model.value?.configured && !busy.value && !session.value.pending && !modelChange.value &&
-    !!(draft.value.trim() || session.value.attachments.length))
-  const activeModelId = computed(() => session.value.modelId || model.value?.modelId || '')
+  const selectedSettings = computed(() => {
+    const saved = savedProfile.value
+    if (model.value?.configured && (!connecting.value || !saved || model.value.profileId === saved.id)) return model.value
+    return saved
+  })
+  const canSend = computed(() => sessionReady.value && !profilesLoading.value && !!selectedSettings.value && !providerRestoreError.value &&
+    (!session.value.providerKey || session.value.providerKey === connectionKey()) &&
+    !busy.value && !session.value.pending && !modelChange.value && !!(draft.value.trim() || session.value.attachments.length))
+  const activeModelId = computed(() => session.value.modelId || selectedSettings.value?.modelId || '')
   const reasoningMode = computed(() => {
-    if (!model.value?.provider) return 'none'
-    const settings = { provider: model.value.provider, modelId: activeModelId.value, api: model.value.api, baseUrl: model.value.baseUrl }
+    const selected = selectedSettings.value
+    if (!selected?.provider) return 'none'
+    const settings = { provider: selected.provider, modelId: activeModelId.value, api: selected.api, baseUrl: selected.baseUrl }
     if (isAgnesThinkingChat(settings)) return 'toggle'
     return supportsAssistantReasoning(settings) ? 'effort' : 'none'
   })
@@ -143,44 +160,99 @@ export const useAssistantStore = defineStore('assistant', () => {
     ? [{ id: 'default', label: '默认' }, { id: 'enabled', label: '开启思考' }]
     : [{ id: 'default', label: '默认' }, { id: 'low', label: '低' }, { id: 'medium', label: '中' }, { id: 'high', label: '高' }])
   const activeEffort = computed<Effort>(() => {
-    const selected = session.value.effort ?? model.value?.reasoningEffort
+    const selected = session.value.effort ?? selectedSettings.value?.reasoningEffort
     return reasoningMode.value === 'none' ? 'default' : effortOptions.value.find(option => option.id === selected)?.id ?? 'default'
   })
   let connection: Promise<void> | undefined
-  let streaming: AbortController | undefined
-  const runningLocal = shallowRef<{ stopped: boolean }>()
+  let profileLoad: Promise<AssistantProfile[]> | undefined
+  let conversationLoad: Promise<void> | undefined
+  let conversationRevision = 0
+  let lastSnapshot: string | undefined
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let conversationWrites = Promise.resolve(true)
+  let streaming: { controller: AbortController; dispatched: boolean; firstDispatch: boolean } | undefined
+  const runningLocal = shallowRef<{ stopped: boolean; dispatched: boolean }>()
   const canStop = computed(() => generating.value || !!runningLocal.value)
 
-  for (const message of messages.value) {
-    for (const part of message.parts) {
-      if (part.type !== 'tool') continue
-      if (part.question && !part.output) {
-        cards[part.toolCallId] = { busy: false, revision: 0, question: part.question }
-        continue
-      }
-      if (part.local && !part.output) {
-        cards[part.toolCallId] = { busy: false, revision: 0, local: part.local,
-          error: part.local.decision ? '上次请求的结果尚未收到。可以核对同一次调用的执行结果。' : undefined }
-        continue
-      }
-      // An interrupted desktop command may already have taken effect. Never dispatch it again on hydration.
-      if (!part.output) {
-        part.output = { status: 'cancelled', message: '上次会话中断，请核对本机状态后再发起操作。' }
-        if (!session.value.pending) {
-          session.value.pending = makeTurn({ type: 'tool-result', toolCallId: part.toolCallId, output: part.output })
+  function restoreCards() {
+    for (const message of messages.value) {
+      for (const part of message.parts) {
+        if (part.type !== 'tool') continue
+        if (part.question && !part.output) {
+          cards[part.toolCallId] = { busy: false, revision: 0, question: part.question }
+          continue
         }
+        if (part.local && !part.output) {
+          cards[part.toolCallId] = { busy: false, revision: 0, local: part.local,
+            error: part.local.decision ? '上次请求的结果尚未收到。可以核对同一次调用的执行结果。' : undefined }
+          continue
+        }
+        // An interrupted desktop command may already have taken effect. Never dispatch it again on hydration.
+        if (!part.output) {
+          part.output = { status: 'cancelled', message: '上次会话中断，请核对本机状态后再发起操作。' }
+          if (!session.value.pending) {
+            session.value.pending = makeTurn({ type: 'tool-result', toolCallId: part.toolCallId, output: part.output })
+          }
+        }
+        cards[part.toolCallId] = { busy: false, revision: 0, local: part.local, plan: { kind: 'result', output: part.output } }
       }
-      cards[part.toolCallId] = { busy: false, revision: 0, local: part.local, plan: { kind: 'result', output: part.output } }
     }
+    if (session.value.pending) error.value = new Error('上次回复尚未完成，可以重试。')
   }
-  if (session.value.pending) error.value = new Error('上次回复尚未完成，可以重试。')
-  function persist() {
-    try {
-      saveConversation(session.value)
-      storageError.value = ''
-    } catch { storageError.value = '本机聊天存储空间不足，本次对话暂时无法保存。' }
+  if (!desktop) restoreCards()
+
+  function loadConversation() {
+    if (sessionReady.value) return Promise.resolve()
+    if (conversationLoad) return conversationLoad
+    sessionLoadError.value = ''
+    conversationLoad = (async () => {
+      const legacy = readStoredConversation()
+      const hasLegacyContent = legacy && (legacy.draft || legacy.messages.length || legacy.attachments.length ||
+        legacy.pending || legacy.modelId || legacy.effort || legacy.permission !== 'manual')
+      const stored = await invoke<StoredConversation>('assistant_conversation_load', {
+        legacySnapshot: hasLegacyContent ? serializeConversation(legacy) : undefined,
+      })
+      const restored = stored.snapshot === null ? newConversation() : deserializeConversation(stored.snapshot)
+      conversationRevision = stored.revision
+      lastSnapshot = serializeConversation(restored)
+      session.value = restored
+      restoreCards()
+      sessionReady.value = true
+    })().catch(cause => { sessionLoadError.value = messageFor(cause) })
+      .finally(() => { conversationLoad = undefined })
+    return conversationLoad
   }
-  watch(session, persist, { deep: true })
+
+  function persist(replacement?: Conversation) {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    conversationWrites = conversationWrites.then(async () => {
+      if (!sessionReady.value) return false
+      try {
+        const current = replacement ?? session.value
+        if (desktop) {
+          const snapshot = serializeConversation(current)
+          if (snapshot !== lastSnapshot) {
+            conversationRevision = await invoke<number>('assistant_conversation_save', { revision: conversationRevision, snapshot })
+            lastSnapshot = snapshot
+          }
+        } else saveConversation(current)
+        storageError.value = ''
+        return true
+      } catch (cause) {
+        storageError.value = messageFor(cause)
+        return false
+      }
+    })
+    return conversationWrites
+  }
+
+  watch(session, () => {
+    if (!sessionReady.value) return
+    if (!generating.value) void persist()
+    else if (saveTimer === undefined) saveTimer = setTimeout(() => { void persist() }, 250)
+  }, { deep: true })
+  onScopeDispose(() => clearTimeout(saveTimer))
   async function assistantFetch(path: string, init?: RequestInit) {
     const address = endpoint.value
     if (!address) throw new Error('尚未连接助手服务。')
@@ -235,25 +307,26 @@ export const useAssistantStore = defineStore('assistant', () => {
     }
   }
 
-  async function loadProfiles() {
-    if (profilesLoading.value) return profiles.value
+  function loadProfiles() {
+    if (profileLoad) return profileLoad
     profilesLoading.value = true
     profilesError.value = ''
-    try {
+    profileLoad = (async () => {
       if (!desktop) {
         const stored = JSON.parse(localStorage.getItem('multi-awe.assistant.profiles.v1') ?? '[]')
         profiles.value = Array.isArray(stored) ? stored : []
       } else {
-        const result = await invoke<Array<AssistantProfile & { model?: string }> | { profiles?: Array<AssistantProfile & { model?: string }> }>('assistant_profiles_list')
-        const listed = Array.isArray(result) ? result : result.profiles ?? []
-        profiles.value = listed.map(profile => ({ ...profile, modelId: profile.modelId || profile.model || '' }))
+        const result = await invoke<{ profiles: Array<AssistantProfile & { model?: string }>; activeProfileId: string | null }>(
+          'assistant_profiles_list', { legacyActiveProfileId: legacyActiveProfileId() },
+        )
+        profiles.value = result.profiles.map(profile => ({ ...profile, modelId: profile.modelId || profile.model || '' }))
+        activeProfileId.value = result.activeProfileId ?? undefined
       }
-    } catch (error) {
-      profilesError.value = messageFor(error)
-    } finally {
+    })().catch(cause => { profilesError.value = messageFor(cause) }).then(() => profiles.value).finally(() => {
       profilesLoading.value = false
-    }
-    return profiles.value
+      profileLoad = undefined
+    })
+    return profileLoad
   }
 
   async function saveProfile(profile: AssistantProfile, secret?: string) {
@@ -319,6 +392,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   async function saveAndActivateProfile(profile: AssistantProfile, secret?: string) {
     const { requestKey, storedKey } = await credentialForDraft(profile, secret)
+    if (busy.value || connecting.value) throw new Error('请等待当前操作完成后再更换供应商。')
     await configureProfile(profile, requestKey)
     let saved: AssistantProfile
     try {
@@ -326,8 +400,9 @@ export const useAssistantStore = defineStore('assistant', () => {
     } catch (error) {
       throw new Error(`模型已启用，但未能保存供应商配置。${messageFor(error)}`, { cause: error })
     }
-    localStorage.setItem(activeProfileStorageKey, saved.id)
+    if (!desktop) localStorage.setItem(activeProfileStorageKey, saved.id)
     activeProfileId.value = saved.id
+    providerRestoreError.value = ''
     return saved
   }
 
@@ -344,10 +419,14 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   async function connect(force = false) {
-    if (!desktop || (!force && endpoint.value && model.value)) return
+    if (!desktop) return
     if (connection) return connection
+    if (!force && endpoint.value && model.value) return
     connecting.value = true
     connectionError.value = ''
+    providerRestoreError.value = ''
+    const conversationReady = loadConversation()
+    const profilesReady = loadProfiles()
     connection = (async () => {
       try {
         const address = await invoke<Endpoint>('assistant_endpoint')
@@ -357,17 +436,17 @@ export const useAssistantStore = defineStore('assistant', () => {
         endpoint.value = { url: localUrl.origin, token: address.token }
         await readSettings()
         await syncTavilyKey()
-        if (model.value?.configured) await reconcileProvider()
-        if (!model.value?.configured) {
-          await loadProfiles()
-          const activeProfile = profiles.value.find(profile => profile.id === activeProfileId.value)
-          if (activeProfile) {
-            try {
-              await activateProfile(activeProfile)
-            } catch {
-              // The user can update saved profiles in AI provider settings.
-            }
+        await Promise.all([conversationReady, profilesReady])
+        providerRestoreError.value = profilesError.value
+        const profile = savedProfile.value
+        if (!providerRestoreError.value && profile && (!model.value?.configured || model.value.profileId !== profile.id)) {
+          try {
+            await activateProfile(profile)
+          } catch (cause) {
+            providerRestoreError.value = messageFor(cause)
           }
+        } else if (model.value?.configured) {
+          await reconcileProvider()
         }
       } catch (error) {
         endpoint.value = undefined
@@ -410,19 +489,18 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   async function configureProfile(profile: AssistantProfile, apiKey?: string) {
-    if (busy.value) throw new Error('请等待当前操作完成后再更换供应商。')
     await readSettings(profileRequest(profile, apiKey))
     if (!model.value?.configured) throw new Error('请填写模型供应商的 API 密钥。')
     await reconcileProvider()
   }
 
-  function connectionKey() {
-    const settings = model.value
+  function connectionKey(settings = selectedSettings.value) {
     return JSON.stringify([settings?.provider, settings?.baseUrl, settings?.api])
   }
 
   async function reconcileProvider() {
-    const next = connectionKey()
+    if (!sessionReady.value) return
+    const next = connectionKey(model.value)
     if (session.value.providerKey && session.value.providerKey !== next) {
       const previousModel = session.value.modelId
       const pending = session.value.pending
@@ -440,7 +518,7 @@ export const useAssistantStore = defineStore('assistant', () => {
         modelChange.value = { previousModel, model: model.value?.model ?? activeModelId.value }
       }
     }
-    session.value.providerKey = next
+    if (session.value.providerKey || session.value.modelId || messages.value.length) session.value.providerKey = next
   }
 
   function selectModel(id: string) {
@@ -543,26 +621,26 @@ export const useAssistantStore = defineStore('assistant', () => {
     }
     if (continueChat) {
       session.value.pending = makeTurn({ type: 'tool-result', toolCallId: id, output: plan.output })
-      persist()
       await runTurn()
-    }
+    } else await persist()
   }
 
   async function decideLocal(id: string, decision: LocalDecision | 'status') {
     const card = cards[id]
     if (!card?.local || card.busy || card.plan || (decision === 'status') !== !!card.local.decision) return
     const sessionId = session.value.sessionId
-    const execution = { stopped: false }
+    const execution = { stopped: false, dispatched: false }
     runningLocal.value = execution
     if (decision !== 'status') card.local.decision = decision
     cards[id] = { ...card, busy: true, error: undefined }
-    persist()
     let output: AssistantToolOutput
     try {
-      await connect(decision === 'status')
+      if (!await persist()) throw new Error(storageError.value)
+      if (!execution.stopped) await connect(decision === 'status')
       if (execution.stopped) {
         output = { status: 'cancelled', message: '本次本机操作请求已停止。' }
       } else {
+        execution.dispatched = true
         const response = await assistantFetch('/api/assistant/turn/local', jsonPost({ sessionId, toolCallId: id, decision }))
         output = parseLocalOutput(await response.json())
       }
@@ -575,10 +653,12 @@ export const useAssistantStore = defineStore('assistant', () => {
           (cause.code === 'LOCAL_DECISION_MISSING' || (cause.status === 403 && decision === 'approve'))) {
         card.local.decision = undefined
         cards[id] = { ...card, busy: false, error: '请核对本机操作并确认。' }
-        persist()
+        await persist()
         return
       } else {
+        if (!execution.dispatched && decision !== 'status') card.local.decision = undefined
         cards[id] = { ...card, busy: false, error: messageFor(cause) }
+        await persist()
         return
       }
     } finally {
@@ -646,27 +726,51 @@ export const useAssistantStore = defineStore('assistant', () => {
     return {
       input, requestId: crypto.randomUUID(), responseId: crypto.randomUUID(),
       historyEnd: messages.value.at(-1)?.id, modelId: activeModelId.value || undefined, reasoningEffort: activeEffort.value,
-      permission: session.value.permission,
+      permission: session.value.permission, dispatched: false,
     }
   }
 
-  async function runTurn() {
+  async function runTurn(reconnect = false) {
     const turn = session.value.pending
     if (!turn || generating.value) return
     const controller = new AbortController()
-    streaming = controller
+    const request = { controller, dispatched: false, firstDispatch: turn.dispatched === false }
+    streaming = request
     generating.value = true
+    waitingForRuntime.value = connecting.value || !model.value?.configured
     error.value = undefined
+    const expectedProvider = session.value.providerKey
     let tool: Extract<TurnEvent, { type: 'tool' }> | undefined
     let restoreResult = false
-    let answer = messages.value.find(message => message.id === turn.responseId)
-    if (!answer) {
-      messages.value.push({ id: turn.responseId, role: 'assistant', parts: [] })
-      answer = messages.value.at(-1)!
-    } else answer.parts = []
-    const responseIndex = messages.value.findIndex(message => message.id === turn.responseId)
-    const historyEnd = turn.retryGeneration ? messages.value[responseIndex - 1]?.id : turn.historyEnd
     try {
+      if (!await persist()) throw new Error(storageError.value)
+      controller.signal.throwIfAborted()
+      await connect(reconnect)
+      controller.signal.throwIfAborted()
+      if (!model.value?.configured || providerRestoreError.value) {
+        throw new Error(providerRestoreError.value || connectionError.value || '请先配置 AI 供应商。')
+      }
+      if (modelChange.value || (expectedProvider && expectedProvider !== connectionKey())) {
+        throw new Error('当前供应商已改变，请确认配置后重试。')
+      }
+      if (turn.dispatched === false) {
+        // A reload after this write must treat the turn as possibly sent.
+        turn.dispatched = true
+        if (!await persist()) {
+          turn.dispatched = false
+          throw new Error(storageError.value)
+        }
+      }
+      controller.signal.throwIfAborted()
+      waitingForRuntime.value = false
+      let answer = messages.value.find(message => message.id === turn.responseId)
+      if (!answer) {
+        messages.value.push({ id: turn.responseId, role: 'assistant', parts: [] })
+        answer = messages.value.at(-1)!
+      } else answer.parts = []
+      const responseIndex = messages.value.findIndex(message => message.id === turn.responseId)
+      const historyEnd = turn.retryGeneration ? messages.value[responseIndex - 1]?.id : turn.historyEnd
+      request.dispatched = true
       const response = await assistantFetch('/api/assistant/turn', {
         ...jsonPost({ sessionId: session.value.sessionId, requestId: turn.requestId, modelId: turn.modelId,
           reasoningEffort: turn.reasoningEffort, permission: turn.permission ?? 'manual', history: turnHistory(messages.value, historyEnd),
@@ -727,9 +831,12 @@ export const useAssistantStore = defineStore('assistant', () => {
         return
       }
     } finally {
-      streaming = undefined
-      generating.value = false
-      persist()
+      if (streaming === request) {
+        await persist()
+        streaming = undefined
+        generating.value = false
+        waitingForRuntime.value = false
+      }
     }
     if (restoreResult) await runTurn()
     else if (tool) {
@@ -758,9 +865,8 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   async function retry() {
-    if (busy.value || connecting.value || modelChange.value || !session.value.pending) return
-    await connect(true)
-    if (model.value?.configured && !modelChange.value) await runTurn()
+    if (busy.value || modelChange.value || !session.value.pending) return
+    await runTurn(true)
   }
 
   async function stop() {
@@ -769,32 +875,58 @@ export const useAssistantStore = defineStore('assistant', () => {
     if ((!current && !local) || stopping.value) return
     stopping.value = true
     if (local) local.stopped = true
-    const input = session.value.pending?.input
+    const turn = session.value.pending
+    const input = turn?.input
     const awaitingLocal = input?.type === 'tool-result' && cards[input.toolCallId]?.local
-    if (!awaitingLocal) current?.abort()
+    if (!awaitingLocal || !current?.dispatched) current?.controller.abort()
+    if (current && !current.dispatched) {
+      streaming = undefined
+      generating.value = false
+      waitingForRuntime.value = false
+      if (current.firstDispatch && turn) restorePendingDraft(turn)
+    }
     session.value.pending = undefined
     try {
-      await assistantFetch('/api/assistant/turn/abort', jsonPost({ sessionId: session.value.sessionId }))
-    } catch (cause) { current?.abort(); error.value = new Error('未能确认服务端已停止。' + messageFor(cause)) }
-    finally { stopping.value = false }
+      if (current?.dispatched || local?.dispatched) {
+        await assistantFetch('/api/assistant/turn/abort', jsonPost({ sessionId: session.value.sessionId }))
+      }
+    } catch (cause) { current?.controller.abort(); error.value = new Error('未能确认服务端已停止。' + messageFor(cause)) }
+    finally {
+      await persist()
+      stopping.value = false
+    }
   }
 
   async function editFailedMessage() {
     const pending = session.value.pending
     if (busy.value || pending?.input.type !== 'message') return
-    const userIndex = pending.historyEnd ? messages.value.findIndex(message => message.id === pending.historyEnd) + 1 : 0
-    const user = messages.value[userIndex]
-    if (user?.role !== 'user') return
     // The failed request may still exist on the server. Restore the edited history on the next turn.
     stopping.value = true
-    try { await assistantFetch('/api/assistant/turn/reset', jsonPost({ sessionId: session.value.sessionId })) }
+    try {
+      if (pending.dispatched !== false) {
+        await connect()
+        await assistantFetch('/api/assistant/turn/reset', jsonPost({ sessionId: session.value.sessionId }))
+      }
+    }
     catch (cause) { error.value = new Error(messageFor(cause)); return }
     finally { stopping.value = false }
-    draft.value = pending.input.text
-    session.value.attachments = user.parts.flatMap(part => part.type === 'attachment' ? [part.file] : [])
-    messages.value.splice(userIndex)
+    if (!restorePendingDraft(pending)) return
     session.value.pending = undefined
     error.value = undefined
+    await persist()
+  }
+
+  function restorePendingDraft(turn: PendingTurn) {
+    if (turn.input.type !== 'message') return false
+    const historyIndex = messages.value.findIndex(message => message.id === turn.historyEnd)
+    if (turn.historyEnd && historyIndex < 0) return false
+    const userIndex = historyIndex + 1
+    const user = messages.value[userIndex]
+    if (user?.role !== 'user') return false
+    draft.value = [turn.input.text, draft.value].filter(Boolean).join('\n\n')
+    session.value.attachments = user.parts.flatMap(part => part.type === 'attachment' ? [part.file] : [])
+    messages.value.splice(userIndex)
+    return true
   }
 
   async function attach(files: File[]) {
@@ -826,33 +958,42 @@ export const useAssistantStore = defineStore('assistant', () => {
     finally { uploading.value = false }
   }
 
-  function preview(file: AssistantAttachment) {
-    return loadAttachmentPreview(assistantFetch, session.value.sessionId, file.id)
+  async function preview(file: AssistantAttachment) {
+    const sessionId = session.value.sessionId
+    await connect()
+    return loadAttachmentPreview(assistantFetch, sessionId, file.id)
   }
 
   async function reset(keepSelectedModel = false) {
-    if (busy.value) return
+    if (busy.value || !sessionReady.value) return
+    const previous = session.value
     const nextModelId = keepSelectedModel ? session.value.modelId : undefined
-    // Delete the old session's file bytes before dropping its local references.
+    const next = { ...newConversation(), modelId: nextModelId, providerKey: nextModelId ? connectionKey() : undefined }
     uploading.value = true
     try {
-      await assistantFetch('/api/assistant/turn/reset', jsonPost({ sessionId: session.value.sessionId }))
-      await clearAttachments(assistantFetch, session.value.sessionId)
-      session.value = { ...newConversation(), modelId: nextModelId, providerKey: connectionKey() }
+      if (!await persist(next)) return
+      session.value = next
       modelChange.value = undefined
       for (const id of Object.keys(cards)) delete cards[id]
       localIds.value = []
       error.value = undefined
       uploadError.value = ''
-    } catch (cause) { uploadError.value = messageFor(cause) }
+      if (endpoint.value || previous.attachments.length ||
+          previous.messages.some(message => message.parts.some(part => part.type === 'attachment'))) {
+        await connect()
+        await assistantFetch('/api/assistant/turn/reset', jsonPost({ sessionId: previous.sessionId }))
+        await clearAttachments(assistantFetch, previous.sessionId)
+      }
+    } catch (cause) { uploadError.value = '新对话已建立，清理上一轮会话失败。' + messageFor(cause) }
     finally { uploading.value = false }
   }
 
   return {
-    cards, localIds, draft, model, modelChange, savedProfile, profilesLoading, profilesError, connectionError, connecting,
-    generating, canStop, hasPendingAction, busy, messages, error, storageError, uploadError, uploading, canSend, activeModelId, activeEffort, reasoningMode, effortOptions,
+    cards, localIds, draft, model, modelChange, savedProfile, profilesLoading, profilesError, connectionError, providerRestoreError, connecting,
+    generating, waitingForRuntime, canStop, hasPendingAction, busy, messages, error, storageError, sessionLoadError, sessionReady,
+    uploadError, uploading, canSend, activeModelId, activeEffort, reasoningMode, effortOptions,
     pending: computed(() => session.value.pending), attachments: computed(() => session.value.attachments), permission: computed(() => session.value.permission),
-    connect, send, retry, stop, reset, submit, cancel, localAction, attach, removeAttachment, preview, editFailedMessage,
+    connect, loadConversation, send, retry, stop, reset, submit, cancel, localAction, attach, removeAttachment, preview, editFailedMessage,
     tavilyConfigured, tavilyKeySaved, tavilyError, syncTavilyKey,
     selectModel, selectEffort, selectPermission, listConversationModels, loadProfiles, saveAndActivateProfile, testProfile, listModels,
   }
