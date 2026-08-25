@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import type { Message } from '@/services/assistant-conversation'
 import { desktop } from '@/services/native'
 import { useAssistantStore } from '@/stores/assistant'
 import { useManagerStore } from '@/stores/manager'
@@ -31,6 +32,19 @@ const atEnd = ref(true)
 const newChatOpen = ref(false)
 const hasContent = computed(() => !!(assistant.messages.length || assistant.localIds.length || assistant.draft || assistant.attachments.length))
 const canRecover = computed(() => !!manager.error && (!manager.config || manager.errorCode === 'CONFIG_CORRUPT'))
+const messageGroups = computed(() => {
+  const groups: { id: string; role: Message['role']; messages: Message[] }[] = []
+  // Tool continuations can add several assistant messages within one reply.
+  for (const message of assistant.messages) {
+    const group = groups.at(-1)
+    if (message.role === 'assistant' && group?.role === 'assistant') {
+      group.messages.push(message)
+    } else {
+      groups.push({ id: message.id, role: message.role, messages: [message] })
+    }
+  }
+  return groups
+})
 const approval = computed(() => {
   for (const [id, card] of Object.entries(assistant.cards)) {
     if (card.busy) continue
@@ -160,34 +174,36 @@ onMounted(() => {
             </EmptyHeader>
           </Empty>
 
-          <div v-if="assistant.messages.length" class="flex flex-col gap-6 select-text sm:gap-8" role="log" aria-label="聊天记录" :aria-busy="assistant.generating">
+          <div v-if="messageGroups.length" class="flex flex-col gap-5.5 select-text" role="log" aria-label="聊天记录" :aria-busy="assistant.generating">
             <article
-              v-for="message in assistant.messages" :key="message.id"
-              class="flex min-w-0 flex-col gap-2"
-              :class="message.role === 'user' ? 'max-w-[85%] self-end rounded-[0.5rem] bg-muted px-3.5 py-2' : 'self-stretch'"
+              v-for="group in messageGroups" :key="group.id" :data-role="group.role"
+              class="flex min-w-0 flex-col"
+              :class="group.role === 'user' ? 'max-w-[85%] self-end gap-2 rounded-[0.5rem] bg-muted px-3.5 py-2' : 'assistant-turn self-stretch'"
             >
-              <span class="sr-only">{{ message.role === 'user' ? '你' : '助手' }}</span>
-              <template v-for="(part, index) in message.parts" :key="`${message.id}-${index}`">
-                <AssistantResponse v-if="part.type === 'text' && message.role === 'assistant'" :text="part.text"
-                  :streaming="assistant.generating && assistant.pending?.responseId === message.id && index === message.parts.length - 1" />
-                <p v-else-if="part.type === 'text'" class="break-words whitespace-pre-wrap text-sm leading-relaxed">{{ part.text }}</p>
-                <Collapsible v-else-if="part.type === 'reasoning-summary' && part.text.trim()" class="min-w-0">
-                  <CollapsibleTrigger class="group inline-flex items-center gap-1 py-1 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-                    {{ part.kind === 'thinking' ? '思考内容' : '思考摘要' }}
-                    <ChevronRightIcon class="size-3.5 group-data-[state=open]:rotate-90" aria-hidden="true" />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent class="mt-1 border-l pl-3 text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{{ part.text }}</CollapsibleContent>
-                </Collapsible>
-                <AssistantAttachmentChip v-else-if="part.type === 'attachment'" :file="part.file" />
-                <template v-else-if="part.type === 'tool' && part.toolCallId !== approval?.id">
-                  <AssistantActionCard
-                    v-if="assistant.cards[part.toolCallId]"
-                    v-bind="assistant.cards[part.toolCallId]"
-                    @submit="assistant.submit(part.toolCallId, $event)" @cancel="assistant.cancel(part.toolCallId)"
-                  />
-                  <p v-else-if="assistant.generating" class="text-sm text-muted-foreground" role="status">
-                    正在准备操作…
-                  </p>
+              <span class="sr-only">{{ group.role === 'user' ? '你' : '助手' }}</span>
+              <template v-for="message in group.messages" :key="message.id">
+                <template v-for="(part, index) in message.parts" :key="index">
+                  <div v-if="part.type === 'text' && message.role === 'assistant' && part.text.trim()" data-part="text">
+                    <AssistantResponse :text="part.text"
+                      :streaming="assistant.generating && assistant.pending?.responseId === message.id && index === message.parts.length - 1" />
+                  </div>
+                  <p v-else-if="part.type === 'text' && message.role === 'user'" class="break-words whitespace-pre-wrap text-sm leading-relaxed">{{ part.text }}</p>
+                  <Collapsible v-else-if="part.type === 'reasoning-summary' && part.text.trim()" class="flex min-w-0 flex-col" data-part="activity">
+                    <CollapsibleTrigger class="group flex min-h-7 items-center gap-2 self-start py-1 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                      {{ part.kind === 'thinking' ? '思考内容' : '思考摘要' }}
+                      <ChevronRightIcon class="size-3.5 shrink-0 group-data-[state=open]:rotate-90" aria-hidden="true" />
+                    </CollapsibleTrigger>
+                    <CollapsibleContent class="my-1 ms-2 border-s ps-4 text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{{ part.text }}</CollapsibleContent>
+                  </Collapsible>
+                  <AssistantAttachmentChip v-else-if="part.type === 'attachment'" :file="part.file" data-part="attachment" />
+                  <div v-else-if="part.type === 'tool' && part.toolCallId !== approval?.id && (assistant.cards[part.toolCallId] || assistant.generating)" data-part="activity">
+                    <AssistantActionCard
+                      v-if="assistant.cards[part.toolCallId]"
+                      v-bind="assistant.cards[part.toolCallId]"
+                      @submit="assistant.submit(part.toolCallId, $event)" @cancel="assistant.cancel(part.toolCallId)"
+                    />
+                    <p v-else class="flex min-h-7 items-center text-sm text-muted-foreground" role="status">正在准备操作…</p>
+                  </div>
                 </template>
               </template>
             </article>
@@ -260,3 +276,23 @@ onMounted(() => {
     </AlertDialog>
   </section>
 </template>
+
+<style scoped>
+.assistant-turn:not(:has(> [data-part])) {
+  display: none;
+}
+
+.assistant-turn > [data-part] + [data-part] {
+  margin-block-start: calc(var(--spacing) * 2);
+}
+
+/* Use the same text-sm font size as the tool rows and response body. */
+.assistant-turn > [data-part="activity"] + [data-part="activity"] {
+  margin-block-start: calc(var(--text-sm) * 0.625);
+}
+
+.assistant-turn > [data-part="activity"] + [data-part="text"],
+.assistant-turn > [data-part="text"] + [data-part="activity"] {
+  margin-block-start: calc(var(--text-sm) * 0.75);
+}
+</style>
