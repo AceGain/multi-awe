@@ -83,14 +83,16 @@ function keydown(event: KeyboardEvent) {
         :placeholder="assistant.hasPendingAction ? '请先完成对话中的操作' : '发给助手的指令'"
         :disabled="!assistant.sessionReady" @keydown="keydown"
       />
-      <InputGroupAddon align="block-end" class="flex-wrap gap-1 px-2 pt-0 pb-2">
+      <InputGroupAddon align="block-end" class="composer-toolbar flex-wrap gap-1 px-2 pt-0 pb-2">
         <div class="flex items-center gap-0.5">
-          <InputGroupButton type="button" class="h-8 gap-1 rounded-[0.25rem]" :disabled="locked" aria-label="添加附件" title="添加附件" @click="picker?.click()">
-            <LoaderCircleIcon v-if="assistant.uploading" class="animate-spin" /><PlusIcon v-else />
-            <span class="hidden @min-[28rem]/composer:inline">附件</span>
+          <InputGroupButton type="button" data-composer-control :disabled="locked" :aria-busy="assistant.uploading"
+            aria-label="添加附件" title="添加附件" aria-haspopup="dialog" @click="picker?.click()">
+            <LoaderCircleIcon v-if="assistant.uploading" class="animate-spin" aria-hidden="true" />
+            <PlusIcon v-else aria-hidden="true" />
+            <span>附件</span>
           </InputGroupButton>
           <NativeSelect
-            size="sm" class="composer-select" aria-label="权限" :model-value="assistant.permission" :disabled="locked" @click.stop
+            size="sm" data-composer-control aria-label="权限" :model-value="assistant.permission" :disabled="locked" @click.stop
             @update:model-value="value => assistant.selectPermission(value as PermissionMode)"
           >
             <NativeSelectOption v-for="item in permissions" :key="item.id" :value="item.id">{{ item.label }}</NativeSelectOption>
@@ -98,13 +100,13 @@ function keydown(event: KeyboardEvent) {
         </div>
         <div class="ml-auto flex min-w-0 max-w-full items-center gap-0.5">
           <InputGroupButton
-            type="button" class="h-8 min-w-0 shrink gap-1 rounded-[0.25rem] text-[0.8125rem]" :title="assistant.activeModelId" :disabled="locked"
+            type="button" data-composer-control class="min-w-0 shrink" :title="assistant.activeModelId" :disabled="locked"
             aria-label="切换模型" aria-haspopup="dialog" :aria-expanded="modelOpen" @click="openModels"
           >
-            <span class="max-w-[clamp(4rem,23cqi,12rem)] truncate">{{ assistant.activeModelId || '默认模型' }}</span><ChevronDownIcon />
+            <span class="max-w-[clamp(4rem,23cqi,12rem)] truncate">{{ assistant.activeModelId || '默认模型' }}</span><ChevronDownIcon aria-hidden="true" />
           </InputGroupButton>
           <NativeSelect
-            size="sm" class="composer-select shrink-0" :aria-label="reasoningLabel" :model-value="assistant.activeEffort"
+            size="sm" data-composer-control class="shrink-0" :aria-label="reasoningLabel" :model-value="assistant.activeEffort"
             :disabled="locked || assistant.reasoningMode === 'none'" :title="assistant.reasoningMode === 'none' ? '当前模型未提供推理强度设置' : reasoningLabel"
             @click.stop @update:model-value="value => assistant.selectEffort(value as Effort)"
           >
@@ -143,28 +145,55 @@ function keydown(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.composer-select :deep(select) {
-  cursor: pointer;
+.composer-toolbar {
+  --control-padding: 0.375rem;
+  --control-gap: 0.25rem;
+  --control-icon-size: 0.875rem;
+}
+
+.composer-toolbar :deep([data-composer-control]) {
+  height: 2rem;
+  gap: var(--control-gap);
+  padding: 0 var(--control-padding);
   border-color: transparent;
   border-radius: 0.25rem;
   background: transparent;
-  padding-inline: 0.375rem 1.25rem;
   font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: var(--muted-foreground);
   box-shadow: none;
+  transition-property: background-color, color;
 }
 
-.composer-select :deep(select:hover:enabled) {
+.composer-toolbar :deep([data-composer-control]:enabled:is(:hover, [aria-expanded="true"])) {
   background: var(--muted);
   color: var(--foreground);
 }
 
-.composer-select :deep(select:focus-visible) {
+.composer-toolbar :deep([data-composer-control]:focus-visible) {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
 
-.composer-select :deep([data-slot=native-select-icon]) {
-  width: 0.875rem;
-  right: 0.25rem;
+.composer-toolbar :deep(select[data-composer-control]) {
+  field-sizing: content;
+  width: auto;
+  padding-inline-end: calc(var(--control-padding) + var(--control-gap) + var(--control-icon-size));
+  cursor: pointer;
+}
+
+.composer-toolbar :deep([data-composer-control] > svg),
+.composer-toolbar :deep([data-slot="native-select-icon"]) {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}
+
+.composer-toolbar :deep([data-slot="native-select-icon"]) {
+  inset-inline-end: calc(var(--control-padding) + 1px);
+}
+
+.composer-toolbar :deep(select:enabled:hover + [data-slot="native-select-icon"]) {
+  color: var(--foreground);
 }
 </style>
