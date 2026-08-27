@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { GenerationError, readConversation, saveConversation, turnEvents, turnHistory } from '../src/services/assistant-conversation.ts'
+import { deserializeConversation, GenerationError, newConversation, readConversation, saveConversation, serializeConversation, turnEvents, turnHistory } from '../src/services/assistant-conversation.ts'
+
+test('message times round-trip and missing or damaged times preserve message content', () => {
+  const session = newConversation()
+  const createdAt = Date.UTC(2026, 10, 25, 1, 41)
+  const endedAt = createdAt + 132_000
+  const parts = [{ type: 'text', text: '保留正文' }]
+  session.messages = [
+    { id: 'old', role: 'user', parts },
+    { id: 'valid', role: 'assistant', parts, createdAt, endedAt },
+    { id: 'unfinished', role: 'assistant', parts, createdAt, endedAt: null },
+    { id: 'invalid', role: 'assistant', parts, createdAt: Number.MAX_SAFE_INTEGER, endedAt: 'invalid' },
+  ]
+  const restored = deserializeConversation(serializeConversation(session))
+  assert.deepEqual(restored.messages.map(message => message.createdAt), [undefined, createdAt, createdAt, undefined])
+  assert.deepEqual(restored.messages.map(message => message.endedAt), [undefined, endedAt, null, undefined])
+  assert.deepEqual(restored.messages.map(message => message.parts), [parts, parts, parts, parts])
+})
 
 test('legacy messages and completed tool results survive migration without issuing a new call', () => {
   const records = new Map([['multi-awe.assistant.session.v1', JSON.stringify({ draft: '草稿', messages: [

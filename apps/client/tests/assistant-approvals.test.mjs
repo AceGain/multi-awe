@@ -187,7 +187,12 @@ test('migrated history is available before startup, and a queued send can be can
   localService.resolve({ url: 'http://127.0.0.1:11223', token: 'test-only' })
   await Promise.all([connecting, cancelled, sending])
   assert.deepEqual(calls, ['GET /api/assistant', 'POST /api/assistant/tavily', 'POST /api/assistant', 'POST /api/assistant/turn'])
-  assert.deepEqual(assistant.messages.at(-1).parts, [{ type: 'text', text: '收到' }])
+  const [sent, reply] = assistant.messages.slice(-2)
+  assert.ok(Number.isSafeInteger(sent.createdAt))
+  assert.equal(sent.endedAt, undefined)
+  assert.ok(Number.isSafeInteger(reply.createdAt))
+  assert.ok(Number.isSafeInteger(reply.endedAt))
+  assert.deepEqual(reply.parts, [{ type: 'text', text: '收到' }])
 
   localStorage.removeItem('multi-awe.assistant.session.v2')
   setActivePinia(createPinia())
@@ -292,6 +297,9 @@ test('a failed local save leaves the message editable and never submits it to th
 })
 
 test('public summaries retain their position through tool continuation and reload without entering model history', async t => {
+  const startedAt = Date.UTC(2026, 10, 25, 1, 42)
+  let now = startedAt
+  t.mock.method(Date, 'now', () => now)
   const summary = (id, text) => ({ type: 'reasoning-summary', id, text })
   const thinking = (id, text) => ({ ...summary(id, text), kind: 'thinking' })
   const text = text => ({ type: 'text', text })
@@ -302,15 +310,42 @@ test('public summaries retain their position through tool continuation and reloa
   const store = await fixture.open()
   store.draft = '读取 sample.txt'
   await store.send()
+  assert.equal(store.messages.at(-1).endedAt, null)
   const before = store.messages.at(-1).parts
   assert.deepEqual(before.slice(0, -1), [thinking('first', '确认文件路径。'), text('正在读取。'), summary('second', '等待确认。')])
   assert.equal(before.at(-1).toolCallId, fixture.toolCallId)
-  await store.submit(fixture.toolCallId, {})
-  assert.deepEqual(store.messages.at(-1).parts, [summary('after', '已核对结果。'), text('已收到本机操作结果。')])
+  now += 132_000
+  const resumed = await fixture.open()
+  await resumed.submit(fixture.toolCallId, {})
+  const final = resumed.messages.at(-1)
+  assert.deepEqual(final.parts, [summary('after', '已核对结果。'), text('已收到本机操作结果。')])
+  assert.equal(final.createdAt, startedAt)
+  assert.equal(final.endedAt, now)
   const replayed = JSON.stringify(fixture.calls[1].history)
   assert.match(replayed, /正在读取/)
   assert.doesNotMatch(replayed, /确认文件路径|等待确认|reasoning-summary/)
-  assert.deepEqual((await fixture.open()).messages, store.messages)
+  assert.deepEqual((await fixture.open()).messages, resumed.messages)
+})
+
+test('retrying an interrupted reply retains its original start and records its final end', async t => {
+  const startedAt = Date.UTC(2026, 10, 25, 1, 42)
+  let now = startedAt
+  t.mock.method(Date, 'now', () => now)
+  const fixture = await conversationFixture(t, undefined, false, assert.fail, () => now === startedAt
+    ? [{ type: 'text', text: '部分回复' }, { type: 'error', message: '生成中断' }]
+    : [{ type: 'text', text: '完整回复' }])
+  const store = await fixture.open()
+  store.draft = '继续'
+  await store.send()
+  assert.equal(store.messages.at(-1).endedAt, null)
+  const resumed = await fixture.open()
+  now += 132_000
+  await resumed.retry()
+  const reply = resumed.messages.at(-1)
+  assert.equal(resumed.messages.length, 2)
+  assert.equal(reply.createdAt, startedAt)
+  assert.equal(reply.endedAt, now)
+  assert.equal(reply.parts[0].text, '完整回复')
 })
 
 test('Agnes Chat exposes a per-conversation thinking switch and restores it only for compatible settings', async t => {
@@ -517,9 +552,42 @@ test('stopping an in-flight local operation retains its final receipt without re
   assert.equal(store.canStop, true)
   await store.stop()
   assert.equal(fixture.aborts.length, 1)
+  assert.equal(store.messages.at(-1).endedAt, null)
   finished.resolve(Response.json({ status: 'cancelled', message: '已停止。' }))
   await confirming
   assert.equal(store.canStop, false)
   assert.equal(fixture.calls.length, 1)
   assert.equal(store.cards[fixture.toolCallId].plan.output.status, 'cancelled')
+  assert.ok(Number.isSafeInteger(store.messages.at(-1).endedAt))
+})
+
+test('a stopped tool continuation ends when its outstanding receipt arrives', async t => {
+  let now = Date.UTC(2026, 10, 25, 1, 42)
+  t.mock.method(Date, 'now', () => now)
+  const fixture = await conversationFixture(t, { action: 'readFile', path: 'sample.txt' }, true,
+    () => Response.json({ status: 'pending', message: '已批准' }))
+  const store = await fixture.open()
+  store.draft = '读取 sample.txt'
+  await store.send()
+
+  const requested = Promise.withResolvers()
+  const receipt = Promise.withResolvers()
+  const fetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (url.pathname !== '/api/assistant/turn') return fetch(url, init)
+    requested.resolve()
+    return receipt.promise
+  })
+  const continuing = store.submit(fixture.toolCallId, {})
+  await requested.promise
+  await store.stop()
+  assert.equal(store.messages.at(-1).endedAt, null)
+
+  now += 132_000
+  const event = { type: 'local-result', toolCallId: fixture.toolCallId, output: { status: 'cancelled', message: '操作已停止。' } }
+  receipt.resolve(new Response(JSON.stringify(event) + '\n{"type":"done"}\n'))
+  await continuing
+  assert.equal(store.cards[fixture.toolCallId].plan.output.status, 'cancelled')
+  assert.equal(store.messages.at(-1).endedAt, now)
+  assert.equal((await fixture.open()).messages.at(-1).endedAt, now)
 })

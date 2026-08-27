@@ -14,7 +14,14 @@ export type MessagePart =
   | ReasoningSummary
   | { type: 'attachment'; file: AssistantAttachment }
   | { type: 'tool'; toolCallId: string; output?: AssistantToolOutput; local?: LocalRequest; question?: AssistantQuestion; approval?: AssistantToolOutput['approval'] }
-export type Message = { id: string; role: 'user' | 'assistant'; parts: MessagePart[] }
+export type Message = {
+  id: string
+  role: 'user' | 'assistant'
+  createdAt?: number
+  /** Null for an unfinished reply. Earlier snapshots omit the end time. */
+  endedAt?: number | null
+  parts: MessagePart[]
+}
 
 export type TurnInput =
   | { type: 'message'; text: string; attachmentIds: string[] }
@@ -71,7 +78,12 @@ const messagePart = v.variant('type', [
   v.object({ type: v.literal('attachment'), file }),
   v.object({ type: v.literal('tool'), toolCallId: nonempty, output: v.optional(toolOutput), local: v.optional(localRequest), question: v.optional(questionSchema), approval: v.optional(approval) }),
 ])
-const storedMessage = v.object({ id: nonempty, role: v.picklist(['user', 'assistant']), parts: v.array(v.unknown()) })
+const messageTimestamp = v.pipe(v.number(), v.integer(), v.check(value => Number.isFinite(new Date(value).getTime())))
+const storedMessage = v.object({
+  id: nonempty, role: v.picklist(['user', 'assistant']), parts: v.array(v.unknown()),
+  createdAt: v.fallback(v.optional(messageTimestamp), undefined),
+  endedAt: v.fallback(v.nullish(messageTimestamp), undefined),
+})
 const pendingTurn = v.object({
   requestId: uuid, responseId: uuid, historyEnd: v.optional(nonempty), modelId: v.optional(nonempty),
   reasoningEffort: effort, permission: v.optional(v.picklist(['manual', 'auto', 'full'])),

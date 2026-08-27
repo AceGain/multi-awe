@@ -32,18 +32,35 @@ const atEnd = ref(true)
 const newChatOpen = ref(false)
 const hasContent = computed(() => !!(assistant.messages.length || assistant.localIds.length || assistant.draft || assistant.attachments.length))
 const canRecover = computed(() => !!manager.error && (!manager.config || manager.errorCode === 'CONFIG_CORRUPT'))
+const messageTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+
+function replyDuration(start: number | undefined, end: number) {
+  if (start === undefined || end < start) return
+  const seconds = Math.floor((end - start) / 1000)
+  const minutes = String(Math.floor(seconds / 60)).padStart(2, '0')
+  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`
+}
+
 const messageGroups = computed(() => {
-  const groups: { id: string; role: Message['role']; messages: Message[] }[] = []
+  const groups: Message[][] = []
   // Tool continuations can add several assistant messages within one reply.
   for (const message of assistant.messages) {
     const group = groups.at(-1)
-    if (message.role === 'assistant' && group?.role === 'assistant') {
-      group.messages.push(message)
-    } else {
-      groups.push({ id: message.id, role: message.role, messages: [message] })
-    }
+    if (message.role === 'assistant' && group?.[0]?.role === 'assistant') group.push(message)
+    else groups.push([message])
   }
-  return groups
+  return groups.map(messages => {
+    const { id, role, createdAt } = messages[0]!
+    const timestamp = role === 'user' ? createdAt : messages.at(-1)!.endedAt
+    const time = timestamp == null ? timestamp : {
+      iso: new Date(timestamp).toISOString(),
+      label: messageTimeFormat.format(timestamp),
+      duration: role === 'assistant' ? replyDuration(createdAt, timestamp) : undefined,
+    }
+    return { id, role, messages, time }
+  })
 })
 const approval = computed(() => {
   for (const [id, card] of Object.entries(assistant.cards)) {
@@ -177,7 +194,7 @@ onMounted(() => {
           <div v-if="messageGroups.length" class="flex flex-col gap-5.5 select-text" role="log" aria-label="聊天记录" :aria-busy="assistant.generating">
             <article
               v-for="group in messageGroups" :key="group.id" :data-role="group.role"
-              class="flex min-w-0 flex-col"
+              class="group/turn relative flex min-w-0 flex-col"
               :class="group.role === 'user' ? 'max-w-[85%] self-end gap-2 rounded-[0.5rem] bg-muted px-3.5 py-2' : 'assistant-turn self-stretch'"
             >
               <span class="sr-only">{{ group.role === 'user' ? '你' : '助手' }}</span>
@@ -206,6 +223,17 @@ onMounted(() => {
                   </div>
                 </template>
               </template>
+              <footer
+                v-if="group.time !== null" tabindex="0"
+                class="absolute top-full w-max pt-0.5 text-xs/3.5 text-muted-foreground tabular-nums opacity-0 transition-opacity select-none group-hover/turn:opacity-100 group-has-focus-visible/turn:opacity-100 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+                :class="group.role === 'user' ? 'end-0' : 'start-0'"
+              >
+                <template v-if="group.time">
+                  <time :datetime="group.time.iso">{{ group.time.label }}</time>
+                  <span v-if="group.time.duration"> · 用时 {{ group.time.duration }}</span>
+                </template>
+                <template v-else>时间未记录</template>
+              </footer>
             </article>
           </div>
 
