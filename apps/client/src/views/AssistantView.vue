@@ -194,7 +194,7 @@ onMounted(() => {
           <div v-if="messageGroups.length" class="flex flex-col gap-5.5 select-text" role="log" aria-label="聊天记录" :aria-busy="assistant.generating">
             <article
               v-for="group in messageGroups" :key="group.id" :data-role="group.role"
-              class="group/turn relative flex min-w-0 flex-col"
+              class="message-turn group/turn relative flex min-w-0 flex-col"
               :class="group.role === 'user' ? 'max-w-[85%] self-end gap-2 rounded-[0.5rem] bg-muted px-3.5 py-2' : 'assistant-turn self-stretch'"
             >
               <span class="sr-only">{{ group.role === 'user' ? '你' : '助手' }}</span>
@@ -225,7 +225,7 @@ onMounted(() => {
               </template>
               <footer
                 v-if="group.time !== null" tabindex="0"
-                class="absolute top-full w-max pt-0.5 text-xs/3.5 text-muted-foreground tabular-nums opacity-0 transition-opacity select-none group-hover/turn:opacity-100 group-has-focus-visible/turn:opacity-100 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+                class="absolute top-full w-max pt-(--turn-detail-gap) text-xs/3.5 text-muted-foreground tabular-nums opacity-0 transition-opacity select-none group-hover/turn:opacity-100 group-has-focus-visible/turn:opacity-100 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
                 :class="group.role === 'user' ? 'end-0' : 'start-0'"
               >
                 <template v-if="group.time">
@@ -306,6 +306,12 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.message-turn {
+  --turn-detail-gap: calc(var(--text-sm) * 0.625);
+  /* Reserve the absolute footer's top padding even before it appears. */
+  margin-block-end: var(--turn-detail-gap);
+}
+
 .assistant-turn:not(:has(> [data-part])) {
   display: none;
 }
@@ -314,9 +320,8 @@ onMounted(() => {
   margin-block-start: calc(var(--spacing) * 2);
 }
 
-/* Use the same text-sm font size as the tool rows and response body. */
 .assistant-turn > [data-part="activity"] + [data-part="activity"] {
-  margin-block-start: calc(var(--text-sm) * 0.625);
+  margin-block-start: var(--turn-detail-gap);
 }
 
 .assistant-turn > [data-part="activity"] + [data-part="text"],
