@@ -128,11 +128,11 @@ onMounted(() => {
       </Button>
     </Teleport>
 
-    <div ref="scroll" class="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
-      :style="{ scrollPaddingBottom: (composerHeight + 12) + 'px' }" @scroll.passive="updateScroll"
+    <div ref="scroll" class="min-h-0 flex-1 overflow-y-auto overscroll-contain [--composer-gap:48px] [scrollbar-gutter:stable_both-edges]"
+      :style="{ scrollPaddingBottom: `calc(${composerHeight}px + var(--composer-gap))` }" @scroll.passive="updateScroll"
     >
       <div ref="content" class="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 sm:px-5">
-        <div class="flex min-w-0 flex-1 flex-col gap-4 pt-5 pb-6 sm:pt-8">
+        <div class="flex min-w-0 flex-1 flex-col gap-4 pt-5 sm:pt-8" :class="messageGroups.length ? 'pb-(--composer-gap)' : 'pb-6'">
           <Alert v-if="canRecover" variant="destructive">
             <AlertTitle>配置读取失败</AlertTitle>
             <AlertDescription class="flex flex-col gap-2">
@@ -191,7 +191,7 @@ onMounted(() => {
             </EmptyHeader>
           </Empty>
 
-          <div v-if="messageGroups.length" class="flex flex-col gap-5.5 select-text" role="log" aria-label="聊天记录" :aria-busy="assistant.generating">
+          <div v-if="messageGroups.length" class="mt-auto flex flex-col gap-5.5 select-text" role="log" aria-label="聊天记录" :aria-busy="assistant.generating">
             <article
               v-for="group in messageGroups" :key="group.id" :data-role="group.role"
               class="message-turn group/turn relative flex min-w-0 flex-col"
@@ -224,9 +224,9 @@ onMounted(() => {
                 </template>
               </template>
               <footer
-                v-if="group.time !== null" tabindex="0"
+                :tabindex="group.time === null ? undefined : 0"
                 class="absolute top-full w-max pt-(--turn-detail-gap) text-xs/3.5 text-muted-foreground tabular-nums opacity-0 transition-opacity select-none group-hover/turn:opacity-100 group-has-focus-visible/turn:opacity-100 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
-                :class="group.role === 'user' ? 'end-0' : 'start-0'"
+                :class="[group.role === 'user' ? 'end-0' : 'start-0', { invisible: group.time === null }]"
               >
                 <template v-if="group.time">
                   <time :datetime="group.time.iso">{{ group.time.label }}</time>
@@ -310,6 +310,15 @@ onMounted(() => {
   --turn-detail-gap: calc(var(--text-sm) * 0.625);
   /* Reserve the absolute footer's top padding even before it appears. */
   margin-block-end: var(--turn-detail-gap);
+}
+
+/* Include the timestamp row in the last reply's height, even while streaming. */
+.assistant-turn:last-child {
+  margin-block-end: 0;
+}
+
+.assistant-turn:last-child > footer {
+  position: static;
 }
 
 .assistant-turn:not(:has(> [data-part])) {
