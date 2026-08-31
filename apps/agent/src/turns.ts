@@ -7,11 +7,12 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
-import { assistantActions, type AssistantToolInput } from '@multi-awe/shared/assistant'
+import { parseAssistantToolInput, type AssistantToolInput } from '@multi-awe/shared/assistant'
 import { agentToolNames, isAssistantQuestion, type AssistantQuestion, type LocalComputerInput } from '@multi-awe/shared/assistant-local'
 import { isTextAttachment, maxAttachmentsPerMessage } from '@multi-awe/shared/assistant-attachments'
-import { createAssistant, desktopResultSchema, type AssistantRuntimeOptions } from './agent.ts'
+import { createAssistant, type AssistantRuntimeOptions } from './agent.ts'
 import type { AttachmentModel, createAttachmentStore } from './attachments.ts'
+import { desktopResultSchema, desktopToolNames, isDesktopToolName, parseDesktopToolInput } from './desktop-tools.ts'
 import { createDesktopWorkspace, desktopWorkspaceTools, workspaceOperation, workspaceOperationFailed } from './workspace.ts'
 import type { createTavilySearchTool } from '@mastra/tavily'
 
@@ -156,7 +157,7 @@ function createConversation(id: string, binding: Binding, permission: Conversati
     needsHistory: true, aborted: false, failed: false, hasResult: false, completedSteps: 0, attachmentGroups: [],
     session: controller.init().then(async () => {
       const session = await controller.createSession({ id, resourceId: id })
-      for (const toolName of [...desktopWorkspaceTools, ...agentToolNames]) {
+      for (const toolName of [...desktopWorkspaceTools, ...desktopToolNames, ...agentToolNames.filter(name => name !== 'multiAwe')]) {
         await session.permissions.setForTool({ toolName, policy: 'ask' })
       }
       return session
@@ -401,14 +402,20 @@ async function executeTurn(record: Conversation, turn: Turn, run: TurnStream, in
     let resumeAtApproval = false
     let finishResume!: () => void
     const resumedRunEnded = new Promise<void>(resolve => { finishResume = resolve })
-    function collectSuspension(event: { toolName: string; toolCallId: string; runId?: string; args: unknown; suspendPayload: unknown }) {
+    function collectSuspension(event: { toolName: string; toolCallId: string; runId?: string; suspendPayload: unknown }) {
       if (record.resumedCalls.has(JSON.stringify([event.runId, event.toolCallId]))) return
-      const question = event.toolName === 'ask_user' && isAssistantQuestion(event.suspendPayload) ? event.suspendPayload : undefined
-      if (!question && event.toolName !== 'multiAwe') return
+      let input: AssistantToolInput | AssistantQuestion
+      if (event.toolName === 'ask_user' && isAssistantQuestion(event.suspendPayload)) {
+        input = event.suspendPayload
+      } else if (isDesktopToolName(event.toolName)) {
+        const operation = parseAssistantToolInput(event.suspendPayload)
+        if (!operation) return
+        input = operation
+      } else return
       // Authorization and the native suspension are separate: the latter collects the answer or desktop result.
       const entry = nativeCalls.get(event.toolCallId)
       if (!interrupted.has(event.toolCallId) && !record.pending.has(event.toolCallId)) {
-        interrupted.set(event.toolCallId, { kind: 'desktop', input: question ?? event.args as AssistantToolInput,
+        interrupted.set(event.toolCallId, { kind: 'desktop', input,
           runId: event.runId, approval: entry?.approval })
       }
       if (entry) {
@@ -474,13 +481,17 @@ async function executeTurn(record: Conversation, turn: Turn, run: TurnStream, in
       }
       if (event.type === 'tool_suspended') collectSuspension(event)
       if (event.type === 'tool_start' || event.type === 'tool_approval_required') {
-        const input = workspaceOperation(event.toolName, event.args, record.workspace.filesystem)
+        const { toolName, args } = event
+        const desktop = isDesktopToolName(toolName)
+        if (event.type === 'tool_start' && (desktop || toolName === 'ask_user')) return
+        // All desktop tools use the existing approval record and action card format.
+        const input = desktop
+          ? workspaceOperation('multiAwe', parseDesktopToolInput(toolName, args))
+          : workspaceOperation(toolName, args, record.workspace.filesystem)
         if (!input || record.aborted) {
           if (event.type === 'tool_approval_required') session.respondToToolApproval({ toolCallId: event.toolCallId, decision: 'decline' })
           return
         }
-        const interactive = event.toolName === 'multiAwe' || event.toolName === 'ask_user'
-        if (event.type === 'tool_start' && interactive) return
         let entry = nativeCalls.get(event.toolCallId)
         if (!entry) {
           entry = { id: randomUUID(), input }

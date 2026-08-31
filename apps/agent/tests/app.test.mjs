@@ -241,7 +241,7 @@ test('Mastra streams a client tool call and reads its result on the next request
       requestCount += 1
       if (requestCount === 1) {
         return { stream: simulateReadableStream({ chunks: [
-          { type: 'tool-call', toolCallId: 'list-call', toolName: 'multiAwe', input: JSON.stringify(toolInput) },
+          { type: 'tool-call', toolCallId: 'list-call', toolName: 'multi_awe_query', input: JSON.stringify(toolInput) },
           { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
         ] }) }
       }
@@ -270,23 +270,25 @@ test('Mastra streams a client tool call and reads its result on the next request
   assert.equal(initial.status, 200, await initial.clone().text())
   assert.match(initial.headers.get('Content-Type'), /text\/event-stream/)
   const firstStream = await initial.text()
-  assert.match(firstStream, /"type":"tool-input-available"[^\n]+"toolName":"multiAwe"/)
+  assert.match(firstStream, /"type":"tool-input-available"[^\n]+"toolName":"multi_awe_query"/)
   assert.match(firstStream, /"toolCallId":"list-call"/)
   assert.doesNotMatch(firstStream, /"type":"tool-output-available"/)
   assert.equal(requestCount, 1)
 
-  const continued = await request([user, {
-    id: 'assistant-1', role: 'assistant', parts: [{
-      type: 'tool-multiAwe',
-      toolCallId: 'list-call',
-      state: 'output-available',
-      input: toolInput,
-      output: { status: 'success', message: 'B 正在运行' },
-    }],
-  }])
-  assert.equal(continued.status, 200, await continued.clone().text())
-  assert.match(await continued.text(), /B 正在运行。/)
-  assert.equal(requestCount, 2)
+  for (const toolName of ['multi_awe_query', 'multiAwe']) {
+    const continued = await request([user, {
+      id: 'assistant-1', role: 'assistant', parts: [{
+        type: 'tool-' + toolName,
+        toolCallId: 'list-call',
+        state: 'output-available',
+        input: toolInput,
+        output: { status: 'success', message: 'B 正在运行' },
+      }],
+    }])
+    assert.equal(continued.status, 200, await continued.clone().text())
+    assert.match(await continued.text(), /B 正在运行。/)
+  }
+  assert.equal(requestCount, 3)
 })
 
 test('saving a custom provider is local and testing it uses its OpenAI-compatible endpoint', async () => {

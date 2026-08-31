@@ -16,7 +16,15 @@ flowchart LR
 
 `apps/agent` 是独立的 TypeScript workspace。每个助手对话通过本机 `/api/assistant/turn` 连接 Mastra `AgentController`。Vue 接收逐行 JSON 消息，桌面操作完成后将结果提交给暂停的工具调用。旧 `/api/chat` 接口继续提供 AI SDK 消息流。桌面应用管理本机服务的生命周期，使用回环地址和每次启动生成的凭据连接服务。现有 Rust 引擎继续处理实例、迁移、监控和 Windows 操作，桌面层只补进程装配和少量入口。
 
-MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和呈现确认。客户端工具使用固定的操作枚举及本机校验。模型给出意图和可预填的参数，Vue 用现有 shadcn-vue 组件呈现对话表单，复用业务校验并筛选给模型的结果。[Mastra AgentController](https://mastra.ai/docs/harness/agent-controller) · [shadcn-vue 聊天示例](https://www.shadcn-vue.com/docs/ai-elements/chat)
+MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和呈现确认。模型使用五个桌面工具提交操作。每个工具有自己的 `action` 枚举，可选字段与 `action` 同层。助手按所选动作校验这些字段，再交给客户端的审批和操作卡。Vue 复用现有业务校验并筛选给模型的结果。[Mastra AgentController](https://mastra.ai/docs/harness/agent-controller) · [shadcn-vue 聊天示例](https://www.shadcn-vue.com/docs/ai-elements/chat)
+
+| 模型工具 | 操作范围 |
+| --- | --- |
+| `multi_awe_query` | 实例查询、日志、刷新、代理检查和打开目录 |
+| `multi_awe_control` | 实例启停、定位、外观重新应用和退出管理器 |
+| `multi_awe_config` | 全局与实例配置、快捷方式和资源采样 |
+| `multi_awe_migration` | 迁移包导入、导出和管理器配置恢复 |
+| `multi_awe_codex` | 列出、打开和新建 Codex 会话 |
 
 ## 功能覆盖
 

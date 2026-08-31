@@ -4,7 +4,7 @@ import {
   type Config, type LogEntry, type Profile, type ProxyConfig, type Request, type Snapshot,
 } from '@multi-awe/shared'
 import {
-  assistantToolInputSchema, type AssistantAction, type AssistantToolInput,
+  parseAssistantToolInput, type AssistantAction, type AssistantToolInput,
 } from '@multi-awe/shared/assistant'
 import * as v from 'valibot'
 import { desktop, native, NativeError } from '@/services/native'
@@ -508,10 +508,10 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
 
 export async function prepareAssistantAction(input: unknown, authorized = false): Promise<AssistantPlan> {
   if (!desktop) return result('请在 MultiAWE 桌面应用中使用本机管理功能。', undefined, undefined, 'error')
-  const parsed = v.safeParse(assistantToolInputSchema, input)
-  if (!parsed.success) return result('助手收到的操作参数无效。', undefined, undefined, 'error')
+  const parsed = parseAssistantToolInput(input)
+  if (!parsed) return result('助手收到的操作参数无效。', undefined, undefined, 'error')
   try {
-    const plan = await prepare(parsed.output)
+    const plan = await prepare(parsed)
     return await dispatch(plan, authorized)
   } catch (reason) {
     const error = readableError(reason)

@@ -62,3 +62,8 @@ export const assistantToolInputSchema = v.object({
 })
 
 export type AssistantToolInput = v.InferOutput<typeof assistantToolInputSchema>
+
+export function parseAssistantToolInput(input: unknown): AssistantToolInput | undefined {
+  const result = v.safeParse(assistantToolInputSchema, input)
+  return result.success ? result.output : undefined
+}
