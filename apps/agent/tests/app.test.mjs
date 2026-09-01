@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
-import { simulateReadableStream } from 'ai'
+import { readUIMessageStream, simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import { createAssistantApp } from '../src/app.ts'
 
@@ -289,6 +289,64 @@ test('Mastra streams a client tool call and reads its result on the next request
     assert.match(await continued.text(), /B 正在运行。/)
   }
   assert.equal(requestCount, 3)
+})
+
+test('legacy chat reports invalid desktop arguments per call and still proposes valid siblings', async () => {
+  const toolName = 'multi_awe_migration'
+  const invalid = { action: 'exportInstance', target: 'B', scope: 'package' }
+  const valid = { action: 'importInstance', scope: 'package', note: '', launchAfter: false }
+  const badInput = JSON.stringify({ action: 'restoreConfig', target: 'invalid-target' })
+  const goodInput = JSON.stringify({ ...valid, target: null, path: null })
+  const calls = [
+    { type: 'tool-call', toolCallId: 'bad-scope', toolName, input: JSON.stringify(invalid) },
+    { type: 'tool-input-start', id: 'bad-field', toolName },
+    { type: 'tool-input-delta', id: 'bad-field', delta: badInput },
+    { type: 'tool-input-start', id: 'good-import', toolName },
+    { type: 'tool-input-delta', id: 'good-import', delta: goodInput },
+    { type: 'tool-input-end', id: 'bad-field' },
+    { type: 'tool-call', toolCallId: 'bad-field', toolName, input: badInput },
+    { type: 'tool-input-end', id: 'good-import' },
+    { type: 'tool-call', toolCallId: 'good-import', toolName, input: goodInput },
+    { type: 'finish', finishReason: { unified: 'tool-calls' },
+      usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } } },
+  ]
+  const prompts = []
+  const model = new MockLanguageModelV4({ doStream: async options => {
+    prompts.push(options.prompt)
+    return prompts.length === 1 ? { stream: simulateReadableStream({ chunks: calls }) } : probeModel.doStream(options)
+  } })
+  const app = await createAssistantApp({ token, testModel: model })
+  const configured = await app.request('/api/assistant', {
+    method: 'POST', headers, body: JSON.stringify({ model: 'openai/gpt-5', apiKey: 'fixture' }),
+  })
+  assert.equal(configured.status, 200)
+  const user = { id: 'user', role: 'user', parts: [{ type: 'text', text: '处理迁移操作' }] }
+  const chat = messages => app.request('/api/chat', { method: 'POST', headers, body: JSON.stringify({ messages }) })
+  const response = await chat([user])
+  assert.equal(response.status, 200)
+  const stream = await response.text()
+  assert.doesNotMatch(stream, /invalid-target/)
+  const chunks = stream.split('\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)))
+  const deltas = chunks.filter(chunk => chunk.type === 'tool-input-delta')
+  assert.deepEqual(deltas.map(chunk => [chunk.toolCallId, JSON.parse(chunk.inputTextDelta)]), [['good-import', valid]])
+  const available = chunks.filter(chunk => chunk.type === 'tool-input-available')
+  assert.deepEqual(available.map(chunk => [chunk.toolCallId, chunk.input]), [['good-import', valid]])
+  const errors = chunks.filter(chunk => chunk.type === 'tool-input-error' || chunk.type === 'tool-output-error')
+  assert.deepEqual(errors.map(chunk => chunk.toolCallId).sort(), ['bad-field', 'bad-scope'])
+  for (const error of errors) assert.match(error.errorText, /桌面操作参数无效/)
+  assert.ok(!chunks.some(chunk => chunk.type === 'tool-approval-request' || chunk.type === 'tool-output-available'))
+  const messages = await Array.fromAsync(readUIMessageStream({ stream: ReadableStream.from(chunks), terminateOnError: true }))
+  const message = messages.at(-1)
+  assert.deepEqual(Object.fromEntries(message.parts.filter(part => part.type === 'tool-' + toolName)
+    .map(part => [part.toolCallId, part.state])), { 'bad-scope': 'output-error', 'bad-field': 'output-error', 'good-import': 'input-available' })
+  const parts = message.parts.map(part => part.toolCallId === 'good-import'
+    ? { ...part, state: 'output-available', output: { status: 'ok', message: '已完成导入' } } : part)
+  const continued = await chat([user, { ...message, parts }])
+  assert.equal(continued.status, 200)
+  assert.match(await continued.text(), /"delta":"OK"/)
+  const results = prompts.at(-1).flatMap(message => message.role === 'tool' ? message.content : [])
+  assert.deepEqual(results.map(result => result.toolCallId).sort(), ['bad-field', 'bad-scope', 'good-import'])
+  for (const result of results) assert.match(JSON.stringify(result.output), result.toolCallId === 'good-import' ? /已完成导入/ : /桌面操作参数无效/)
 })
 
 test('saving a custom provider is local and testing it uses its OpenAI-compatible endpoint', async () => {
