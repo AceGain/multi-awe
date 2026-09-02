@@ -427,10 +427,6 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
     case 'checkProxy':
       if (!input.target) return proxyForm(input, config.settings.defaultProxy)
       break
-    case 'enableIoSampling':
-      return confirmation(action, '启用磁盘和网络采样', '启用采样', 'Windows 可能需要一次管理员授权。')
-    case 'retryIoSampling':
-      return confirmation(action, '重试磁盘和网络采样', '重试采样', '重新请求 Windows 采样服务。')
   }
 
   const profile = targetFor(input, config.profiles)
@@ -540,14 +536,6 @@ async function openFolder(target: 'profile' | 'data' | 'logs', id: string | null
 async function openCodex(profile: Profile, threadId: string | null) {
   await invoke('assistant_open_codex_thread', { id: profile.id, threadId })
   return result(threadId ? '已提交打开 Codex 会话的请求。' : '已提交新建 Codex 会话的请求。', { instanceId: profile.id })
-}
-
-async function ioSampling(action: 'enableIoSampling' | 'retryIoSampling') {
-  const snapshot = await native<Snapshot>({ action })
-  await useManagerStore().acceptSnapshot(snapshot)
-  const state = snapshot.ioSampling.state
-  return result(state === 'ready' ? '磁盘和网络采样已就绪。' : '已请求磁盘和网络采样。', { state },
-    snapshot.ioSampling.message ?? undefined, state === 'ready' ? 'ok' : state === 'error' ? 'error' : 'pending')
 }
 
 async function saveProfile(plan: Form, values: Values, current?: Profile): Promise<Result> {
@@ -694,9 +682,6 @@ async function execute(plan: Form, values: Values, profile?: Profile): Promise<A
       void manager.refreshLogs().catch(() => {})
       return result('实例已导出。', { instanceId: profile!.id }, response.path ?? response.message)
     }
-    case 'retryIoSampling':
-    case 'enableIoSampling':
-      return ioSampling(action)
     case 'openCodexChat': {
       const threadId = text(values, 'threadId', '会话')
       const field = plan.fields.find(({ name }) => name === 'threadId')

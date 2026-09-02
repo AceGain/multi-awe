@@ -549,7 +549,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   function resolvePending(plan: Result): Result | undefined {
-    const data = plan.output.data as { instanceId?: string; expectedState?: 'running' | 'stopped'; priorPid?: number; state?: string } | undefined
+    const data = plan.output.data as { instanceId?: string; expectedState?: 'running' | 'stopped'; priorPid?: number } | undefined
     if (data?.instanceId && data.expectedState) {
       const runtime = manager.runtime(data.instanceId)
       const name = manager.profiles.find(profile => profile.id === data.instanceId)?.name ?? '目标实例'
@@ -561,13 +561,6 @@ export const useAssistantStore = defineStore('assistant', () => {
       }
       if (runtime?.state === data.expectedState && (!data.priorPid || data.priorPid !== runtime.mainPid)) {
         return { ...plan, output: { ...plan.output, status: 'ok', message: `${name} · ${stateLabels[data.expectedState]}`, data: { ...data, state: runtime.state } } }
-      }
-    } else if (data?.state && manager.snapshot?.ioSampling.state === 'ready') {
-      return { ...plan, output: { ...plan.output, status: 'ok', message: '磁盘和网络采样已就绪。', data: { state: 'ready' } } }
-    } else if (data?.state && manager.snapshot?.ioSampling.state === 'error') {
-      return {
-        ...plan, details: [plan.details, manager.snapshot.ioSampling.message].filter(Boolean).join('\n'),
-        output: { ...plan.output, status: 'error', message: '磁盘和网络采样未能启动。', data: { state: 'error' } },
       }
     }
   }

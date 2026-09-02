@@ -117,6 +117,29 @@ function mockConversationStorage(t) {
   })
 }
 
+test('retired sampling actions keep their saved result cards and cannot run again', async t => {
+  mockConversationStorage(t)
+  const { newConversation } = await server.ssrLoadModule('/src/services/assistant-conversation.ts')
+  const { useAssistantStore } = await server.ssrLoadModule('/src/stores/assistant.ts')
+  const actions = ['enableIoSampling', 'retryIoSampling']
+  const output = { status: 'ok', message: '磁盘和网络采样已就绪。', data: { state: 'ready' } }
+  const parts = actions.map(action => ({
+    type: 'tool', toolCallId: action, output,
+    local: { input: { action: 'agentTool', tool: 'multiAwe', args: { action } }, decision: 'confirm' },
+  }))
+  conversation.snapshot = JSON.stringify({ ...newConversation(), messages: [{ id: 'previous', role: 'assistant', parts }] })
+
+  setActivePinia(createPinia())
+  const assistant = useAssistantStore()
+  await assistant.loadConversation()
+  assert.equal(assistant.hasPendingAction, false)
+  for (const action of actions) {
+    assert.deepEqual(assistant.cards[action].plan, { kind: 'result', output })
+    assert.equal((await prepare({ action }, true)).output.status, 'error')
+  }
+  assert.deepEqual(requests, [])
+})
+
 test('migrated history is available before startup, and a queued send can be canceled or submitted once', async t => {
   mockConversationStorage(t)
   const { newConversation, saveConversation } = await server.ssrLoadModule('/src/services/assistant-conversation.ts')

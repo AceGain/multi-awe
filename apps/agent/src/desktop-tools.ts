@@ -84,7 +84,7 @@ const desktopToolDefinitions = {
     },
   ),
   multi_awe_config: defineDesktopTool(
-    '读取或修改全局设置，创建、编辑、排序或移除实例管理记录，创建快捷方式，启用或重试磁盘和网络采样。接入已有资料目录用 createInstance，导入迁移包用迁移工具。',
+    '读取或修改全局设置，创建、编辑、排序或移除实例管理记录，以及创建快捷方式。接入已有资料目录用 createInstance，导入迁移包用迁移工具。',
     {
       getSettings: {},
       updateSettings: {
@@ -104,8 +104,6 @@ const desktopToolDefinitions = {
         target, name,
         replace: z.boolean().optional().describe('仅在用户明确请求时覆盖同名快捷方式'),
       },
-      enableIoSampling: {},
-      retryIoSampling: {},
     },
   ),
   multi_awe_migration: defineDesktopTool(

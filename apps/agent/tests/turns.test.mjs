@@ -30,7 +30,7 @@ const expectedDesktopActions = {
   multi_awe_query: ['listInstances', 'inspectInstance', 'readLogs', 'refresh', 'checkProxy', 'openFolder'],
   multi_awe_control: ['startInstance', 'focusInstance', 'stopInstance', 'forceStopInstance', 'restartInstance', 'applyAppearance', 'exitManager'],
   multi_awe_config: ['getSettings', 'updateSettings', 'createInstance', 'editInstance', 'reorderInstances', 'removeInstance',
-    'createShortcut', 'enableIoSampling', 'retryIoSampling'],
+    'createShortcut'],
   multi_awe_migration: ['exportInstance', 'importInstance', 'restoreConfig'],
   multi_awe_codex: ['listCodexChats', 'openCodexChat', 'newCodexChat'],
 }
@@ -245,6 +245,8 @@ test('desktop inputs are checked against each action instead of its entire group
     ['multi_awe_config', { action: 'createInstance', source: 'migration' }],
     ['multi_awe_config', { action: 'createInstance', source: 'default', root: 'C:\\Profiles\\B' }],
     ['multi_awe_config', { action: 'editInstance', root: 'C:\\Profiles\\B' }],
+    ['multi_awe_config', { action: 'enableIoSampling' }],
+    ['multi_awe_config', { action: 'retryIoSampling' }],
     ['multi_awe_migration', { action: 'exportInstance', scope: 'package' }],
     ['multi_awe_migration', { action: 'importInstance', scope: 'instance' }],
     ['multi_awe_migration', { action: 'importInstance', password: 'fixture' }],
