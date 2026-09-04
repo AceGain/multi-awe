@@ -35,6 +35,32 @@ export const assistantActions = [
 
 export type AssistantAction = (typeof assistantActions)[number]
 
+export const desktopOperationSchema = v.strictObject({
+  action: v.picklist(assistantActions),
+  target: v.optional(v.strictObject({ id: v.pipe(v.string(), v.nonEmpty()), name: v.string() })),
+  parameters: v.record(v.string(), v.unknown()),
+})
+export type DesktopOperation = v.InferOutput<typeof desktopOperationSchema>
+
+export const assistantApprovalSchema = v.object({
+  approved: v.boolean(),
+  reason: v.pipe(v.string(), v.nonEmpty()),
+  audit: v.optional(v.object({
+    requestId: v.string(),
+    decidedAt: v.number(),
+    source: v.picklist(['reviewer', 'user', 'host']),
+    confirmedAt: v.optional(v.number()),
+    operation: v.optional(desktopOperationSchema),
+  })),
+})
+export type AssistantApproval = v.InferOutput<typeof assistantApprovalSchema>
+
+export const desktopApprovalResponseSchema = v.union([
+  v.object({ decision: v.literal('confirm'), reason: v.string() }),
+  v.object({ decision: v.picklist(['allow', 'deny']), approval: assistantApprovalSchema, expiresAt: v.number() }),
+])
+export type DesktopApprovalResponse = v.InferOutput<typeof desktopApprovalResponseSchema>
+
 const valueSchema = v.object({
   name: v.optional(v.string()),
   note: v.optional(v.string()),

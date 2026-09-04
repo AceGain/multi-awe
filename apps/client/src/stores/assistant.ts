@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
-import { isAgnesThinkingChat, supportsAssistantReasoning, type AssistantAction } from '@multi-awe/shared/assistant'
+import { desktopApprovalResponseSchema, isAgnesThinkingChat, supportsAssistantReasoning, type AssistantAction } from '@multi-awe/shared/assistant'
 import { isAssistantQuestion, isLocalComputerInput, type AssistantQuestion } from '@multi-awe/shared/assistant-local'
 import {
   deserializeConversation, GenerationError, newConversation, parseLocalOutput, readConversation, readStoredConversation,
@@ -14,8 +14,9 @@ import {
 import { stateLabels } from '@multi-awe/shared'
 import { desktop } from '@/services/native'
 import {
-  prepareAssistantAction, submitAssistantAction, type AssistantPlan, type AssistantToolOutput, type AssistantValue,
+  prepareAssistantAction, submitAssistantAction, type AssistantPlan, type AssistantToolOutput, type AssistantValue, type DesktopAuthorizer,
 } from '@/services/assistant-actions'
+import * as v from 'valibot'
 import { useManagerStore } from '@/stores/manager'
 
 type Endpoint = { url: string; token: string }
@@ -68,7 +69,7 @@ export type AssistantModelSettings = {
   maxRetries?: number
 }
 type Result = Extract<AssistantPlan, { kind: 'result' }>
-type Card = { busy: boolean; revision: number; plan?: AssistantPlan; error?: string; local?: LocalRequest; question?: AssistantQuestion }
+type Card = { busy: boolean; revision: number; plan?: AssistantPlan; error?: string; local?: LocalRequest; question?: AssistantQuestion; requiresApproval?: boolean }
 
 class AssistantRequestError extends Error {
   readonly status: number
@@ -189,7 +190,7 @@ export const useAssistantStore = defineStore('assistant', () => {
         }
         // An interrupted desktop command may already have taken effect. Never dispatch it again on hydration.
         if (!part.output) {
-          part.output = { status: 'cancelled', message: '上次会话中断，请核对本机状态后再发起操作。' }
+          part.output = { status: 'cancelled', message: '上次会话中断，请核对本机状态后再发起操作。', approval: part.approval }
           if (!session.value.pending) {
             session.value.pending = makeTurn({ type: 'tool-result', toolCallId: part.toolCallId, output: part.output })
           }
@@ -664,7 +665,37 @@ export const useAssistantStore = defineStore('assistant', () => {
     await complete(id, { kind: 'result', output }, !execution.stopped)
   }
 
-  async function prepare(id: string, input: unknown) {
+  async function runDesktopAction(id: string, run: (authorize?: DesktopAuthorizer) => Promise<AssistantPlan>) {
+    if (!cards[id]?.requiresApproval) return { plan: await run(), continueChat: true }
+    const execution = { stopped: false, dispatched: true }
+    const sessionId = session.value.sessionId
+    runningLocal.value = execution
+    const authorize: DesktopAuthorizer = async (operation, confirmed) => {
+      if (execution.stopped) throw new Error('本次桌面操作已停止。')
+      const response = await assistantFetch('/api/assistant/turn/desktop', jsonPost({ sessionId, toolCallId: id, operation, confirmed }))
+      const receipt = v.safeParse(desktopApprovalResponseSchema, await response.json())
+      if (!receipt.success) throw new Error('助手服务未返回有效的桌面审批结果。')
+      if (receipt.output.decision !== 'confirm') {
+        const part = messages.value.at(-1)?.parts.find(part => part.type === 'tool' && part.toolCallId === id)
+        if (part?.type === 'tool') part.approval = receipt.output.approval
+        if (!await persist()) throw new Error(storageError.value || '未能保存桌面审批记录。')
+      }
+      if (execution.stopped) throw new Error('本次桌面操作已停止。')
+      return receipt.output
+    }
+    try {
+      const plan = await run(authorize)
+      return { plan, continueChat: !execution.stopped }
+    } catch (cause) {
+      if (!execution.stopped) throw cause
+      return { plan: result('cancelled', '本次桌面操作已停止。'), continueChat: false }
+    } finally {
+      if (execution.stopped) finishStoppedReply()
+      runningLocal.value = undefined
+    }
+  }
+
+  async function prepare(id: string, input: unknown, requiresApproval?: boolean) {
     if (cards[id]) return
     if (isAssistantQuestion(input)) {
       cards[id] = { busy: false, revision: 0, question: input }
@@ -676,11 +707,11 @@ export const useAssistantStore = defineStore('assistant', () => {
       cards[id] = { busy: false, revision: 0, local: local.local }
       return
     }
-    cards[id] = { busy: true, revision: 0 }
-    let plan: AssistantPlan
-    try { plan = await prepareAssistantAction(input, !localIds.value.includes(id)) }
-    catch (cause) { plan = result('error', messageFor(cause)) }
-    await complete(id, plan)
+    cards[id] = { busy: true, revision: 0, requiresApproval }
+    let outcome: Awaited<ReturnType<typeof runDesktopAction>>
+    try { outcome = await runDesktopAction(id, authorize => prepareAssistantAction(input, !localIds.value.includes(id), authorize)) }
+    catch (cause) { outcome = { plan: result('error', messageFor(cause)), continueChat: true } }
+    await complete(id, outcome.plan, outcome.continueChat)
   }
 
   async function submit(id: string, values: Record<string, AssistantValue>) {
@@ -694,14 +725,15 @@ export const useAssistantStore = defineStore('assistant', () => {
     if (card?.local) return decideLocal(id, card.local.decision ? 'status' : 'confirm')
     if (!card || card.busy || card.plan?.kind !== 'form') return
     cards[id] = { ...card, busy: true, error: undefined }
-    let plan: AssistantPlan
+    const form = card.plan
+    let outcome: Awaited<ReturnType<typeof runDesktopAction>>
     try {
-      plan = await submitAssistantAction(card.plan, values, !localIds.value.includes(id))
+      outcome = await runDesktopAction(id, authorize => submitAssistantAction(form, values, !localIds.value.includes(id), authorize))
     } catch (cause) {
       cards[id] = { ...card, busy: false, error: messageFor(cause) }
       return
     }
-    await complete(id, plan)
+    await complete(id, outcome.plan, outcome.continueChat)
   }
 
   function cancel(id: string) {
@@ -852,7 +884,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     else if (tool) {
       const existing = cards[tool.toolCallId]?.plan
       if (existing?.kind === 'result') await complete(tool.toolCallId, existing)
-      else await prepare(tool.toolCallId, tool.input)
+      else await prepare(tool.toolCallId, tool.input, tool.requiresApproval)
     }
   }
 

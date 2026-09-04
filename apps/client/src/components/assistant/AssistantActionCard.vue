@@ -25,6 +25,13 @@ const statuses = {
   cancelled: { label: '已取消', icon: XIcon },
 }
 
+function approvalLabel(approval: NonNullable<AssistantToolOutput['approval']>) {
+  if (approval.audit?.source === 'user') return approval.approved ? '用户已确认' : '用户已拒绝'
+  if (approval.audit?.source === 'host') return '审批已失效'
+  if (approval.approved) return 'AI 已批准'
+  return approval.audit ? 'AI 未批准' : 'AI 转交人工审批'
+}
+
 function localResult(data: AssistantToolOutput['data']) {
   if (typeof data === 'string') return data
   if (!data || typeof data !== 'object') return ''
@@ -71,7 +78,7 @@ function localResult(data: AssistantToolOutput['data']) {
     <CollapsibleContent class="my-1 ms-2 flex min-w-0 flex-col gap-2 border-s ps-4 text-sm select-text">
       <p class="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{{ plan.output.message }}</p>
       <p v-if="plan.output.approval" class="break-words text-muted-foreground">
-        {{ plan.output.approval.approved ? 'AI 已批准' : 'AI 转交人工审批' }} · {{ plan.output.approval.reason }}
+        {{ approvalLabel(plan.output.approval) }}<template v-if="plan.output.approval.reason !== plan.output.message"> · {{ plan.output.approval.reason }}</template>
       </p>
       <p v-if="plan.details" class="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{{ plan.details }}</p>
       <AssistantLocalDetails v-if="local" :input="local.input" />

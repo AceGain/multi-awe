@@ -1,4 +1,4 @@
-import type { AssistantToolInput } from '@multi-awe/shared/assistant'
+import { assistantApprovalSchema, type AssistantToolInput } from '@multi-awe/shared/assistant'
 import { isLocalComputerInput, questionSchema, type AssistantQuestion, type LocalComputerInput } from '@multi-awe/shared/assistant-local'
 import type { AssistantToolOutput } from './assistant-actions'
 import type { AssistantAttachment } from './assistant-attachments'
@@ -58,7 +58,7 @@ const effort = v.picklist(['default', 'low', 'medium', 'high', 'enabled'])
 const file = v.object({
   id: uuid, name: nonempty, mediaType: nonempty, size: v.pipe(v.number(), v.integer(), v.minValue(1)),
 })
-const approval = v.object({ approved: v.boolean(), reason: nonempty })
+const approval = assistantApprovalSchema
 const toolOutput = v.object({
   status: v.picklist(['ok', 'pending', 'error', 'cancelled']), message: v.string(), data: v.optional(v.unknown()),
   approval: v.optional(approval),
@@ -200,16 +200,27 @@ function historyExcerpt(text: string, limit: number) {
 function historyEntry(message: Message) {
   const text: string[] = []
   const attachmentIds: string[] = []
+  const userAnswers: { question: string; answer: string | string[] }[] = []
   let hasToolResult: true | undefined
   for (const part of message.parts) {
     if (part.type === 'attachment') attachmentIds.push(part.file.id)
     if (part.type === 'text') text.push(part.text)
     if (part.type === 'tool' && part.output) {
       hasToolResult = true
-      text.push(JSON.stringify(part.output))
+      const { approval, ...output } = part.output
+      text.push(JSON.stringify({ ...output, approval: approval && { approved: approval.approved, reason: approval.reason } }))
+      if (part.question && output.status === 'ok') {
+        const answer = output.data
+        const validText = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 20_000
+        if (validText(part.question.question) && (validText(answer) ||
+            Array.isArray(answer) && answer.length > 0 && answer.length <= 100 && answer.every(validText))) {
+          userAnswers.push({ question: part.question.question, answer })
+        }
+      }
     }
   }
-  return { role: message.role, text: historyExcerpt(text.join('\n'), 200_000), attachmentIds, hasToolResult }
+  return { role: message.role, text: historyExcerpt(text.join('\n'), 200_000), attachmentIds, hasToolResult,
+    userAnswers: userAnswers.length ? userAnswers.slice(-16) : undefined }
 }
 
 export function turnHistory(messages: Message[], endId?: string) {
@@ -257,7 +268,7 @@ export function turnHistory(messages: Message[], endId?: string) {
 export type TurnEvent =
   | { type: 'text'; text: string }
   | ReasoningSummary
-  | { type: 'tool'; toolCallId: string; input: AssistantToolInput | LocalComputerInput | AssistantQuestion; requiresConfirmation?: boolean; reviewReason?: string; approval?: AssistantToolOutput['approval'] }
+  | { type: 'tool'; toolCallId: string; input: AssistantToolInput | LocalComputerInput | AssistantQuestion; requiresConfirmation?: boolean; requiresApproval?: boolean; reviewReason?: string; approval?: AssistantToolOutput['approval'] }
   | { type: 'local-result'; toolCallId: string; output: AssistantToolOutput; input?: LocalComputerInput }
   | { type: 'done' }
 
