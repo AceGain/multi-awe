@@ -1,0 +1,153 @@
+import { after, before } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright-core'
+import { preview } from 'vite'
+
+let browser
+let server
+let baseUrl
+
+before(async () => {
+  baseUrl = process.env.UI_TEST_URL
+  if (!baseUrl) {
+    server = await preview({
+      root: fileURLToPath(new URL('../../', import.meta.url)),
+      preview: { host: '127.0.0.1', port: 0 },
+    })
+    baseUrl = server.resolvedUrls.local[0]
+  }
+  browser = await chromium.launch({
+    executablePath: process.env.UI_TEST_BROWSER_PATH,
+    channel: process.platform === 'win32' && !process.env.UI_TEST_BROWSER_PATH ? 'msedge' : undefined,
+  })
+})
+
+after(async () => {
+  await browser?.close()
+  await server?.close()
+})
+
+// This is the JS boundary of the desktop window. All writes stay in this
+// page's memory; the same production bundle and navigation run in every test.
+function installDesktop(options) {
+  const proxy = { mode: 'system', url: '' }
+  const initialProfiles = [
+    ['11111111-1111-4111-8111-111111111111', '测试 A'],
+    ['22222222-2222-4222-8222-222222222222', '测试 B'],
+  ].map(([id, name]) => ({
+    id, name, app: 'chatgpt', note: '', color: '#be185d', source: 'managed',
+    root: 'C:/fixture/' + id, proxy, createdAt: '2026-01-01T00:00:00Z',
+  }))
+  const config = {
+    version: 1, revision: 1, profiles: options.profiles ?? initialProfiles,
+    settings: { defaultRoot: 'C:/fixture', defaultProxy: proxy, closeBehavior: 'tray', theme: options.theme ?? 'auto' },
+  }
+  const snapshot = () => ({
+    configRevision: config.revision, sampledAt: '2026-01-01T12:00:00Z', logicalProcessors: 4,
+    processes: options.processes ?? [], ioSampling: options.sampling ?? { state: 'ready', message: null },
+    profiles: config.profiles.map(profile => ({
+      id: profile.id, state: 'stopped', visible: false, mainPid: null, startedAt: null,
+      appliedProxy: null, proxy: null, appearanceOwned: false, appearanceError: null, error: null,
+      ...options.runtimes?.find(item => item.id === profile.id),
+    })),
+  })
+  let nextCallback = 0
+  const callbacks = new Map()
+  const events = new Map()
+  window.testRequests = []
+  window.isTauri = true
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
+  window.__TAURI_INTERNALS__ = {
+    transformCallback(fn) { callbacks.set(++nextCallback, fn); return nextCallback },
+    async invoke(command, args) {
+      if (command === 'plugin:event|listen') {
+        events.set(args.event, args.handler)
+        return args.handler
+      }
+      if (command === 'plugin:app|version') return '1.5.0'
+      if (command === 'startup_arguments') return []
+      if (command !== 'engine_request') return null
+      const request = args.request
+      window.testRequests.push(structuredClone(request))
+      switch (request.action) {
+        case 'bootstrap':
+          return { config: structuredClone(config), installation: { version: '1', path: 'C:/fixture', family: 'test' },
+            logs: [], dataDir: 'C:/fixture', candidates: [{ name: '历史 C', root: 'C:/fixture/history' }] }
+        case 'snapshot': return snapshot()
+        case 'logs': return []
+        case 'saveSettings':
+          config.settings = request.settings
+          config.revision++
+          return structuredClone(config)
+        case 'saveProfile': {
+          if (options.holdSave) await new Promise(resolve => { window.releaseProfileSave = resolve })
+          if (options.saveErrorOnce) {
+            const message = options.saveErrorOnce
+            delete options.saveErrorOnce
+            throw { code: 'SAVE_FAILED', message }
+          }
+          const profile = { ...request.profile, id: request.id ?? crypto.randomUUID(), createdAt: '2026-01-01' }
+          const index = config.profiles.findIndex(item => item.id === profile.id)
+          if (index < 0) config.profiles.push(profile)
+          else config.profiles[index] = profile
+          config.revision++
+          return structuredClone({ config, profile })
+        }
+        case 'reorderProfiles':
+          config.profiles = request.ids.map(id => config.profiles.find(profile => profile.id === id))
+          config.revision++
+          return structuredClone(config)
+        case 'removeProfile':
+          config.profiles = config.profiles.filter(profile => profile.id !== request.id)
+          config.revision++
+          return structuredClone(config)
+        case 'shortcut':
+          if (options.shortcutError) throw { code: 'SHORTCUT_FAILED', message: options.shortcutError }
+          if (options.shortcutExists && !request.replace) throw { code: 'SHORTCUT_EXISTS', message: '已存在' }
+          return { message: '快捷方式已创建' }
+        case 'chooseDirectory':
+          if (options.chooseDirectoryError) throw { code: 'CHOOSE_FAILED', message: options.chooseDirectoryError }
+          return 'C:/fixture/chosen'
+        case 'chooseMigrationFile': return 'C:/fixture/test.mawemig'
+        case 'checkProxy': return { address: request.proxy.url || null, message: '代理可用' }
+        case 'enableIoSampling':
+        case 'retryIoSampling': options.sampling = { state: 'ready', message: null }; return snapshot()
+        case 'importInstance': {
+          if (options.importError) throw { code: 'IMPORT_FAILED', message: options.importError }
+          const { name, note, color, root, proxy } = request
+          const profile = { ...initialProfiles[0], name, note: note ?? '', color: color ?? '#be185d',
+            root, proxy, id: crypto.randomUUID() }
+          config.profiles.push(profile)
+          config.revision++
+          return structuredClone({ profile, config })
+        }
+        case 'start':
+          if (options.startError) throw { code: 'START_FAILED', message: options.startError }
+          return { message: '操作完成' }
+        case 'focus': case 'stop': case 'forceStop': case 'restart':
+        case 'openFolder': return { message: '操作完成' }
+        case 'exportInstance':
+          if (options.exportDelay) await new Promise(resolve => setTimeout(resolve, options.exportDelay))
+          if (options.exportError) throw { code: 'EXPORT_FAILED', message: options.exportError }
+          return { message: '操作完成' }
+        default: throw new Error('Unhandled test operation: ' + request.action)
+      }
+    },
+  }
+  window.testRuntime = (updates) => {
+    const handler = callbacks.get(events.get('runtime-updated'))
+    handler({ event: 'runtime-updated', id: 1, payload: { ...snapshot(), ...updates } })
+  }
+}
+
+export async function openWorkspace(t, options = {}) {
+  const context = await browser.newContext({ viewport: options.viewport ?? { width: 1100, height: 760 } })
+  t.after(() => context.close())
+  if (options.desktop !== false) await context.addInitScript(installDesktop, options)
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  t.after(() => { if (errors.length) throw new Error(errors.join('\n')) })
+  await page.goto(new URL('/#' + (options.path ?? '/instances'), baseUrl).href)
+  return page
+}
