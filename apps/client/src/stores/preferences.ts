@@ -1,17 +1,49 @@
-import { computed } from 'vue'
-import { defineStore } from 'pinia'
-import { useColorMode } from '@vueuse/core'
-import { parsePreferences } from '@multi-awe/shared'
+import { parsePreferences, type Theme } from '@multi-awe/shared'
+import { proxy } from 'valtio/vanilla'
+import { bindStore } from './store'
 
-export const usePreferencesStore = defineStore('preferences', () => {
-  // Keep the original preference key so renaming the product preserves the selected theme.
-  const colorMode = useColorMode({ storageKey: 'multi-gpt.theme' })
-  const theme = computed(() => colorMode.store.value)
+const storageKey = 'multi-gpt.theme'
 
-  function setTheme(value: unknown) {
-    const preferences = parsePreferences({ theme: value })
-    colorMode.store.value = preferences.theme
+function storedTheme(): Theme {
+  try {
+    return parsePreferences({ theme: localStorage.getItem(storageKey) ?? undefined }).theme
+  } catch {
+    return 'auto'
+  }
+}
+
+function createPreferencesStore() {
+  const state = proxy({ theme: storedTheme(), setTheme })
+  const media = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-color-scheme: dark)') : undefined
+
+  function applyTheme() {
+    if (typeof document === 'undefined') return
+    const dark = state.theme === 'dark' || (state.theme === 'auto' && !!media?.matches)
+    document.documentElement.classList.toggle('dark', dark)
+    document.documentElement.classList.toggle('light', !dark)
   }
 
-  return { theme, setTheme }
-})
+  function setTheme(value: unknown) {
+    state.theme = parsePreferences({ theme: value }).theme
+    applyTheme()
+    try {
+      localStorage.setItem(storageKey, state.theme)
+    } catch {
+      // A storage restriction still permits applying the theme in this window.
+    }
+  }
+
+  media?.addEventListener('change', applyTheme)
+  if (typeof window !== 'undefined') {
+    window.addEventListener?.('storage', event => {
+      if (event.key === storageKey || event.key === null) {
+        state.theme = storedTheme()
+        applyTheme()
+      }
+    })
+  }
+  applyTheme()
+  return state
+}
+
+export const { getStore: getPreferencesStore, useStore: usePreferencesStore } = bindStore(createPreferencesStore)

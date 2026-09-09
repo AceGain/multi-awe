@@ -9,8 +9,8 @@ import {
 } from '@multi-awe/shared/assistant'
 import * as v from 'valibot'
 import { desktop, native, NativeError } from '@/services/native'
-import { useManagerStore } from '@/stores/manager'
-import { usePreferencesStore } from '@/stores/preferences'
+import { getManagerStore } from '@/stores/manager'
+import { getPreferencesStore } from '@/stores/preferences'
 
 export type AssistantValue = string | boolean | string[]
 type Values = Record<string, AssistantValue>
@@ -173,7 +173,7 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
   const choosingSource = !profile && input.action !== 'importInstance'
   const showRoot = { name: 'source', values: ['managed', 'migration', 'imported'] }
   const showMigration = { name: 'source', values: ['migration'] }
-  const candidates = useManagerStore().candidates
+  const candidates = getManagerStore().candidates
     .filter(({ root }) => !config.profiles.some(p => p.root.toLowerCase() === root.toLowerCase()))
     .map(({ name, root }) => ({ value: root, label: name }))
   const fields: AssistantField[] = [
@@ -255,7 +255,7 @@ function settingsForm(input: AssistantToolInput, config: Config): Form {
 
 async function readSnapshot(): Promise<Snapshot> {
   const snapshot = await native<Snapshot>({ action: 'snapshot' })
-  await useManagerStore().acceptSnapshot(snapshot)
+  await getManagerStore().acceptSnapshot(snapshot)
   return snapshot
 }
 
@@ -279,7 +279,7 @@ function diagnosticSummary(message: string | null | undefined): string | undefin
 function processResult(profile: Profile, snapshot: Snapshot): Result {
   const runtime = snapshot.profiles.find(({ id }) => id === profile.id)
   const processes = snapshot.processes.filter(({ profileId }) => profileId === profile.id)
-  const usage = useManagerStore().metrics(profile.id)
+  const usage = getManagerStore().metrics(profile.id)
   const state = runtime?.state ?? 'unknown'
   return result(`${profile.name} · ${stateLabels[state]}`, {
     instanceId: profile.id, state, visible: runtime?.visible, sampledAt: snapshot.sampledAt,
@@ -303,7 +303,7 @@ function processResult(profile: Profile, snapshot: Snapshot): Result {
 }
 
 async function loadConfiguration(action: 'bootstrap' | 'restore'): Promise<Result> {
-  const manager = useManagerStore()
+  const manager = getManagerStore()
   await manager.load(action)
   if (manager.error) throw new Error(manager.error)
   return result(action === 'restore' ? '已恢复管理器配置。' : '已重新读取配置和安装信息。', {
@@ -312,11 +312,11 @@ async function loadConfiguration(action: 'bootstrap' | 'restore'): Promise<Resul
 }
 
 function acceptConfig(config: Config): void {
-  const manager = useManagerStore()
+  const manager = getManagerStore()
   const parsed = parseConfig(config)
   if (manager.config && parsed.revision < manager.config.revision) return
   manager.config = parsed
-  usePreferencesStore().setTheme(parsed.settings.theme)
+  getPreferencesStore().setTheme(parsed.settings.theme)
   void manager.refreshLogs().catch(() => {})
   void manager.refresh()
 }
@@ -337,7 +337,7 @@ async function readLogs(profile?: Profile): Promise<Result> {
 }
 
 async function executeLifecycle(action: keyof typeof lifecycle, profile: Profile): Promise<Result> {
-  const manager = useManagerStore()
+  const manager = getManagerStore()
   const item = lifecycle[action]
   const previous = manager.runtime(profile.id)
   const nativeResult = await native<NativeMessage>({ action: item.command, id: profile.id })
@@ -370,7 +370,7 @@ async function prepare(input: AssistantToolInput, bindConfig: boolean): Promise<
   const plan = await buildActionPlan(input)
   if (!bindConfig) return plan
   if (plan.kind === 'form') {
-    plan.data = { configRevision: useManagerStore().config?.revision, ...plan.data, input }
+    plan.data = { configRevision: getManagerStore().config?.revision, ...plan.data, input }
   } else if (plan.output.status === 'ok') {
     // A preflight can finish without an executable action, for example an empty chat list.
     plan.output.status = 'cancelled'
@@ -379,7 +379,7 @@ async function prepare(input: AssistantToolInput, bindConfig: boolean): Promise<
 }
 
 async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan> {
-  const manager = useManagerStore()
+  const manager = getManagerStore()
   const action = input.action
   const prefill = input.values
   if (action === 'refresh') return form(action, '刷新配置和安装信息', { submitLabel: '刷新' })
@@ -565,7 +565,7 @@ async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction
   const parameters = request.action === 'importInstance'
     ? { profile: profileInput, path: request.path, scope: request.scope, passwordProvided: true, launchAfter }
     : { profile: profileInput, launchAfter }
-  const defaultRoot = !profileInput.root && profileInput.source === 'managed' ? useManagerStore().config?.settings?.defaultRoot : undefined
+  const defaultRoot = !profileInput.root && profileInput.source === 'managed' ? getManagerStore().config?.settings?.defaultRoot : undefined
   return run({ ...parameters, defaultRoot }, async () => {
     const { config, profile } = await native<{ config: Config; profile: Profile }>(request)
     acceptConfig(config)
@@ -606,7 +606,7 @@ async function dispatch(plan: AssistantPlan, authorized: boolean, authorize?: De
 }
 
 export async function submitAssistantAction(plan: Form, submitted: Values, authorized = false, authorize?: DesktopAuthorizer, confirmed = true): Promise<AssistantPlan> {
-  const manager = useManagerStore()
+  const manager = getManagerStore()
   // A decision applies to this snapshot, including any values edited in the local form.
   const values: Values = Object.fromEntries(Object.entries(plan.fields.length ? { ...plan.values, ...submitted } : plan.values)
     .map(([key, value]) => [key, Array.isArray(value) ? [...value] : value]))
@@ -658,7 +658,7 @@ export async function submitAssistantAction(plan: Form, submitted: Values, autho
 }
 
 async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, profile?: Profile): Promise<AssistantPlan> {
-  const manager = useManagerStore()
+  const manager = getManagerStore()
   const action = plan.action
   switch (action) {
     case 'refresh':
