@@ -1,0 +1,31 @@
+.message-turn {
+  --turn-detail-gap: calc(var(--text-sm) * 0.625);
+  /* Reserve the absolute footer's top padding even before it appears. */
+  margin-block-end: var(--turn-detail-gap);
+}
+
+/* Include the timestamp row in the last reply's height, even while streaming. */
+.assistant-turn:last-child {
+  margin-block-end: 0;
+}
+
+.assistant-turn:last-child > footer {
+  position: static;
+}
+
+.assistant-turn:not(:has(> [data-part])) {
+  display: none;
+}
+
+.assistant-turn > [data-part] + [data-part] {
+  margin-block-start: calc(var(--spacing) * 2);
+}
+
+.assistant-turn > [data-part="activity"] + [data-part="activity"] {
+  margin-block-start: var(--turn-detail-gap);
+}
+
+.assistant-turn > [data-part="activity"] + [data-part="text"],
+.assistant-turn > [data-part="text"] + [data-part="activity"] {
+  margin-block-start: calc(var(--text-sm) * 0.75);
+}
