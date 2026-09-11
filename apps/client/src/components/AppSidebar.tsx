@@ -1,0 +1,106 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useAppShellMobile } from '@astryxdesign/core/AppShell'
+import { SideNav, SideNavItem } from '@astryxdesign/core/SideNav'
+import { ContextMenu } from '@astryxdesign/core/ContextMenu'
+import { CommandPalette, CommandPaletteInput, useCommandPaletteContext } from '@astryxdesign/core/CommandPalette'
+import { createStaticSource } from '@astryxdesign/core/Typeahead'
+import { Badge } from '@astryxdesign/core/Badge'
+import { useLocation, useNavigate } from 'react-router'
+import { Bot, Boxes, ChevronDown, ChevronRight, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
+import { useManagerStore } from '@/stores/manager'
+import { getSettingsDialogStore } from '@/stores/settings-dialog'
+import { desktop } from '@/services/native'
+import { instanceStatus, InstanceStatusBadge } from './InstanceControls'
+import mark from '@/assets/chatgpt-mark.png'
+import type { EditorOptions } from './ProfileEditor'
+
+const links = [
+  { id: '/assistant', label: '助手', icon: Bot },
+  { id: '/instances', label: '实例', icon: Boxes },
+]
+
+function CommandSearchInput() {
+  const palette = useCommandPaletteContext()
+  const first = palette?.selectableItems[0]?.value
+  const highlight = palette?.setHighlightedIndex
+  const query = palette?.search
+  useEffect(() => {
+    if (first && !palette?.isBusy) highlight?.(0)
+  }, [first, query, highlight, palette?.isBusy])
+  return <CommandPaletteInput placeholder="搜索实例或命令…" label="搜索实例或命令" />
+}
+
+export function SearchCommands({ close }: { close: () => void }) {
+  const manager = useManagerStore()
+  const navigate = useNavigate()
+  const profiles = manager.config?.profiles
+  const source = useMemo(() => createStaticSource([
+    ...[...links, { id: '/settings', label: '设置' }].map(item => ({
+      id: item.id, label: item.label, auxiliaryData: { group: '导航', keywords: [item.id] } })),
+    ...(profiles ?? []).map(p => ({ id: '/instances/' + encodeURIComponent(p.id), label: p.name,
+      auxiliaryData: { group: 'ChatGPT', keywords: ['ChatGPT', p.note, p.id] } })),
+  ], { keywords: item => item.auxiliaryData.keywords }), [profiles])
+  return <CommandPalette isOpen label="搜索实例或命令" searchSource={source}
+    input={<CommandSearchInput />}
+    emptySearchText="没有匹配的实例或命令" onOpenChange={open => { if (!open) close() }}
+    onValueChange={id => {
+      close()
+      if (id === '/settings') getSettingsDialogStore().show()
+      else void navigate(id)
+    }} />
+}
+
+export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, search, edit }: {
+  collapsed: boolean; setCollapsed: (value: boolean) => void; closeDrawer: () => void
+  search: () => void; edit: (options: EditorOptions) => void
+}) {
+  const manager = useManagerStore()
+  const { pathname } = useLocation()
+  const { isMobile } = useAppShellMobile()
+  const navigate = useNavigate()
+  const [groupOpen, setGroupOpen] = useState(true)
+  const settings = <SideNavItem label="设置" icon={<Settings size={17} />} onClick={() => {
+    closeDrawer(); getSettingsDialogStore().show()
+  }} />
+  const navigation = <SideNav aria-label="工作空间导航"
+    collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
+    footer={settings} topContent={<>
+      <SideNavItem label="搜索实例或命令" aria-label="搜索实例或命令" icon={<Search size={17} />} endContent={<kbd>Ctrl K</kbd>} onClick={search} />
+      <SideNavItem label="新增实例" icon={<Plus size={17} />} isDisabled={!desktop || !manager.config} onClick={() => edit({})} />
+      {links.map(({ id, label, icon: Icon }) => <SideNavItem key={id} label={label} aria-label={label} href={'#' + id}
+        isSelected={id === pathname} icon={<Icon size={17} />} onClick={closeDrawer}
+        endContent={id === '/instances' ? <Badge variant="neutral" label={String(manager.profiles.length)} /> : undefined} />)}
+    </>}>
+    {manager.loading && !manager.config && <span className="sr-only" role="status">正在读取实例…</span>}
+    {!!manager.profiles.length && <>
+      {!collapsed && <SideNavItem label="ChatGPT" aria-expanded={groupOpen} onClick={() => setGroupOpen(!groupOpen)}
+        endContent={groupOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />} />}
+      {(collapsed || groupOpen) && manager.profiles.map(profile => {
+        const { id } = profile
+        const path = '/instances/' + encodeURIComponent(id)
+        const focus = manager.canFocus(id)
+        const canStart = ['stopped', 'error'].includes(manager.runtime(id)?.state ?? '')
+        return <ContextMenu key={id} label={profile.name + '操作'} items={[
+          { label: focus ? '定位窗口' : '启动实例', icon: focus ? <Crosshair size={16} /> : <Play size={16} />,
+            isDisabled: (!focus && !canStart) || !!manager.busy[id] || !!manager.monitorError,
+            onClick: () => void manager.action(id, focus ? 'focus' : 'start') },
+          { label: '查看详情', icon: <Info size={16} />, onClick: () => { closeDrawer(); void navigate(path) } },
+          { type: 'divider' },
+          { label: '编辑配置', icon: <Pencil size={16} />, isDisabled: !!(manager.busy[id] || manager.busy.saveProfile), onClick: () => edit({ profile }) },
+          { label: '打开资料目录', icon: <FolderOpen size={16} />, isDisabled: !!manager.busy.folder, onClick: () => void manager.openFolder('profile', id) },
+        ]}>
+          <SideNavItem label={profile.name} aria-label={profile.name} href={'#' + path} onClick={closeDrawer}
+            isSelected={pathname === path} icon={<span aria-hidden="true" className="block size-4 bg-current" style={{
+              color: profile.source === 'default' ? undefined : profile.color, mask: 'url(' + mark + ') center / contain no-repeat',
+            }} />} endContent={<InstanceStatusBadge {...instanceStatus(manager, id)} />} />
+        </ContextMenu>
+      })}
+    </>}
+  </SideNav>
+  if (isMobile) return navigation
+  return <div className="relative h-full">
+    {navigation}
+    <button type="button" tabIndex={-1} aria-label="切换侧栏宽度" title="展开或折叠侧栏"
+      className="sidebar-rail" onClick={() => setCollapsed(!collapsed)} />
+  </div>
+}

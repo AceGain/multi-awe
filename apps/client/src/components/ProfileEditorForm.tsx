@@ -7,7 +7,9 @@ import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { FolderOpen } from 'lucide-react'
-import { ProfileInputSchema, type ProfileInput, type ProxyConfig, type Request } from '@multi-awe/shared'
+import { ProfileInputSchema, type ProfileInput, type Request } from '@multi-awe/shared'
+import { fieldError } from '@/lib/field-error'
+import ProxyFields from './ProxyFields'
 import { native } from '@/services/native'
 
 type EditorSource = ProfileInput['source'] | 'migration'
@@ -21,55 +23,6 @@ export type ProfileEditorProps = {
   save: (value: ProfileInput, launch: boolean) => Promise<void>
   importProfile: (request: ImportRequest, launch: boolean) => Promise<void>
   browseRoot: () => Promise<string | null>
-}
-
-function fieldError(errors: readonly (string | { message?: string } | undefined)[]) {
-  const messages = errors.map(error => typeof error === 'string' ? error : error?.message).filter(Boolean)
-  return messages.length ? { type: 'error' as const, message: [...new Set(messages)].join('；') } : undefined
-}
-
-function ProxyEditor({ value, onChange, status }: {
-  value: ProxyConfig
-  onChange: (value: ProxyConfig) => void
-  status: ReturnType<typeof fieldError>
-}) {
-  const [checking, setChecking] = useState(false)
-  const [result, setResult] = useState('')
-  function update(next: ProxyConfig) {
-    setResult('')
-    onChange(next)
-  }
-  async function checkProxy() {
-    setChecking(true)
-    try {
-      const data = await native<{ message: string; address: string | null }>({ action: 'checkProxy', proxy: value })
-      setResult(data.address ? data.address + ' · ' + data.message : data.message)
-    } catch (reason) {
-      setResult(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setChecking(false)
-    }
-  }
-  return (
-    <Field label="网络代理" inputID="proxy" isGroupLabel
-      labelTooltip="启动时应用到桌面网络和 Codex。代理变更下次启动生效。">
-      <div className="flex flex-col items-start gap-2">
-        <SegmentedControl id="proxy" label="网络代理" value={value.mode}
-          onChange={mode => update({ ...value, mode: mode as ProxyConfig['mode'] })}>
-          <SegmentedControlItem value="system" label="跟随系统" />
-          <SegmentedControlItem value="manual" label="手动指定" />
-          <SegmentedControlItem value="direct" label="直连" />
-        </SegmentedControl>
-        {value.mode === 'manual' && (
-          <TextInput id="proxy-url" label="HTTP 代理地址" isLabelHidden width="100%"
-            placeholder="http://127.0.0.1:7890" value={value.url} status={status}
-            onChange={url => update({ ...value, url })} />
-        )}
-        <Button size="sm" label={checking ? '检查中…' : '检查代理'} isDisabled={checking} onClick={checkProxy} />
-        {result && <p role="status">{result}</p>}
-      </div>
-    </Field>
-  )
 }
 
 export default function ProfileEditorForm({ defaults, editing, saving, defaultRoot, close, save, importProfile, browseRoot }: ProfileEditorProps) {
@@ -241,7 +194,7 @@ export default function ProfileEditorForm({ defaults, editing, saving, defaultRo
                 </div>
               )}</form.Field>
               <form.Field name="proxy">{field => (
-                <ProxyEditor value={field.state.value} onChange={field.handleChange} status={fieldError(field.state.meta.errors)} />
+                <ProxyFields value={field.state.value} onChange={field.handleChange} status={fieldError(field.state.meta.errors)} />
               )}</form.Field>
             </>
           )}
