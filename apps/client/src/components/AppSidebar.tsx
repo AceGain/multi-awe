@@ -1,47 +1,36 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useAppShellMobile } from '@astryxdesign/core/AppShell'
 import { SideNav, SideNavItem } from '@astryxdesign/core/SideNav'
 import { ContextMenu } from '@astryxdesign/core/ContextMenu'
-import { CommandPalette, CommandPaletteInput, useCommandPaletteContext } from '@astryxdesign/core/CommandPalette'
-import { createStaticSource } from '@astryxdesign/core/Typeahead'
+import { CommandPalette } from '@astryxdesign/core/CommandPalette'
+import CommandSearchInput from './CommandSearchInput'
+import { createCommandSource } from '@/lib/command-search'
 import { Badge } from '@astryxdesign/core/Badge'
-import { useLocation, useNavigate } from 'react-router'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { matchPath, useLocation, useMatch, useNavigate } from 'react-router'
 import { Bot, Boxes, ChevronDown, ChevronRight, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
 import { useManagerStore } from '@/stores/manager'
 import { getSettingsDialogStore } from '@/stores/settings-dialog'
 import { desktop } from '@/services/native'
 import { instanceStatus, InstanceStatusBadge } from './InstanceControls'
 import mark from '@/assets/chatgpt-mark.png'
-import type { EditorOptions } from './ProfileEditor'
 
 const links = [
   { id: '/assistant', label: '助手', icon: Bot },
   { id: '/instances', label: '实例', icon: Boxes },
 ]
 
-function CommandSearchInput() {
-  const palette = useCommandPaletteContext()
-  const first = palette?.selectableItems[0]?.value
-  const highlight = palette?.setHighlightedIndex
-  const query = palette?.search
-  useEffect(() => {
-    if (first && !palette?.isBusy) highlight?.(0)
-  }, [first, query, highlight, palette?.isBusy])
-  return <CommandPaletteInput placeholder="搜索实例或命令…" label="搜索实例或命令" />
-}
-
 export function SearchCommands({ close }: { close: () => void }) {
   const manager = useManagerStore()
   const navigate = useNavigate()
-  const profiles = manager.config?.profiles
-  const source = useMemo(() => createStaticSource([
+  const source = useMemo(() => createCommandSource([
     ...[...links, { id: '/settings', label: '设置' }].map(item => ({
       id: item.id, label: item.label, auxiliaryData: { group: '导航', keywords: [item.id] } })),
-    ...(profiles ?? []).map(p => ({ id: '/instances/' + encodeURIComponent(p.id), label: p.name,
+    ...manager.profiles.map(p => ({ id: '/instances/' + encodeURIComponent(p.id), label: p.name,
       auxiliaryData: { group: 'ChatGPT', keywords: ['ChatGPT', p.note, p.id] } })),
-  ], { keywords: item => item.auxiliaryData.keywords }), [profiles])
-  return <CommandPalette isOpen label="搜索实例或命令" searchSource={source}
-    input={<CommandSearchInput />}
+  ], { keywords: item => item.auxiliaryData.keywords }), [manager, manager.config?.profiles, manager.pendingOrder])
+  return <CommandPalette isOpen label="搜索实例或命令" aria-description="搜索实例名称、备注或页面，使用方向键选择并按 Enter 打开。" searchSource={source}
+    input={<CommandSearchInput placeholder="搜索实例或命令…" label="搜索实例或命令" />}
     emptySearchText="没有匹配的实例或命令" onOpenChange={open => { if (!open) close() }}
     onValueChange={id => {
       close()
@@ -50,33 +39,43 @@ export function SearchCommands({ close }: { close: () => void }) {
     }} />
 }
 
-export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, search, edit }: {
+export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, commandOpen, createOpen, settingsOpen, search, edit }: {
   collapsed: boolean; setCollapsed: (value: boolean) => void; closeDrawer: () => void
-  search: () => void; edit: (options: EditorOptions) => void
+  commandOpen: boolean; createOpen: boolean; settingsOpen: boolean
+  search: () => void; edit: (id?: string) => void
 }) {
   const manager = useManagerStore()
   const { pathname } = useLocation()
+  const detail = useMatch('/instances/:id')
   const { isMobile } = useAppShellMobile()
   const navigate = useNavigate()
   const [groupOpen, setGroupOpen] = useState(true)
-  const settings = <SideNavItem label="设置" icon={<Settings size={17} />} onClick={() => {
+  const settings = <SideNavItem label="设置" aria-haspopup="dialog" aria-expanded={settingsOpen}
+    isSelected={settingsOpen} icon={<Settings size={17} />} onClick={() => {
     closeDrawer(); getSettingsDialogStore().show()
   }} />
   const navigation = <SideNav aria-label="工作空间导航"
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
     footer={settings} topContent={<>
-      <SideNavItem label="搜索实例或命令" aria-label="搜索实例或命令" icon={<Search size={17} />} endContent={<kbd>Ctrl K</kbd>} onClick={search} />
-      <SideNavItem label="新增实例" icon={<Plus size={17} />} isDisabled={!desktop || !manager.config} onClick={() => edit({})} />
+      <SideNavItem label="搜索实例或命令" aria-label="搜索实例或命令" aria-haspopup="dialog" aria-expanded={commandOpen}
+        icon={<Search size={17} />} endContent={<kbd>Ctrl K</kbd>} onClick={search} />
+      <SideNavItem label="新增实例" aria-haspopup="dialog" aria-expanded={createOpen}
+        icon={<Plus size={17} />} isDisabled={!desktop || !manager.config} onClick={() => edit()} />
       {links.map(({ id, label, icon: Icon }) => <SideNavItem key={id} label={label} aria-label={label} href={'#' + id}
-        isSelected={id === pathname} icon={<Icon size={17} />} onClick={closeDrawer}
+        isSelected={!!matchPath(id, pathname)} icon={<Icon size={17} />} onClick={closeDrawer}
+        aria-description={id === '/instances' ? manager.profiles.length + ' 个实例' : undefined}
         endContent={id === '/instances' ? <Badge variant="neutral" label={String(manager.profiles.length)} /> : undefined} />)}
     </>}>
-    {manager.loading && !manager.config && <span className="sr-only" role="status">正在读取实例…</span>}
+    {manager.loading && !manager.config && <div role="status" className="grid gap-2 px-3 py-2">
+      <span className="sr-only">正在读取实例…</span>
+      <Skeleton width="80%" height={16} /><Skeleton width="65%" height={16} />
+    </div>}
     {!!manager.profiles.length && <>
       {!collapsed && <SideNavItem label="ChatGPT" aria-expanded={groupOpen} onClick={() => setGroupOpen(!groupOpen)}
         endContent={groupOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />} />}
       {(collapsed || groupOpen) && manager.profiles.map(profile => {
         const { id } = profile
+        const status = instanceStatus(manager, id)
         const path = '/instances/' + encodeURIComponent(id)
         const focus = manager.canFocus(id)
         const canStart = ['stopped', 'error'].includes(manager.runtime(id)?.state ?? '')
@@ -86,13 +85,13 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, searc
             onClick: () => void manager.action(id, focus ? 'focus' : 'start') },
           { label: '查看详情', icon: <Info size={16} />, onClick: () => { closeDrawer(); void navigate(path) } },
           { type: 'divider' },
-          { label: '编辑配置', icon: <Pencil size={16} />, isDisabled: !!(manager.busy[id] || manager.busy.saveProfile), onClick: () => edit({ profile }) },
+          { label: '编辑配置', icon: <Pencil size={16} />, isDisabled: !!(manager.busy[id] || manager.busy.saveProfile), onClick: () => edit(id) },
           { label: '打开资料目录', icon: <FolderOpen size={16} />, isDisabled: !!manager.busy.folder, onClick: () => void manager.openFolder('profile', id) },
         ]}>
-          <SideNavItem label={profile.name} aria-label={profile.name} href={'#' + path} onClick={closeDrawer}
-            isSelected={pathname === path} icon={<span aria-hidden="true" className="block size-4 bg-current" style={{
+          <SideNavItem label={profile.name} aria-label={profile.name} aria-description={status.label} href={'#' + path} onClick={closeDrawer}
+            isSelected={detail?.params.id === id} icon={<span aria-hidden="true" className="block size-4 bg-current" style={{
               color: profile.source === 'default' ? undefined : profile.color, mask: 'url(' + mark + ') center / contain no-repeat',
-            }} />} endContent={<InstanceStatusBadge {...instanceStatus(manager, id)} />} />
+            }} />} endContent={<InstanceStatusBadge {...status} />} />
         </ContextMenu>
       })}
     </>}

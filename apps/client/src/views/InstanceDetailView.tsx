@@ -18,7 +18,7 @@ function Detail({ id }: { id: string }) {
   const manager = useManagerStore()
   const navigate = useNavigate()
   const profile = manager.profiles.find(item => item.id === id)
-  const runtime = manager.runtime(id)
+  const runtime = profile && manager.runtime(profile.id)
   const [editing, setEditing] = useState(false)
   const { error, appearanceError, appearanceOwned } = runtime ?? {}
   const external = runtime?.state === 'running' && profile?.source === 'imported' && !appearanceOwned
