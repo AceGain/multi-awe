@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { h } from 'vue'
-import { renderToString } from 'vue/server-renderer'
-import { MarkdownDocument } from '@comark/vue'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { MarkdownDocument } from '@comark/react'
 import { createResponseParser, responseNode } from '../src/components/assistant/assistant-markdown.ts'
 
 const fence = '```'
@@ -77,7 +77,7 @@ test('raw documents, model component names and URL text cannot create active con
   assert.equal(doc.nodes[0][1].language, 'html')
   assert.equal(sourceOf(doc.nodes[0]), page)
   const prose = await parse('Example <button>press</button>.\n\n::assistant-action\n\n[local](/settings) and [docs](https://example.org)\n\n![diagram](https://example.org/diagram.png)')
-  const rendered = await renderToString(h(MarkdownDocument, { value: prose, transformNode: responseNode }))
+  const rendered = renderToStaticMarkup(createElement(MarkdownDocument, { value: prose, transformNode: responseNode }))
   assert.match(rendered, /&lt;button&gt;press&lt;\/button&gt;/)
   assert.match(rendered, /::assistant-action/)
   assert.match(rendered, /<p>diagram<\/p>/)

@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { openWorkspace } from './workspace.mjs'
+
+function installSettingsFixture(options = {}) {
+  const profile = options.saved && {
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'openai/gpt-5', provider: 'openai',
+    modelId: 'gpt-5', createdAt: 10, temperature: 0.3, timeoutMs: 1500,
+  }
+  let profiles = profile ? [profile] : []
+  let workspace = { directory: null, defaultDirectory: 'C:/fixture/assistant' }
+  let tavilyKey = null
+  let secret = profile ? 'fixture-existing' : null
+  let model = profile ? { model: 'openai/gpt-5', configured: true, profileId: profile.id, provider: 'openai' } : { model: '', configured: false }
+  const calls = window.settingsCalls = []
+  const root = 'http://127.0.0.1:43102'
+  const fetch = window.fetch.bind(window)
+  window.fetch = async (input, init) => {
+    const url = String(input)
+    if (!url.startsWith(root + '/api/assistant')) return fetch(input, init)
+    const path = new URL(url).pathname
+    const body = init?.body ? JSON.parse(init.body) : {}
+    calls.push({ path, body })
+    if (path.endsWith('/models')) return Response.json({ models: [{ id: 'gpt-5', label: '模型甲' }, { id: 'gpt-6', label: '模型乙' }] })
+    if (path.endsWith('/test')) return Response.json({ ok: true })
+    if (path.endsWith('/tavily')) return Response.json({ configured: !!tavilyKey })
+    if (init?.method === 'POST') model = { ...body, providerId: body.provider, modelId: body.model, model: body.provider + '/' + body.model, configured: true }
+    return Response.json(model)
+  }
+  // Both scripts run at document creation. Handle either initialization order.
+  function decorate(internals) {
+    if (!internals) return internals
+    const invoke = internals.invoke.bind(internals)
+    internals.invoke = async (cmd, args) => {
+      calls.push({ cmd, args })
+      if (cmd === 'assistant_endpoint') return { url: root, token: 'fixture-token' }
+      if (cmd === 'assistant_conversation_load') return { snapshot: null, revision: 0 }
+      if (cmd === 'assistant_conversation_save') return (args.revision ?? 0) + 1
+      if (cmd === 'assistant_profiles_list') return { profiles, activeProfileId: profiles[0]?.id ?? null }
+      if (cmd === 'assistant_profile_save') {
+        const { apiKey, ...stored } = args.input
+        if (apiKey !== undefined) secret = apiKey
+        profiles = [stored]
+        return stored
+      }
+      if (cmd === 'assistant_secret_get') return secret
+      if (cmd === 'assistant_tavily_key') {
+        if (args.secret !== undefined) tavilyKey = args.secret
+        return tavilyKey
+      }
+      if (cmd === 'assistant_workspace_settings') return workspace
+      if (cmd === 'assistant_workspace_save') {
+        if (args.directory === 'C:/restricted') throw { message: '此位置不能用作助手目录。' }
+        workspace = { ...workspace, directory: args.directory }
+        return workspace
+      }
+      if (cmd === 'engine_request') {
+        if (args.request.action === 'bootstrap' && options.corrupt) throw { code: 'CONFIG_CORRUPT', message: '配置损坏', backupAvailable: true }
+        if (args.request.action === 'saveSettings' && options.failSettingsOnce) {
+          options.failSettingsOnce = false
+          throw { code: 'SAVE_FAILED', message: '设置保存失败，请重试。' }
+        }
+        if (args.request.action === 'restore') {
+          options.corrupt = false
+          return invoke(cmd, { request: { action: 'bootstrap' } })
+        }
+      }
+      return invoke(cmd, args)
+    }
+    return internals
+  }
+  let internals = decorate(window.__TAURI_INTERNALS__)
+  Object.defineProperty(window, '__TAURI_INTERNALS__', {
+    configurable: true, get: () => internals, set: next => { internals = decorate(next) },
+  })
+}
+
+async function openSection(t, section, fixture = {}) {
+  const page = await openWorkspace(t, { initialize: installSettingsFixture, fixture })
+  if (fixture.corrupt) await page.getByRole('alertdialog').getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const settings = page.getByRole('dialog').first()
+  await settings.getByRole('button', { name: section, exact: true }).click()
+  return { page, settings: settings.getByRole('region', { name: section, exact: true }) }
+}
+
+test('settings validate root and proxy, check the proxy, and save native defaults', async t => {
+  const { page, settings } = await openSection(t, '常规', { failSettingsOnce: true })
+  await settings.getByLabel('默认资料根目录', { exact: true }).fill('')
+  await settings.getByRole('radio', { name: '手动指定' }).click()
+  await settings.getByLabel('HTTP 代理地址').fill('not a proxy')
+  await settings.getByRole('button', { name: '保存设置' }).click()
+  await settings.getByText('请选择默认资料位置', { exact: true }).waitFor()
+  await settings.getByText(/^手动代理须为/).waitFor()
+  assert.equal(await page.evaluate(() => window.testRequests.some(request => request.action === 'saveSettings')), false)
+  await settings.getByRole('button', { name: '选择默认资料目录' }).click()
+  await settings.getByLabel('HTTP 代理地址').fill('http://127.0.0.1:7890')
+  await settings.getByRole('button', { name: '检查代理' }).click()
+  await settings.getByText('http://127.0.0.1:7890 · 代理可用').waitFor()
+  await settings.getByRole('radio', { name: '退出管理器' }).click()
+  await settings.getByRole('button', { name: '保存设置' }).click()
+  await settings.getByText('设置保存失败，请重试。', { exact: true }).waitFor()
+  await settings.getByRole('button', { name: '保存设置' }).click()
+  await page.waitForFunction(() => window.testRequests.some(request => request.action === 'saveSettings'))
+  const value = await page.evaluate(() => window.testRequests.find(request => request.action === 'saveSettings').settings)
+  assert.deepEqual(value, {
+    defaultRoot: 'C:/fixture/chosen', defaultProxy: { mode: 'manual', url: 'http://127.0.0.1:7890' }, closeBehavior: 'exit', theme: 'auto',
+  })
+})
+
+test('a corrupt native configuration can be restored from its backup in settings', async t => {
+  const { page, settings } = await openSection(t, '常规', { corrupt: true })
+  await settings.getByText('配置读取失败').waitFor()
+  await settings.getByRole('button', { name: '从备份恢复，保留原文件' }).click()
+  await settings.getByLabel('默认资料根目录', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => window.settingsCalls.filter(call => call.args?.request?.action === 'restore').length), 1)
+})
+
+test('assistant directory preserves rejected input, supports browsing and restoring the default', async t => {
+  const { settings } = await openSection(t, '助手')
+  await settings.getByRole('button', { name: '编辑助手目录' }).click()
+  const input = settings.getByRole('textbox', { name: '助手目录', exact: true })
+  await input.fill('C:/restricted')
+  await settings.getByRole('button', { name: '保存目录' }).click()
+  await settings.getByText('此位置不能用作助手目录。').waitFor()
+  assert.equal(await input.inputValue(), 'C:/restricted')
+  await settings.getByRole('button', { name: '选择助手目录' }).click()
+  await settings.getByRole('button', { name: '保存目录' }).click()
+  await settings.getByText('助手目录已保存，重启 MultiAWE 后生效。').waitFor()
+  await settings.getByRole('button', { name: '编辑助手目录' }).click()
+  assert.equal(await input.inputValue(), 'C:/fixture/chosen')
+  await settings.getByRole('button', { name: '恢复默认' }).click()
+  await settings.getByText('C:/fixture/assistant', { exact: true }).waitFor()
+})
+
+test('assistant provider validates, searches the catalog, tests and enables a model, and manages its search key', async t => {
+  const { page, settings } = await openSection(t, '助手')
+  await settings.getByRole('button', { name: '配置AI 供应商' }).click()
+  await settings.getByRole('button', { name: '测试连接' }).click()
+  await settings.getByText('请填写由字母、数字和连字符组成的供应商名称。').waitFor()
+  await settings.getByText('请输入供应商提供的模型 ID。').waitFor()
+  await settings.getByRole('textbox', { name: '供应商名称' }).fill('OpenAI')
+  await settings.getByLabel('API 密钥', { exact: true }).fill(' fixture-key ')
+  await settings.getByRole('button', { name: /获取模型|刷新模型|正在获取/ }).click()
+  const picker = page.getByRole('dialog', { name: '选择默认模型' })
+  await picker.getByLabel('搜索模型').fill('gpt-6')
+  await picker.getByRole('option', { name: /模型乙/ }).click()
+  await settings.getByRole('button', { name: '测试连接' }).click()
+  await settings.getByText('连接验证通过').waitFor()
+  const payload = await page.evaluate(() => window.settingsCalls.find(call => call.path?.endsWith('/test')).body)
+  assert.deepEqual([payload.provider, payload.model, payload.apiKey], ['openai', 'gpt-6', 'fixture-key'])
+  await settings.getByRole('button', { name: '保存并启用' }).click()
+  await settings.getByText('openai/gpt-6', { exact: true }).waitFor()
+  await settings.getByRole('button', { name: '编辑网页搜索' }).click()
+  const searchKey = settings.getByLabel('Tavily API 密钥', { exact: true })
+  await searchKey.fill(' search-fixture ')
+  await settings.getByRole('button', { name: '保存密钥' }).click()
+  await settings.getByText('已配置 Tavily API 密钥').waitFor()
+  await settings.getByRole('button', { name: '编辑网页搜索' }).click()
+  assert.equal(await searchKey.inputValue(), '')
+  await settings.getByRole('button', { name: '清除已保存密钥' }).click()
+  await settings.getByText('尚未配置 Tavily API 密钥').waitFor()
+})
+
+test('saved provider credentials stay on their endpoint and legacy parameters remain editable', async t => {
+  const { page, settings } = await openSection(t, '助手', { saved: true })
+  await settings.getByRole('button', { name: '编辑AI 供应商' }).click()
+  await settings.getByText('已有兼容参数').waitFor()
+  await settings.getByRole('button', { name: '高级设置' }).click()
+  assert.equal(await settings.getByLabel('请求超时（秒）').inputValue(), '1.5')
+  await settings.getByRole('button', { name: '测试连接' }).click()
+  await settings.getByText('连接验证通过').waitFor()
+  await settings.getByRole('button', { name: '清除兼容参数' }).click()
+  await settings.getByLabel('API 地址', { exact: true }).fill('https://example.test/v1/')
+  await settings.getByRole('button', { name: '测试连接' }).click()
+  await settings.getByText('连接验证通过').waitFor()
+  const requests = await page.evaluate(() => window.settingsCalls.filter(call => call.path?.endsWith('/test')).map(call => call.body))
+  assert.deepEqual(requests.map(value => [value.apiKey, value.temperature, value.timeoutMs]), [
+    ['fixture-existing', 0.3, 1500], [undefined, undefined, 1500],
+  ])
+  await settings.getByRole('button', { name: '保存并启用' }).click()
+  await page.waitForFunction(() => window.settingsCalls.some(call => call.cmd === 'assistant_profile_save'))
+  assert.equal(await page.evaluate(() => window.settingsCalls.find(call => call.cmd === 'assistant_profile_save').args.input.apiKey), '')
+})

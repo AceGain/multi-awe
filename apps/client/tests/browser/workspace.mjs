@@ -65,7 +65,7 @@ function installDesktop(options) {
         return args.handler
       }
       if (command === 'plugin:app|version') return '1.5.0'
-      if (command === 'startup_arguments') return []
+      if (command === 'startup_arguments') return options.startupArguments ?? []
       if (command !== 'engine_request') return null
       const request = args.request
       window.testRequests.push(structuredClone(request))
@@ -134,16 +134,16 @@ function installDesktop(options) {
       }
     },
   }
-  window.testRuntime = (updates) => {
-    const handler = callbacks.get(events.get('runtime-updated'))
-    handler({ event: 'runtime-updated', id: 1, payload: { ...snapshot(), ...updates } })
-  }
+  window.emitDesktopEvent = (event, payload) => callbacks.get(events.get(event))?.({ event, id: 1, payload })
+  window.testRuntime = updates => window.emitDesktopEvent('runtime-updated', { ...snapshot(), ...updates })
 }
 
 export async function openWorkspace(t, options = {}) {
   const context = await browser.newContext({ viewport: options.viewport ?? { width: 1100, height: 760 } })
   t.after(() => context.close())
-  if (options.desktop !== false) await context.addInitScript(installDesktop, options)
+  const { initialize, fixture, ...desktopOptions } = options
+  if (options.desktop !== false) await context.addInitScript(installDesktop, desktopOptions)
+  if (initialize) await context.addInitScript(initialize, fixture)
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))

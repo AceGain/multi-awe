@@ -6,17 +6,17 @@
 
 ```mermaid
 flowchart LR
-  Vue[Vue 助手页与 shadcn-vue 操作卡] -->|会话消息流| Mastra[本机 Mastra AgentController]
+  React[React 助手页与 Astryx 操作卡] -->|会话消息流| Mastra[本机 Mastra AgentController]
   Mastra -->|模型请求| Model[配置的模型服务]
-  Mastra -->|客户端工具调用| Vue
-  Vue -->|本机工具审批| Mastra
+  Mastra -->|客户端工具调用| React
+  React -->|本机工具审批| Mastra
   Mastra -->|本机文件与命令| Windows[Windows 用户会话]
-  Vue -->|类型化 IPC| Rust[现有 Tauri 命令与 Rust 引擎]
+  React -->|类型化 IPC| Rust[现有 Tauri 命令与 Rust 引擎]
 ```
 
-`apps/agent` 是独立的 TypeScript workspace。每个助手对话通过本机 `/api/assistant/turn` 连接 Mastra `AgentController`。Vue 接收逐行 JSON 消息，桌面操作完成后将结果提交给暂停的工具调用。旧 `/api/chat` 接口继续提供 AI SDK 消息流。桌面应用管理本机服务的生命周期，使用回环地址和每次启动生成的凭据连接服务。现有 Rust 引擎继续处理实例、迁移、监控和 Windows 操作，桌面层只补进程装配和少量入口。
+`apps/agent` 是独立的 TypeScript workspace。每个助手对话通过本机 `/api/assistant/turn` 连接 Mastra `AgentController`。React 助手页接收逐行 JSON 消息，桌面操作完成后将结果提交给暂停的工具调用。旧 `/api/chat` 接口继续提供 AI SDK 消息流。桌面应用管理本机服务的生命周期，使用回环地址和每次启动生成的凭据连接服务。现有 Rust 引擎继续处理实例、迁移、监控和 Windows 操作，桌面层只补进程装配和少量入口。
 
-MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和呈现确认。模型使用五个桌面工具提交操作。每个工具有自己的 `action` 枚举，可选字段与 `action` 同层。助手按所选动作校验这些字段，再交给客户端的审批和操作卡。Vue 复用现有业务校验并筛选给模型的结果。[Mastra AgentController](https://mastra.ai/docs/harness/agent-controller) · [shadcn-vue 聊天示例](https://www.shadcn-vue.com/docs/ai-elements/chat)
+MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和呈现确认。模型使用五个桌面工具提交操作。每个工具有自己的 `action` 枚举，可选字段与 `action` 同层。助手按所选动作校验这些字段，再交给客户端的审批和操作卡。客户端复用现有业务校验并筛选给模型的结果。[Mastra AgentController](https://mastra.ai/docs/harness/agent-controller)
 
 | 模型工具 | 操作范围 |
 | --- | --- |
@@ -64,7 +64,7 @@ MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和�
 
 1. 本机助手发送文本增量和桌面工具请求。查询工具使用现有桌面 IPC。需要审批时，输入栏显示「拒绝」和「允许一次」，可以展开详情核对参数。需要填写参数的表单和执行结果显示在原消息中。
 2. 新对话默认请求审批。所有工具的每次调用都使用发送消息时选择的权限，审批规则见下文。三种模式都保留必要的参数输入和 Windows 授权。
-3. Vue 使用现有表单校验，按目标实例和工具调用绑定一次提交。执行前重新识别目标和配置。取消返回明确结果，失败保留可重试的卡片，重复提交只执行一次。
+3. 客户端使用现有表单校验，按目标实例和工具调用绑定一次提交。执行前重新识别目标和配置。取消返回明确结果，失败保留可重试的卡片，重复提交只执行一次。
 4. 迁移密码、模型密钥及本机敏感路径走各自的受控输入链路。模型侧只收到完成任务所需的字段。选择或确认发生在对话卡内，业务结果通过 Mastra 工具续接回到对话。
 5. Rust 保存结果后更新现有配置和运行状态。启动已提交和主进程已发现用各自的状态表达。助手页在配置加载失败时仍可使用。
 

@@ -7,11 +7,9 @@
 ## 模块
 
 ```text
-apps/client/                         Vue、TypeScript、Vite、shadcn-vue
-  src/stores/profiles.ts              配置展示缓存
-  src/stores/runtime.ts               运行状态展示缓存
+apps/client/                         React、TypeScript、Vite、Astryx
   src/stores/preferences.ts           界面偏好
-  src/stores/manager.ts               界面请求与结果协调
+  src/stores/manager.ts               实例配置、运行快照及界面请求协调
   src/services/native.ts              类型化 IPC 入口
 
 apps/desktop/src-tauri/               Tauri 桌面薄壳
