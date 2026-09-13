@@ -1,6 +1,9 @@
 use super::ffi::*;
-use crate::{error::Result, models::Installation};
-use std::path::PathBuf;
+use crate::{
+    error::Result,
+    models::{ANTIGRAVITY, CHATGPT, Installation},
+};
+use std::path::{Path, PathBuf};
 use windows_sys::Win32::{
     Foundation::INVALID_HANDLE_VALUE,
     Storage::FileSystem::{
@@ -9,6 +12,113 @@ use windows_sys::Win32::{
 };
 
 pub(crate) const FAMILY: &str = "OpenAI.Codex_2p2nqsd0c76g0";
+pub(crate) const ANTIGRAVITY_EXE: &str = "Antigravity.exe";
+pub(crate) const CHATGPT_EXE: &str = "ChatGPT.exe";
+
+pub fn for_app(app: &str) -> Option<Installation> {
+    match app {
+        CHATGPT => detect(),
+        ANTIGRAVITY => detect_antigravity(),
+        _ => None,
+    }
+}
+
+pub(crate) fn executable_name(app: &str) -> &'static str {
+    if app == ANTIGRAVITY {
+        ANTIGRAVITY_EXE
+    } else {
+        CHATGPT_EXE
+    }
+}
+
+pub(crate) fn is_app_executable(name: &str) -> bool {
+    [CHATGPT_EXE, ANTIGRAVITY_EXE]
+        .iter()
+        .any(|app| name.eq_ignore_ascii_case(app))
+}
+
+fn detect_antigravity() -> Option<Installation> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    let app_paths = r"Software\Microsoft\Windows\CurrentVersion\App Paths\Antigravity.exe";
+    let registered = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .filter_map(|key| {
+            super::paths::registry_string(key, app_paths, "")
+                .map(|value| PathBuf::from(value.to_string_lossy().trim_matches('"')))
+        });
+    let standard = [
+        ("LOCALAPPDATA", "Programs/antigravity"),
+        ("ProgramFiles", "Antigravity"),
+        ("ProgramFiles(x86)", "Antigravity"),
+    ]
+    .into_iter()
+    .filter_map(|(variable, directory)| {
+        Some(
+            PathBuf::from(std::env::var_os(variable)?)
+                .join(directory)
+                .join(ANTIGRAVITY_EXE),
+        )
+    });
+    registered
+        .chain(standard)
+        .find_map(antigravity_installation)
+}
+
+fn antigravity_installation(exe: PathBuf) -> Option<Installation> {
+    // The standalone desktop app has its own Electron runtime and language server.
+    let resources = exe.parent()?.join("resources");
+    if !exe.is_absolute()
+        || !exe.file_name()?.eq_ignore_ascii_case(ANTIGRAVITY_EXE)
+        || !exe.is_file()
+        || !resources.join("app.asar").is_file()
+        || !resources.join("bin/language_server.exe").is_file()
+    {
+        return None;
+    }
+    Some(Installation {
+        version: file_version(&exe).unwrap_or_else(|| "unknown".into()),
+        path: exe.to_string_lossy().into_owned(),
+        family: String::new(),
+    })
+}
+
+fn file_version(exe: &Path) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+    let exe = wide(exe);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(exe.as_ptr(), std::ptr::null_mut());
+        if size == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u32; (size as usize).div_ceil(4)];
+        if GetFileVersionInfoW(exe.as_ptr(), 0, size, buffer.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let mut info = std::ptr::null_mut();
+        let mut length = 0;
+        if VerQueryValueW(
+            buffer.as_ptr().cast(),
+            wide("\\").as_ptr(),
+            &mut info,
+            &mut length,
+        ) == 0
+            || (length as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+            || info.is_null()
+        {
+            return None;
+        }
+        let info = info.cast::<VS_FIXEDFILEINFO>().read_unaligned();
+        Some(format!(
+            "{}.{}.{}",
+            info.dwProductVersionMS >> 16,
+            info.dwProductVersionMS & 0xffff,
+            info.dwProductVersionLS >> 16
+        ))
+    }
+}
 
 pub(crate) fn chatgpt_alias() -> Result<Option<PathBuf>> {
     // An elevated lifecycle helper must only execute the protected package image.

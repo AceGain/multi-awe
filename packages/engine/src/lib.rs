@@ -63,7 +63,11 @@ pub enum Request {
     #[serde(rename = "applyAppearance")]
     ApplyAppearance { id: String },
     #[serde(rename = "checkProxy")]
-    CheckProxy { proxy: ProxyConfig },
+    CheckProxy {
+        proxy: ProxyConfig,
+        #[ts(optional, type = "ProfileInput['app']")]
+        app: Option<String>,
+    },
     #[serde(rename = "shortcut")]
     Shortcut {
         id: String,
@@ -250,8 +254,8 @@ impl Engine {
                 *save
             )?));
         }
-        if let Request::CheckProxy { proxy } = request {
-            return proxy::check(proxy);
+        if let Request::CheckProxy { proxy, app } = request {
+            return proxy::check_for_app(proxy, app.as_deref().unwrap_or(CHATGPT));
         }
         if matches!(request, Request::Snapshot) {
             return Ok(json!(self.refresh()?));
@@ -287,6 +291,7 @@ impl Engine {
                 scope,
             } => {
                 let profile = profiles::get(&config, id)?;
+                error::require(profile.app == CHATGPT, "此入口仅适用于 ChatGPT 实例。")?;
                 if *scope == migration::ExportScope::Instance {
                     profiles::require_stopped_for_export(self, &config, id)?;
                 }
@@ -340,8 +345,14 @@ impl Engine {
             Request::Restart { id } => profiles::restart(self, &config, id),
             Request::ApplyAppearance { id } => profiles::appearance(self, &config, id),
             Request::Shortcut { id, name, replace } => {
-                profiles::get(&config, id)?;
-                let icon = platform::windows::icon::ensure_shortcut(&self.storage.data)?;
+                let profile = profiles::get(&config, id)?;
+                let icon = if profile.app == ANTIGRAVITY {
+                    platform::windows::installation::for_app(ANTIGRAVITY)
+                        .map(|app| PathBuf::from(app.path))
+                        .unwrap_or_else(|| self.executable.clone())
+                } else {
+                    platform::windows::icon::ensure_shortcut(&self.storage.data)?
+                };
                 let target = platform::windows::shortcut::desktop()?.join(format!("{name}.lnk"));
                 platform::windows::shortcut::create(
                     &target,
@@ -360,7 +371,8 @@ impl Engine {
                     "profile" => {
                         let profile = profiles::get(&config, id.as_deref().unwrap_or_default())?;
                         if profile.source == "default" {
-                            let path = platform::windows::paths::source_profile_directory()?;
+                            let path =
+                                platform::windows::paths::source_profile_directory(&profile.app)?;
                             platform::windows::shortcut::open(&path)?;
                             return Ok(json!({"message":"已打开目录。"}));
                         }
@@ -399,6 +411,7 @@ impl Engine {
                 let root = item.path();
                 if root.join("codex-home").is_dir() && root.join("desktop-data").is_dir() {
                     candidates.push(Candidate {
+                        app: CHATGPT.into(),
                         name: format!(
                             "ChatGPT {}",
                             item.file_name().to_string_lossy().replace("Account-", "")
@@ -408,10 +421,33 @@ impl Engine {
                 }
             }
         }
+        if let Ok(dir) = std::fs::read_dir(&config.settings.default_root) {
+            for item in dir.flatten() {
+                let root = item.path();
+                if root.join("desktop-data").is_dir()
+                    && root.join("home/.gemini/antigravity").is_dir()
+                    && !root.join("codex-home").exists()
+                {
+                    let directory = item.file_name();
+                    let directory = directory.to_string_lossy();
+                    let label: String = if uuid::Uuid::parse_str(&directory).is_ok() {
+                        directory.chars().take(8).collect()
+                    } else {
+                        directory.chars().take(27).collect()
+                    };
+                    candidates.push(Candidate {
+                        app: ANTIGRAVITY.into(),
+                        name: format!("Antigravity {label}"),
+                        root: root.to_string_lossy().into_owned(),
+                    });
+                }
+            }
+        }
         Bootstrap {
             config,
             data_dir: self.storage.data.to_string_lossy().into_owned(),
             installation: platform::windows::installation::detect(),
+            antigravity_installation: platform::windows::installation::for_app(ANTIGRAVITY),
             candidates,
             logs: logging::read(&self.storage.data),
         }

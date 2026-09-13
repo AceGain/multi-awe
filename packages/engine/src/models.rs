@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub const CHATGPT: &str = "chatgpt";
+pub const ANTIGRAVITY: &str = "antigravity";
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, TS)]
 pub struct ProxyConfig {
     #[ts(type = "'system' | 'manual' | 'direct'")]
@@ -11,7 +14,7 @@ pub struct ProxyConfig {
 #[serde(rename_all = "camelCase")]
 pub struct ProfileInput {
     #[serde(default = "default_app")]
-    #[ts(type = "'chatgpt'")]
+    #[ts(type = "'chatgpt' | 'antigravity'")]
     pub app: String,
     pub name: String,
     pub note: String,
@@ -161,6 +164,8 @@ pub struct Installation {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 pub struct Candidate {
+    #[ts(type = "ProfileInput['app']")]
+    pub app: String,
     pub name: String,
     pub root: String,
 }
@@ -178,12 +183,13 @@ pub struct Bootstrap {
     pub config: Config,
     pub data_dir: String,
     pub installation: Option<Installation>,
+    pub antigravity_installation: Option<Installation>,
     pub candidates: Vec<Candidate>,
     pub logs: Vec<LogEntry>,
 }
 
 pub fn default_app() -> String {
-    "chatgpt".into()
+    CHATGPT.into()
 }
 
 pub fn now() -> String {

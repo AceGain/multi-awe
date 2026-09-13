@@ -44,6 +44,10 @@ unsafe extern "system" {
     fn GlobalFree(memory: Handle) -> Handle;
 }
 pub fn resolve(proxy: &ProxyConfig) -> Result<Option<String>> {
+    resolve_for_app(proxy, crate::models::CHATGPT)
+}
+
+pub(crate) fn resolve_for_app(proxy: &ProxyConfig, app: &str) -> Result<Option<String>> {
     validate(proxy)?;
     match proxy.mode.as_str() {
         "direct" => Ok(None),
@@ -71,10 +75,11 @@ pub fn resolve(proxy: &ProxyConfig) -> Result<Option<String>> {
             }
             // Match bypass rules for the remote service without applying them to local IPC.
             if bypass.split(';').any(|s| {
-                matches!(
-                    s.trim().to_lowercase().as_str(),
-                    "*" | "chatgpt.com" | "*.chatgpt.com"
-                )
+                let rule = s.trim();
+                rule == "*"
+                    || app == crate::models::CHATGPT
+                        && (rule.eq_ignore_ascii_case("chatgpt.com")
+                            || rule.eq_ignore_ascii_case("*.chatgpt.com"))
             }) {
                 return Ok(None);
             }
@@ -102,7 +107,15 @@ pub fn resolve(proxy: &ProxyConfig) -> Result<Option<String>> {
     }
 }
 pub fn check(proxy: &ProxyConfig) -> Result<serde_json::Value> {
-    let address = resolve(proxy)?;
+    check_for_app(proxy, crate::models::CHATGPT)
+}
+
+pub(crate) fn check_for_app(proxy: &ProxyConfig, app: &str) -> Result<serde_json::Value> {
+    require(
+        [crate::models::CHATGPT, crate::models::ANTIGRAVITY].contains(&app),
+        "应用类型无效。",
+    )?;
+    let address = resolve_for_app(proxy, app)?;
     if let Some(url) = &address {
         let uri = url::Url::parse(url).map_err(|e| Error::new(e.to_string()))?;
         let addresses = (
@@ -120,6 +133,8 @@ pub fn check(proxy: &ProxyConfig) -> Result<serde_json::Value> {
         require(connected, "代理 TCP 端口不可达。")?;
     }
     Ok(
-        serde_json::json!({"address":address,"message":if address.is_some(){"代理 TCP 端口可达。此结果不代表登录、WebSocket 或 Codex 请求已通过。"}else{"当前配置为直连，未进行 ChatGPT 业务连接验证。"}}),
+        serde_json::json!({"address":address,"message":if address.is_some(){
+        "代理 TCP 端口可达。应用登录和业务连接需在对应实例验证。"
+    }else{"当前配置为直连。应用登录和业务连接需在对应实例验证。"}}),
     )
 }

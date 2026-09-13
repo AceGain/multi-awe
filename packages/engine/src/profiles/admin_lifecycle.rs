@@ -17,6 +17,10 @@ pub(crate) fn chatgpt_admin_main<'a>(
     installation: &Installation,
     processes: &'a [ProcessInfo],
 ) -> Result<Option<&'a ProcessInfo>> {
+    require(
+        profile.app == crate::models::CHATGPT,
+        "此入口仅适用于 ChatGPT 实例。",
+    )?;
     let expected = (profile.source != "default").then(|| {
         Path::new(&profile.root)
             .join("desktop-data")

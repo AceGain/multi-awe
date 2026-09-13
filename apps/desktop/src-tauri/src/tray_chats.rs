@@ -1,4 +1,4 @@
-use multi_awe_engine::models::Profile;
+use multi_awe_engine::models::{CHATGPT, Profile};
 use rusqlite::{Connection, OpenFlags};
 use std::{fs, path::Path, time::Duration};
 use uuid::Uuid;
@@ -11,6 +11,9 @@ pub(crate) struct Chat {
 }
 
 pub(crate) fn for_profile(profile: &Profile) -> Vec<Chat> {
+    if profile.app != CHATGPT || profile.source == "default" {
+        return Vec::new();
+    }
     recent(&Path::new(&profile.root).join("codex-home"))
 }
 

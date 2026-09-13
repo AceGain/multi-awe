@@ -108,6 +108,46 @@ fn configuration_cannot_bypass_manager_directory_reservation() {
 }
 
 #[test]
+fn antigravity_protects_source_and_backend_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Storage::new(temp.path().join("manager")).unwrap();
+    let mut config = store.read().unwrap();
+    let root = temp.path().join("antigravity");
+    let mut fixture = profile(&root);
+    fixture.input.app = ANTIGRAVITY.into();
+    let user = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+    let roaming = std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap());
+    for reserved in [
+        user.join(".gemini/antigravity"),
+        roaming.join("Antigravity"),
+    ] {
+        fixture.input.root = reserved.to_string_lossy().into_owned();
+        assert!(storage::validate_root(&fixture, &config, &store.data, false).is_err());
+    }
+    fixture.input.root = root.to_string_lossy().into_owned();
+    fs::create_dir_all(root.join("home/.gemini")).unwrap();
+    fs::create_dir_all(root.join("desktop-data")).unwrap();
+    fs::create_dir_all(temp.path().join("shared")).unwrap();
+    std::os::windows::fs::symlink_dir(
+        temp.path().join("shared"),
+        root.join("home/.gemini/antigravity"),
+    )
+    .unwrap();
+    assert!(storage::validate_root(&fixture, &config, &store.data, false).is_err());
+
+    let mut chatgpt = profile(&root);
+    chatgpt.input.source = "default".into();
+    chatgpt.input.root.clear();
+    fixture.input.source = "default".into();
+    fixture.input.root.clear();
+    config.profiles = vec![chatgpt, fixture.clone()];
+    assert!(storage::validate_config(&config).is_ok());
+    fixture.id = uuid::Uuid::new_v4().to_string();
+    config.profiles.push(fixture);
+    assert!(storage::validate_config(&config).is_err());
+}
+
+#[test]
 fn default_chatgpt_data_is_reserved_without_registering_default_instance() {
     let temp = tempfile::tempdir().unwrap();
     let store = Storage::new(temp.path().join("manager")).unwrap();

@@ -2283,6 +2283,7 @@ dependencies = [
  "chrono",
  "getrandom 0.3.4",
  "hmac",
+ "ico",
  "pbkdf2",
  "png",
  "serde",

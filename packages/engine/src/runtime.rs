@@ -13,29 +13,70 @@ fn isolated_user_data(profile: &Profile) -> PathBuf {
     Path::new(&profile.root).join("desktop-data")
 }
 
-fn has_user_data(process: &ProcessInfo, directory: &Path) -> bool {
-    let expected = format!("--user-data-dir={}", directory.display());
-    crate::parse_windows_args(&process.command)
-        .iter()
-        .any(|arg| paths::same(arg, &expected))
+fn user_data_arg(args: &[String]) -> Option<&str> {
+    args.iter()
+        .enumerate()
+        .skip(1)
+        .rev()
+        .find_map(|(index, arg)| {
+            if arg == "--user-data-dir" {
+                Some(args.get(index + 1).map_or("", String::as_str))
+            } else {
+                arg.strip_prefix("--user-data-dir=")
+            }
+        })
 }
 
-fn is_chatgpt_main(process: &ProcessInfo) -> bool {
-    process.name.eq_ignore_ascii_case("ChatGPT.exe") && !process.command.contains("--type=")
+fn is_app_main(process: &ProcessInfo, app: &str) -> bool {
+    process
+        .name
+        .eq_ignore_ascii_case(installation::executable_name(app))
+        && !process.command.contains("--type=")
+}
+
+fn matches_main(
+    process: &ProcessInfo,
+    profile: &Profile,
+    installed: Option<&Installation>,
+) -> bool {
+    if !is_app_main(process, &profile.app) || process.command.is_empty() {
+        return false;
+    }
+    if (profile.source == "default" || profile.app == ANTIGRAVITY)
+        && !installed.is_some_and(|app| paths::same(&process.executable, &app.path))
+    {
+        return false;
+    }
+    let args = crate::parse_windows_args(&process.command);
+    let user_data = user_data_arg(&args);
+    if profile.source == "default" {
+        return user_data.is_none();
+    }
+    user_data
+        .is_some_and(|value| paths::same(value, &isolated_user_data(profile).to_string_lossy()))
+}
+
+fn installation_for<'a>(
+    profile: &Profile,
+    chatgpt: &'a Option<Installation>,
+    antigravity: &'a Option<Installation>,
+) -> Option<&'a Installation> {
+    if profile.app == ANTIGRAVITY {
+        antigravity.as_ref()
+    } else {
+        chatgpt.as_ref()
+    }
 }
 
 fn is_source_chatgpt(
     process: &ProcessInfo,
     installation: &Installation,
-    profiles: &[Profile],
     isolated_pids: &HashSet<u32>,
 ) -> bool {
-    is_chatgpt_main(process)
+    is_app_main(process, CHATGPT)
         && paths::same(&process.executable, &installation.path)
         && !isolated_pids.contains(&process.pid)
-        && !profiles
-            .iter()
-            .any(|profile| has_user_data(process, &isolated_user_data(profile)))
+        && user_data_arg(&crate::parse_windows_args(&process.command)).is_none()
 }
 
 /// Running profiles and the process IDs of source-instance ChatGPT processes.
@@ -53,7 +94,7 @@ pub fn tray_profiles(storage: &Storage) -> Result<Vec<Profile>> {
         .collect())
 }
 
-/// Read independent profiles, their ChatGPT main processes, and source PIDs.
+/// Read independent profiles, their main processes, and ChatGPT source PIDs.
 ///
 /// The companion tray uses the process IDs to reconcile the native ChatGPT
 /// tray icon with its per-instance replacement. Keeping the process matching
@@ -62,39 +103,39 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
     let config = storage.read()?;
     let mut profiles = config.profiles;
     profiles.retain(|profile| profile.source != "default");
-    let profiles_config = profiles.clone();
-    let processes = process::scan_named(&["ChatGPT.exe"])?;
+    let processes =
+        process::scan_named(&[installation::CHATGPT_EXE, installation::ANTIGRAVITY_EXE])?;
+    let chatgpt = installation::detect();
+    let antigravity = installation::for_app(ANTIGRAVITY);
     let profiles: Vec<(Profile, u32)> = profiles
         .into_iter()
         .filter_map(|profile| {
             let record = storage.runtime(&profile.id);
-            let directory = isolated_user_data(&profile);
+            let installed = installation_for(&profile, &chatgpt, &antigravity);
             processes
                 .iter()
                 .find(|main| {
-                    is_chatgpt_main(main)
-                        && (has_user_data(main, &directory)
-                            || main.command.is_empty()
-                                && record.identities.iter().any(|identity| {
-                                    identity.role == "main"
-                                        && identity.pid == main.pid
-                                        && process::same_creation(
-                                            &main.created_at,
-                                            &identity.created_at,
-                                        )
-                                }))
+                    matches_main(main, &profile, installed)
+                        || (is_app_main(main, &profile.app)
+                            && main.command.is_empty()
+                            && record.identities.iter().any(|identity| {
+                                identity.role == "main"
+                                    && identity.pid == main.pid
+                                    && process::same_creation(
+                                        &main.created_at,
+                                        &identity.created_at,
+                                    )
+                            }))
                 })
                 .map(|main| (profile, main.pid))
         })
         .collect();
     let isolated_pids = profiles.iter().map(|(_, pid)| *pid).collect::<HashSet<_>>();
-    let source_pids = installation::detect()
+    let source_pids = chatgpt
         .map(|installation| {
             processes
                 .iter()
-                .filter(|process| {
-                    is_source_chatgpt(process, &installation, &profiles_config, &isolated_pids)
-                })
+                .filter(|process| is_source_chatgpt(process, &installation, &isolated_pids))
                 .map(|process| process.pid)
                 .collect()
         })
@@ -126,7 +167,7 @@ pub(crate) fn sample(
         let mut changed = false;
         for p in &processes {
             if excluded.contains(&p.parent_pid)
-                && !p.name.eq_ignore_ascii_case("ChatGPT.exe")
+                && !installation::is_app_executable(&p.name)
                 && !p.command.contains("--appearance-helper")
                 && excluded.insert(p.pid)
             {
@@ -139,26 +180,24 @@ pub(crate) fn sample(
     }
     let mut owners: HashMap<u32, (String, String)> = HashMap::new();
     let mut records = HashMap::new();
+    let chatgpt = config
+        .profiles
+        .iter()
+        .any(|p| p.app == CHATGPT && p.source == "default")
+        .then(installation::detect)
+        .flatten();
+    let antigravity = config
+        .profiles
+        .iter()
+        .any(|p| p.app == ANTIGRAVITY)
+        .then(|| installation::for_app(ANTIGRAVITY))
+        .flatten();
     for profile in &config.profiles {
         let record = storage.runtime(&profile.id);
-        let installation = installation::detect();
-        let user_data = isolated_user_data(profile);
+        let installed = installation_for(profile, &chatgpt, &antigravity);
         for p in &processes {
-            if p.name.eq_ignore_ascii_case("ChatGPT.exe")
-                && !p.command.is_empty()
-                && !p.command.contains("--type=")
-            {
-                let matched = if profile.source == "default" {
-                    installation
-                        .as_ref()
-                        .is_some_and(|i| paths::same(&p.executable, &i.path))
-                        && !p.command.contains("--user-data-dir")
-                } else {
-                    has_user_data(p, &user_data)
-                };
-                if matched {
-                    owners.insert(p.pid, (profile.id.clone(), "main".into()));
-                }
+            if matches_main(p, profile, installed) {
+                owners.insert(p.pid, (profile.id.clone(), "main".into()));
             }
             if paths::same(&p.executable, &exe.to_string_lossy())
                 && p.command.contains("--appearance-helper")
@@ -172,7 +211,9 @@ pub(crate) fn sample(
         }
         for identity in &record.identities {
             if let Some(p) = processes.iter().find(|p| {
-                p.pid == identity.pid && process::same_creation(&p.created_at, &identity.created_at)
+                p.pid == identity.pid
+                    && process::same_creation(&p.created_at, &identity.created_at)
+                    && (identity.role != "main" || is_app_main(p, &profile.app))
             }) {
                 owners
                     .entry(p.pid)
@@ -185,7 +226,10 @@ pub(crate) fn sample(
     for _ in 0..30 {
         let mut changed = false;
         for p in &processes {
-            if excluded.contains(&p.pid) || owners.contains_key(&p.pid) {
+            if excluded.contains(&p.pid)
+                || owners.contains_key(&p.pid)
+                || installation::is_app_executable(&p.name) && !p.command.contains("--type=")
+            {
                 continue;
             }
             if let Some((id, role)) = owners.get(&p.parent_pid).cloned()
@@ -205,7 +249,7 @@ pub(crate) fn sample(
     processes.retain(|p| {
         !excluded.contains(&p.pid)
             && (owners.contains_key(&p.pid)
-                || p.name.eq_ignore_ascii_case("ChatGPT.exe")
+                || installation::is_app_executable(&p.name)
                 || p.name.eq_ignore_ascii_case("codex.exe"))
     });
     let sampled_at = now();
@@ -440,7 +484,6 @@ mod tests {
         assert!(is_source_chatgpt(
             &chatgpt_process("ChatGPT.exe", r"C:\ChatGPT\ChatGPT.exe"),
             &installation,
-            &[],
             &HashSet::new(),
         ));
         assert!(!is_source_chatgpt(
@@ -449,21 +492,49 @@ mod tests {
                 r"C:\ChatGPT\ChatGPT.exe",
             ),
             &installation,
-            &[],
-            &HashSet::from([42]),
+            &HashSet::new(),
         ));
         assert!(!is_source_chatgpt(
             &chatgpt_process("ChatGPT.exe --type=renderer", r"C:\ChatGPT\ChatGPT.exe",),
             &installation,
-            &[],
             &HashSet::new(),
         ));
         assert!(!is_source_chatgpt(
             &chatgpt_process("ChatGPT.exe", r"C:\Other\ChatGPT.exe"),
             &installation,
-            &[],
             &HashSet::new(),
         ));
+    }
+
+    #[test]
+    fn antigravity_ownership_uses_app_path_and_desktop_data() {
+        let installed = Installation {
+            version: "2.35.2".into(),
+            path: r"C:\Programs\antigravity\Antigravity.exe".into(),
+            family: String::new(),
+        };
+        let mut profile: Profile = serde_json::from_value(serde_json::json!({
+            "id": "fixture", "createdAt": "", "app": "antigravity", "name": "Test", "note": "",
+            "source": "managed", "color": "#be185d", "root": r"C:\Profile A",
+            "proxy": {"mode": "direct", "url": ""}
+        }))
+        .unwrap();
+        let mut main = process();
+        main.name = "Antigravity.exe".into();
+        main.executable = installed.path.clone();
+        main.command = r#"Antigravity.exe "--user-data-dir=C:\Profile A\desktop-data""#.into();
+        assert!(matches_main(&main, &profile, Some(&installed)));
+        main.command = r#"Antigravity.exe --user-data-dir "C:\Profile A\desktop-data""#.into();
+        assert!(matches_main(&main, &profile, Some(&installed)));
+        main.executable = r"C:\Other\Antigravity.exe".into();
+        assert!(!matches_main(&main, &profile, Some(&installed)));
+        main.executable = installed.path.clone();
+        profile.input.source = "default".into();
+        assert!(!matches_main(&main, &profile, Some(&installed)));
+        main.command = "Antigravity.exe --type=renderer".into();
+        assert!(!matches_main(&main, &profile, Some(&installed)));
+        main.command = "Antigravity.exe".into();
+        assert!(matches_main(&main, &profile, Some(&installed)));
     }
 
     #[test]

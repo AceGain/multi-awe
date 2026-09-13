@@ -239,6 +239,7 @@ fn watch_instances(app: &AppHandle, storage: &Storage) {
                 let pids = tray_profiles
                     .profiles
                     .iter()
+                    .filter(|(profile, _)| profile.app == multi_awe_engine::models::CHATGPT)
                     .map(|(_, pid)| *pid)
                     .collect::<HashSet<_>>();
                 let source_pids = tray_profiles.source_pids;
@@ -349,7 +350,7 @@ fn restore_native_chatgpt(app: &AppHandle) {
 }
 
 fn instance_icon(data: &Path, profile: &Profile) -> Option<Image<'static>> {
-    let installation = installation::detect()?;
+    let installation = installation::for_app(&profile.app)?;
     let path = icon::ensure(data, profile, &installation).ok()?;
     let ico = ico::IconDir::read(BufReader::new(File::open(path).ok()?)).ok()?;
     let entry = ico

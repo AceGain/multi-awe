@@ -66,8 +66,8 @@ pub fn save(
     let existing = id.map(|id| get(config, id)).transpose()?.cloned();
     if let Some(old) = &existing {
         require(
-            old.source == input.source && old.root == input.root,
-            "已有实例的资料位置和来源不能直接修改。",
+            old.app == input.app && old.source == input.source && old.root == input.root,
+            "已有实例的应用类型、资料位置和来源不能直接修改。",
         )?;
     }
     let id = existing
@@ -85,8 +85,8 @@ pub fn save(
             !config
                 .profiles
                 .iter()
-                .any(|p| p.source == "default" && p.id != id),
-            "系统默认实例已经接入。",
+                .any(|p| p.app == input.app && p.source == "default" && p.id != id),
+            "此应用的系统默认实例已经接入。",
         )?;
         input.root.clear();
         input.proxy = ProxyConfig {
@@ -108,11 +108,14 @@ pub fn save(
         if existing.is_none() {
             profile.root = resolved.to_string_lossy().into_owned();
         }
-        storage::initialize_root(
+        storage::initialize_app_root(
             Path::new(&profile.root),
+            &profile.app,
             existing.is_none() && profile.source == "managed",
         )?;
-        if let Some(installation) = installation::detect() {
+        if profile.app == CHATGPT
+            && let Some(installation) = installation::detect()
+        {
             icon::ensure(&engine.storage.data, &profile, &installation)?;
         }
     }
@@ -162,7 +165,7 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     }
     restored?;
 
-    let installation = installation::detect()
+    let installation = installation::for_app(&profile.app)
         .ok_or_else(|| Error::new("未检测到桌面应用，无法重新打开实例窗口。"))?;
     reopen_window(
         &installation,
@@ -181,7 +184,17 @@ fn reopen_window(
     profile: &Profile,
     main: &ProcessInfo,
 ) -> Result<()> {
-    if profile.source == "default" {
+    if profile.app == ANTIGRAVITY {
+        require(
+            crate::platform::windows::paths::same(&main.executable, &installation.path),
+            "无法确认当前 Antigravity 主进程的安装位置。",
+        )?;
+        if profile.source == "default" {
+            launcher::start_antigravity_source(installation)
+        } else {
+            launcher::reopen(installation, executable, data, &profile.id, main, None)
+        }
+    } else if profile.source == "default" {
         launcher::default_app(installation)
     } else {
         launcher::reopen(installation, executable, data, &profile.id, main, None)
@@ -194,7 +207,7 @@ pub fn open_codex_thread(engine: &Engine, id: &str, thread: Option<uuid::Uuid>) 
     let config = engine.storage.read()?;
     let profile = get(&config, id)?;
     require(
-        profile.source != "default",
+        profile.app == CHATGPT && profile.source != "default",
         "此入口仅适用于独立 ChatGPT 实例。",
     )?;
     let main = app_processes(&snapshot, id)
@@ -265,19 +278,23 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         "实例启动中、停止中或存在残留进程，请先核实状态。",
     )?;
     let profile = get(config, id)?;
-    let installation = installation::detect()
+    let installation = installation::for_app(&profile.app)
         .ok_or_else(|| Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。"))?;
     let proxy = if profile.source != "default" {
         storage::validate_root(profile, config, &engine.storage.data, false)?;
-        storage::initialize_root(Path::new(&profile.root), false).map_err(|e| {
-            Error::new(format!(
-                "启动前无法初始化实例资料目录 {}：{e}",
-                profile.root
-            ))
-        })?;
-        icon::ensure(&engine.storage.data, profile, &installation)
-            .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
-        crate::proxy::resolve(&profile.proxy)?
+        storage::initialize_app_root(Path::new(&profile.root), &profile.app, false).map_err(
+            |e| {
+                Error::new(format!(
+                    "启动前无法初始化实例资料目录 {}：{e}",
+                    profile.root
+                ))
+            },
+        )?;
+        if profile.app == CHATGPT {
+            icon::ensure(&engine.storage.data, profile, &installation)
+                .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
+        }
+        crate::proxy::resolve_for_app(&profile.proxy, &profile.app)?
     } else {
         None
     };
@@ -290,7 +307,7 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         ..Default::default()
     };
     engine.storage.write_runtime(id, &record)?;
-    let started = launcher::start_chatgpt(
+    let started = launcher::start(
         &installation,
         &engine.executable,
         &engine.storage.data,
@@ -378,7 +395,7 @@ fn dispatch_admin_lifecycle(
     runtime: &ProfileRuntime,
     action: &str,
 ) -> Result<bool> {
-    if process::is_elevated(std::process::id())? {
+    if profile.app != CHATGPT || process::is_elevated(std::process::id())? {
         return Ok(false);
     }
     let Some(main) = app_processes(snapshot, &profile.id).find(|p| Some(p.pid) == runtime.main_pid)
@@ -394,6 +411,9 @@ fn dispatch_chatgpt_admin(
     main: &ProcessInfo,
     action: &str,
 ) -> Result<bool> {
+    if profile.app != CHATGPT {
+        return Ok(false);
+    }
     let Some(installed) = installation::detect() else {
         return Ok(false);
     };
@@ -441,8 +461,14 @@ pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<V
     result.map(|()| json!({"message":"实例已停止。"}))
 }
 pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
+    let profile = get(config, id)?;
+    if profile.app == ANTIGRAVITY {
+        // The standalone app can keep running in the tray after its window closes.
+        stop(engine, config, id, false)?;
+        return start(engine, config, id);
+    }
     let (snapshot, runtime) = state(engine, config, id)?;
-    if dispatch_admin_lifecycle(engine, get(config, id)?, &snapshot, &runtime, "restart")? {
+    if dispatch_admin_lifecycle(engine, profile, &snapshot, &runtime, "restart")? {
         return Ok(json!({"message":"已提交 ChatGPT 管理员重启请求。"}));
     }
     require(
