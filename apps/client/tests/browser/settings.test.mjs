@@ -79,10 +79,60 @@ async function openSection(t, section, fixture = {}) {
   const page = await openWorkspace(t, { initialize: installSettingsFixture, fixture })
   if (fixture.corrupt) await page.getByRole('alertdialog').getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '设置', exact: true }).click()
-  const settings = page.getByRole('dialog').first()
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await settings.getByRole('button', { name: section, exact: true }).click()
   return { page, settings: settings.getByRole('region', { name: section, exact: true }) }
 }
+
+test('窄屏设置横向切换分类，搜索支持键盘，取消搜索保留表单草稿', async t => {
+  const page = await openWorkspace(t, { path: '/settings', viewport: { width: 390, height: 720 }, initialize: installSettingsFixture })
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+  const nav = dialog.getByRole('navigation', { name: '设置分类' })
+  const appearance = nav.getByRole('button', { name: '外观', exact: true })
+  const path = dialog.getByLabel('默认资料根目录', { exact: true })
+  await path.fill('C:/fixture/unsaved')
+  const [first, second] = await nav.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()))
+  assert.ok(second.left >= first.right && Math.abs(second.top - first.top) < 2,
+    'Expected horizontal section buttons: ' + JSON.stringify([first, second]))
+
+  const search = dialog.getByRole('combobox', { name: '搜索设置' })
+  await search.fill('代理')
+  await dialog.getByRole('option', { name: /默认代理/ }).waitFor()
+  await search.press('Escape')
+  await path.waitFor()
+  assert.equal(await search.inputValue(), '')
+  assert.equal(await path.inputValue(), 'C:/fixture/unsaved')
+
+  await page.setViewportSize({ width: 1000, height: 760 })
+  await page.waitForFunction(() => {
+    const buttons = document.querySelector('[role="dialog"] nav[aria-label="设置分类"], dialog nav[aria-label="设置分类"]')?.querySelectorAll('button')
+    return buttons?.length >= 2 && buttons[1].getBoundingClientRect().top >= buttons[0].getBoundingClientRect().bottom
+  })
+  assert.equal(await path.inputValue(), 'C:/fixture/unsaved')
+  await page.setViewportSize({ width: 390, height: 720 })
+  await appearance.click()
+  await dialog.getByRole('region', { name: '外观', exact: true }).waitFor()
+  await search.fill('代理')
+  await dialog.getByRole('option', { name: /默认代理/ }).waitFor()
+  await search.press('Enter')
+  await dialog.getByRole('region', { name: '常规', exact: true }).waitFor()
+  assert.equal(await search.inputValue(), '')
+  await dialog.getByRole('button', { name: '关闭设置' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(new URL(page.url()).hash, '#/instances')
+})
+
+test('助手设置深链接打开助手分类，工具栏入口直接打开供应商编辑器', async t => {
+  const page = await openWorkspace(t, { path: '/settings/assistant', initialize: installSettingsFixture })
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+  const assistant = dialog.getByRole('region', { name: '助手', exact: true })
+  await assistant.getByRole('button', { name: '配置AI 供应商' }).waitFor()
+  await dialog.getByRole('button', { name: '关闭设置' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(new URL(page.url()).hash, '#/assistant')
+  await page.locator('#page-actions').getByRole('button', { name: 'AI 供应商', exact: true }).click()
+  await assistant.getByRole('textbox', { name: '供应商名称' }).waitFor()
+})
 
 test('settings validate root and proxy, check the proxy, and save native defaults', async t => {
   const { page, settings } = await openSection(t, '常规', { failSettingsOnce: true })

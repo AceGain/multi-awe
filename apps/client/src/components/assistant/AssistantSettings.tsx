@@ -51,7 +51,7 @@ export default function AssistantSettings() {
   const providerError = assistant.connectionError || assistant.providerRestoreError
 
   return (
-    <div className="min-w-0">
+    <div className="grid min-w-0 gap-4">
       {desktop && <AssistantWorkspaceSettings />}
       <SettingsRow title="AI 供应商" editing={editingProvider} onEditingChange={setEditingProvider}
         editLabel={assistant.model?.configured || assistant.savedProfile ? '编辑' : '配置'} editDisabled={providerBusy}
