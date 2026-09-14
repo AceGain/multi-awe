@@ -13,10 +13,15 @@ export default function InstancesView() {
   const settings = useSettingsDialogStore()
   const navigate = useNavigate()
   const [editor, setEditor] = useState<EditorOptions>()
-  const missing = desktop && !manager.loading && !manager.installation
+  const missingChatGpt = !manager.installation && manager.profiles.some(profile => profile.app === 'chatgpt')
+  const missingAntigravity = !manager.antigravityInstallation && manager.profiles.some(profile => profile.app === 'antigravity')
+  const missing = desktop && !manager.loading && (
+    !manager.installation && !manager.antigravityInstallation ? 'ChatGPT 或 Antigravity' :
+      missingChatGpt ? 'ChatGPT' : missingAntigravity ? 'Antigravity' : ''
+  )
   useEffect(() => {
     if (!missing) return
-    notify.warning('未检测到 ChatGPT 桌面应用', { id: 'installation-missing',
+    notify.warning('未检测到 ' + missing + ' 桌面应用', { id: 'installation-missing',
       description: '请在设置的“本机环境”中重新检测。', duration: 8000,
       action: { label: '打开设置', onClick: () => settings.show('general') } })
     return () => notify.dismiss('installation-missing')
@@ -31,7 +36,7 @@ export default function InstancesView() {
       dragDisabled={!desktop || manager.loading || !!manager.busy.reorderProfiles || rows.length < 2}
       reordering={!!manager.busy.reorderProfiles} onReorder={manager.reorderProfiles}
       onRefresh={() => void manager.load()} onCreate={source => setEditor({ source })}
-      onEdit={profile => setEditor({ profile })} onImport={item => setEditor({ source: 'imported', initialRoot: item.root, initialName: item.name })}
+      onEdit={profile => setEditor({ profile })} onImport={item => setEditor({ app: item.app, source: 'imported', initialRoot: item.root, initialName: item.name })}
       onAction={(id, action) => void manager.action(id, action)} />
     {editor && <ProfileEditor {...editor} close={() => setEditor(undefined)} imported={id => void navigate('/instances/' + encodeURIComponent(id))} />}
   </>

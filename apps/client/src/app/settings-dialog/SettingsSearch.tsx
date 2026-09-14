@@ -15,7 +15,7 @@ const settings = [
   { id: 'root', panel: 'general', label: '默认资料根目录', icon: FolderOpen, description: '新建实例的资料位置' },
   { id: 'proxy', panel: 'general', label: '默认代理', icon: Network, description: '网络代理、HTTP 地址和连接检查' },
   { id: 'close', panel: 'general', label: '关闭窗口时', icon: PanelTopClose, description: '隐藏到托盘或退出管理器' },
-  { id: 'environment', panel: 'general', label: '本机环境', icon: Monitor, description: 'ChatGPT 安装、配置目录和日志' },
+  { id: 'environment', panel: 'general', label: '本机环境', icon: Monitor, description: 'ChatGPT 和 Antigravity 安装、配置目录和日志' },
   { id: 'workspace', panel: 'agent', label: '助手目录', icon: Folder, description: '助手使用的工作目录' },
   { id: 'provider', panel: 'agent', label: 'AI 供应商', icon: Bot, description: '默认模型、API 地址、密钥和高级设置' },
   { id: 'web', panel: 'agent', label: '网页搜索', icon: Globe, description: 'Tavily API 密钥' },

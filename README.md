@@ -1,6 +1,6 @@
 # MultiAWE
 
-Windows ChatGPT 桌面应用多实例管理器。客户端使用 React 19、TypeScript 与 Meta Astryx。Tauri 提供桌面能力，Rust 引擎负责本机业务。
+Windows ChatGPT 和 Antigravity 桌面应用多实例管理器。客户端使用 React 19、TypeScript 与 Meta Astryx。Tauri 提供桌面能力，Rust 引擎负责本机业务。
 
 已接入实例配置、启动停止、独立代理、窗口标识、桌面快捷方式、进程监控和托盘。功能范围见 [业务设计](docs/business-design-v1.md)，当前架构与迁移说明见 [Rust 重构说明](docs/rust-refactor.md)。
 
@@ -52,6 +52,14 @@ pnpm test:windows:live
 ChatGPT 源实例通过 Windows 应用入口启动。独立实例优先使用安装包注册的 Windows 执行别名，并传入独立资料目录和代理设置。执行别名不可用时使用兼容启动路径，直接启动的进程可能无法使用 ChatGPT 内置更新。定位已有窗口无需重新启动实例。普通权限的管理器操作高权限 ChatGPT 时，Windows 可能需要再次授权。
 
 本机管理功能需要在 Windows 桌面应用内使用。`pnpm test:windows` 使用隔离目录与模拟进程验证结束范围；`pnpm test:windows:live` 额外启动全新资料的真实 ChatGPT，完成验证后结束该测试实例。测试保留 `.local-tests` 内的证据，不操作现有账号窗口。
+
+## Antigravity 实例
+
+安装 Windows 版 Antigravity 桌面应用后，在「设置 → 本机环境」可查看安装版本和路径。在「实例 → 新增」选择 Antigravity，可创建独立实例、接入已有独立资料，或接入使用原应用资料的源实例。每种应用可接入一个源实例。
+
+独立实例使用资料根目录下的 `desktop-data` 保存桌面资料，使用 `home/.gemini` 保存本地后端资料。接入历史实例时，选择包含 `desktop-data` 和 `home` 的根目录。独立实例启动本地后端，支持手动代理、直连、固定系统代理、窗口外观和桌面快捷方式。迁移包和 Codex 会话属于 ChatGPT 功能。
+
+运行 `cargo test -p multi-awe-engine --test antigravity_live -- --ignored` 可用两套临时资料验证真实 Antigravity 的启动、隔离、定位、重启和停止。验证使用 Antigravity 2.35.2。
 
 ## 界面预设
 

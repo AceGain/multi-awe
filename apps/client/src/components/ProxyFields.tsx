@@ -3,11 +3,12 @@ import { Button } from '@astryxdesign/core/Button'
 import { Field } from '@astryxdesign/core/Field'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import type { ProxyConfig } from '@multi-awe/shared'
+import type { ProfileInput, ProxyConfig } from '@multi-awe/shared'
 import { native } from '@/services/native'
 import type { fieldError } from '@/lib/field-error'
 
-export default function ProxyFields({ value, onChange, status, id = 'proxy', disabled = false }: {
+export default function ProxyFields({ value, onChange, status, id = 'proxy', disabled = false, app }: {
+  app?: ProfileInput['app']
   id?: string
   disabled?: boolean
   value: ProxyConfig
@@ -23,7 +24,7 @@ export default function ProxyFields({ value, onChange, status, id = 'proxy', dis
   async function checkProxy() {
     setChecking(true)
     try {
-      const data = await native<{ message: string; address: string | null }>({ action: 'checkProxy', proxy: value })
+      const data = await native<{ message: string; address: string | null }>({ action: 'checkProxy', proxy: value, app })
       setResult(data.address ? data.address + ' · ' + data.message : data.message)
     } catch (reason) {
       setResult(reason instanceof Error ? reason.message : String(reason))
@@ -33,7 +34,7 @@ export default function ProxyFields({ value, onChange, status, id = 'proxy', dis
   }
   return (
     <Field label="网络代理" inputID={id} isGroupLabel
-      labelTooltip="启动时应用到桌面网络和 Codex。代理变更下次启动生效。">
+      labelTooltip="启动时应用到桌面应用和本地后端。代理变更下次启动生效。">
       <div className="flex flex-col items-start gap-2">
         <SegmentedControl id={id} isDisabled={disabled} label="网络代理" value={value.mode}
           onChange={mode => update({ ...value, mode: mode as ProxyConfig['mode'] })}>

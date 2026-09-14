@@ -20,6 +20,7 @@ function createManagerStore() {
   const state = proxy({
     config: null as Config | null,
     installation: null as Installation | null,
+    antigravityInstallation: null as Installation | null,
     candidates: [] as Bootstrap['candidates'],
     dataDir: '',
     logs: [] as LogEntry[],
@@ -45,7 +46,8 @@ function createManagerStore() {
   function acceptBootstrap(data: Bootstrap) {
     state.config = parseConfig(data.config)
     state.installation = data.installation
-    state.candidates = data.candidates
+    state.antigravityInstallation = data.antigravityInstallation ?? null
+    state.candidates = data.candidates.map(candidate => ({ ...candidate, app: candidate.app ?? 'chatgpt' }))
     state.dataDir = data.dataDir
     state.logs = data.logs
   }

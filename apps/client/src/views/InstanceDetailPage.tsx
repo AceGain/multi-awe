@@ -9,7 +9,7 @@ import { IconButton } from '@astryxdesign/core/IconButton'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { Download, FolderOpen, Link, Pencil, RefreshCw, ShieldCheck, Trash } from 'lucide-react'
 import {
-  formatBytes, formatUptime, proxyLabels,
+  appLabels, formatBytes, formatUptime, proxyLabels,
   type IoSampling, type LogEntry, type ProcessInfo, type Profile, type ProfileRuntime,
 } from '@multi-awe/shared'
 import InstanceProcessTable, { samplingHint } from '@/components/InstanceProcessTable'
@@ -131,8 +131,9 @@ export default function InstanceDetailPage(props: DetailProps) {
         </header>
         <div className="flex flex-col gap-3 p-3">
           <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 [&>dt]:text-(--color-text-secondary)">
+            <dt>应用类型</dt><dd>{appLabels[profile.app]}</dd>
             {profile.note && <><dt>备注</dt><dd className="break-all select-text">{profile.note}</dd></>}
-            <dt>资料位置</dt><dd className={profile.source === 'default' ? '' : 'break-all select-text'}>{profile.source === 'default' ? '由系统默认 ChatGPT 管理' : profile.root}</dd>
+            <dt>资料位置</dt><dd className={profile.source === 'default' ? '' : 'break-all select-text'}>{profile.source === 'default' ? '由系统默认 ' + appLabels[profile.app] + ' 管理' : profile.root}</dd>
             <dt>代理配置</dt><dd>
               {profile.source === 'default' ? '应用自行管理' : proxyLabels[profile.proxy.mode]}
               {profile.proxy.mode === 'manual' && <span className="break-all select-text"> · {profile.proxy.url}</span>}
@@ -146,7 +147,7 @@ export default function InstanceDetailPage(props: DetailProps) {
             <Button size="sm" label="编辑配置" icon={<Pencil size={16} />} onClick={props.openEditor} />
             <Button size="sm" label="打开资料" icon={<FolderOpen size={16} />} onClick={() => props.openFolder(profile.id)} />
             <Button size="sm" label="桌面快捷方式" icon={<Link size={16} />} onClick={() => setDialog('shortcut')} />
-            <Button size="sm" label="导出实例" icon={<Download size={16} />} onClick={() => setDialog('export')} />
+            {profile.app === 'chatgpt' && <Button size="sm" label="导出实例" icon={<Download size={16} />} onClick={() => setDialog('export')} />}
             <Button size="sm" variant="ghost" label="移除管理记录" icon={<Trash size={16} />} isDisabled={!props.canRemove} onClick={() => setDialog('remove')} />
           </div>
           <p className="text-xs text-(--color-text-secondary)">移除仅取消管理，保留资料。运行中的实例需要先停止。</p>

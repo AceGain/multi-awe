@@ -7,7 +7,7 @@ import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { FolderOpen } from 'lucide-react'
-import { ProfileInputSchema, type ProfileInput, type Request } from '@multi-awe/shared'
+import { appLabels, ProfileInputSchema, type ProfileInput, type Request } from '@multi-awe/shared'
 import { fieldError } from '@/lib/field-error'
 import ProxyFields from './ProxyFields'
 import { native } from '@/services/native'
@@ -17,6 +17,8 @@ type ImportRequest = Extract<Request, { action: 'importInstance' }>
 export type ProfileEditorProps = {
   defaults: ProfileInput
   editing: boolean
+  lockApp: boolean
+  suggestName: (app: ProfileInput['app'], source: ProfileInput['source']) => string
   saving: boolean
   defaultRoot: string
   close: () => void
@@ -25,7 +27,8 @@ export type ProfileEditorProps = {
   browseRoot: () => Promise<string | null>
 }
 
-export default function ProfileEditorForm({ defaults, editing, saving, defaultRoot, close, save, importProfile, browseRoot }: ProfileEditorProps) {
+export default function ProfileEditorForm({ defaults, editing, lockApp, suggestName, saving, defaultRoot, close, save, importProfile, browseRoot }: ProfileEditorProps) {
+  const [app, setApp] = useState(defaults.app)
   const [source, setSource] = useState<EditorSource>(defaults.source)
   const [launchAfter, setLaunchAfter] = useState(!editing)
   const [importLogin, setImportLogin] = useState(false)
@@ -35,6 +38,7 @@ export default function ProfileEditorForm({ defaults, editing, saving, defaultRo
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const submitting = useRef(false)
+  const generatedName = useRef(defaults.name)
   const busy = saving || pending
   const importing = source === 'migration'
   const importSelectionValid = importLogin || importInstance
@@ -82,11 +86,17 @@ export default function ProfileEditorForm({ defaults, editing, saving, defaultRo
     },
   })
 
-  function selectSource(next: string) {
-    const selected = next as EditorSource
+  function updateSelection(app: ProfileInput['app'], selected: EditorSource) {
     setError('')
+    setApp(app)
     setSource(selected)
-    form.setFieldValue('source', selected === 'migration' ? 'managed' : selected)
+    const inputSource = selected === 'migration' ? 'managed' : selected
+    if (form.getFieldValue('name') === generatedName.current && !lockApp) {
+      generatedName.current = suggestName(app, inputSource)
+      form.setFieldValue('name', generatedName.current)
+    }
+    form.setFieldValue('app', app)
+    form.setFieldValue('source', inputSource)
   }
 
   async function choosePackage() {
@@ -119,7 +129,8 @@ export default function ProfileEditorForm({ defaults, editing, saving, defaultRo
     : '直接使用所选资料目录，并保留已有登录资料。'
   const rootPlaceholder = importing ? '留空使用默认位置，或输入尚不存在的新目录'
     : source === 'managed' ? '默认：' + (defaultRoot || '自动建立独立目录') + '（自定义目录须为空）'
-    : '选择包含 desktop-data 和 codex-home 的资料目录'
+    : app === 'antigravity' ? '选择包含 desktop-data 和 home 的资料目录'
+      : '选择包含 desktop-data 和 codex-home 的资料目录'
   const submitLabel = importing ? (busy ? '导入中…' : '导入并创建实例') : (busy ? '保存中…' : '保存实例')
 
   return (
@@ -132,13 +143,29 @@ export default function ProfileEditorForm({ defaults, editing, saving, defaultRo
         </div>
         <form id="profile-form" className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-5 py-4"
           onSubmit={event => { event.preventDefault(); event.stopPropagation(); void form.handleSubmit() }}>
+          {lockApp ? <p className="text-sm">应用类型 · {appLabels[app]}</p> : (
+            <Field label="应用类型" isGroupLabel inputID="profile-app">
+              <SegmentedControl id="profile-app" label="应用类型" value={app} isDisabled={busy}
+                onChange={next => {
+                  if (next === 'chatgpt' || next === 'antigravity') {
+                    updateSelection(next, source === 'migration' && next === 'antigravity' ? 'managed' : source)
+                    setPassword('')
+                  }
+                }}>
+                <SegmentedControlItem value="chatgpt" label={appLabels.chatgpt} />
+                <SegmentedControlItem value="antigravity" label={appLabels.antigravity} />
+              </SegmentedControl>
+            </Field>
+          )}
           {!editing && (
             <Field label="实例来源" isGroupLabel inputID="profile-source"
-              labelTooltip="新建实例会创建独立资料。历史实例使用已有的独立资料。导入实例从迁移包恢复。源实例沿用原版应用的资料、代理和窗口外观。">
-              <SegmentedControl id="profile-source" label="实例来源" value={source} onChange={selectSource} isDisabled={busy}>
+              labelTooltip={app === 'chatgpt'
+                ? '新建实例会创建独立资料。历史实例使用已有的独立资料。导入实例从迁移包恢复。源实例沿用原版应用的资料、代理和窗口外观。'
+                : '新建实例会创建独立资料。历史实例使用已有的独立资料。源实例沿用原版应用的资料、代理和窗口外观。'}>
+              <SegmentedControl id="profile-source" label="实例来源" value={source} onChange={next => updateSelection(app, next as EditorSource)} isDisabled={busy}>
                 <SegmentedControlItem value="managed" label="新建实例" />
                 <SegmentedControlItem value="imported" label="历史实例" />
-                <SegmentedControlItem value="migration" label="导入实例" />
+                {app === 'chatgpt' && <SegmentedControlItem value="migration" label="导入实例" />}
                 <SegmentedControlItem value="default" label="源实例" />
               </SegmentedControl>
             </Field>
@@ -194,7 +221,7 @@ export default function ProfileEditorForm({ defaults, editing, saving, defaultRo
                 </div>
               )}</form.Field>
               <form.Field name="proxy">{field => (
-                <ProxyFields value={field.state.value} onChange={field.handleChange} status={fieldError(field.state.meta.errors)} />
+                <ProxyFields key={app} app={app} value={field.state.value} onChange={field.handleChange} status={fieldError(field.state.meta.errors)} />
               )}</form.Field>
             </>
           )}

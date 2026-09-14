@@ -71,6 +71,36 @@ test('editing locks the directory and cancelling discards changes', async t => {
   assert.deepEqual(await requests(page, 'saveProfile'), [])
 })
 
+test('Antigravity uses its own configuration, navigation group, and detail actions', async t => {
+  const page = await openWorkspace(t)
+  const editor = await openCreate(page)
+  await editor.getByRole('radio', { name: '导入实例' }).click()
+  await editor.getByRole('radio', { name: 'Antigravity' }).click()
+  assert.equal(await editor.getByRole('radio', { name: '导入实例' }).count(), 0)
+  assert.ok(await editor.getByRole('radio', { name: '新建实例' }).isChecked())
+  const name = editor.getByRole('textbox', { name: '实例名称' })
+  assert.equal(await name.inputValue(), 'Antigravity 1')
+  await editor.getByRole('radio', { name: '源实例' }).click()
+  assert.equal(await name.inputValue(), 'Antigravity A')
+  assert.equal(await editor.getByRole('textbox', { name: '资料目录' }).count(), 0)
+  await editor.getByRole('checkbox', { name: '保存后启动' }).uncheck()
+  await editor.getByRole('button', { name: '保存实例' }).click()
+  await editor.waitFor({ state: 'detached' })
+  const [save] = await requests(page, 'saveProfile')
+  assert.equal(save.profile.app, 'antigravity')
+  assert.equal(save.profile.source, 'default')
+  const nav = page.getByRole('navigation', { name: '工作空间导航' })
+  await nav.getByText('Antigravity', { exact: true }).waitFor()
+  await nav.getByRole('link', { name: 'Antigravity A' }).click()
+  const detail = page.getByRole('region', { name: '实例详情' })
+  await detail.getByText('由系统默认 Antigravity 管理').waitFor()
+  assert.equal(await detail.getByRole('button', { name: '导出实例' }).count(), 0)
+  await detail.getByRole('button', { name: '编辑配置' }).click()
+  const editing = page.getByRole('dialog', { name: '编辑实例' })
+  await editing.getByText('应用类型 · Antigravity').waitFor()
+  assert.equal(await editing.getByRole('radio', { name: 'ChatGPT' }).count(), 0)
+})
+
 test('directory and save failures stay visible inside the open editor and the draft can be retried', async t => {
   const page = await openWorkspace(t, {
     chooseDirectoryError: '目录选择失败',
