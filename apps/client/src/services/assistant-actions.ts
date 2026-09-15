@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import {
-  formatBytes, formatRate, formatUptime, parseConfig, parseProfileInput, parseSettings, ProxySchema, proxyLabels, stateLabels,
+  appLabels, formatBytes, formatRate, formatUptime, parseConfig, parseProfileInput, parseSettings, ProxySchema, proxyLabels, stateLabels,
   type Config, type LogEntry, type Profile, type ProxyConfig, type Request, type Snapshot,
 } from '@multi-awe/shared'
 import {
@@ -11,6 +11,7 @@ import * as v from 'valibot'
 import { desktop, native, NativeError } from '@/services/native'
 import { getManagerStore } from '@/stores/manager'
 import { getPreferencesStore } from '@/stores/preferences'
+import { suggestProfileName } from '@/lib/profile-name'
 
 export type AssistantValue = string | boolean | string[]
 type Values = Record<string, AssistantValue>
@@ -69,6 +70,7 @@ const lifecycle = {
 const directQueries = new Set<AssistantAction>(['listInstances', 'inspectInstance', 'readLogs', 'refresh', 'getSettings', 'listCodexChats'])
 
 const proxyOptions = Object.entries(proxyLabels).map(([value, label]) => ({ value, label }))
+const appOptions = Object.entries(appLabels).map(([value, label]) => ({ value, label }))
 const sourceOptions = [
   { value: 'managed', label: '新建独立实例' },
   { value: 'default', label: '系统默认实例' },
@@ -117,17 +119,22 @@ function instances(profiles: Profile[]): Option[] {
   }))
 }
 
+function matchingProfiles(profiles: Profile[], target?: string) {
+  const query = target?.trim().toLocaleLowerCase()
+  if (!query) return []
+  const exactId = profiles.find(profile => profile.id.toLowerCase() === query)
+  return exactId ? [exactId] : profiles.filter(profile => {
+    const name = profile.name.toLocaleLowerCase()
+    return name === query || name === profile.app + ' ' + query
+  })
+}
+
 function targetFor(input: AssistantToolInput, profiles: Profile[]): Profile | Form {
-  const query = input.target?.trim().toLocaleLowerCase()
-  const exactId = query ? profiles.find(({ id }) => id.toLowerCase() === query) : undefined
-  if (exactId) return exactId
-  const matches = query ? profiles.filter(({ name }) =>
-    name.toLocaleLowerCase() === query || name.toLocaleLowerCase() === `chatgpt ${query}`,
-  ) : []
+  const matches = matchingProfiles(profiles, input.target)
   if (matches.length === 1) return matches[0]!
   if (profiles.length === 0) throw new Error('当前没有可选实例。')
   return form(input.action, '选择实例', {
-    description: query ? '请选择这次操作的目标实例。' : undefined,
+    description: input.target?.trim() ? '请选择这次操作的目标实例。' : undefined,
     fields: [options('selectedId', '目标实例', instances(matches.length ? matches : profiles))],
     data: { input },
   })
@@ -170,16 +177,15 @@ function migrationPassword(values: Values, confirm = false): string {
 function profileForm(input: AssistantToolInput, config: Config, profile?: Profile): Form {
   const prefill = input.values
   const source = profile?.source ?? (input.action === 'importInstance' ? 'migration' : prefill?.source ?? 'managed')
+  const app = source === 'migration' ? 'chatgpt' : profile?.app ?? prefill?.app ?? 'chatgpt'
   const choosingSource = !profile && input.action !== 'importInstance'
   const showRoot = { name: 'source', values: ['managed', 'migration', 'imported'] }
   const showMigration = { name: 'source', values: ['migration'] }
   const candidates = getManagerStore().candidates
     .filter(({ root }) => !config.profiles.some(p => p.root.toLowerCase() === root.toLowerCase()))
-    .map(({ name, root }) => ({ value: root, label: name }))
+    .map(({ app, name, root }) => ({ value: root, label: appLabels[app] + ' · ' + name }))
   const fields: AssistantField[] = [
-    ...(choosingSource ? [options('source', '实例来源', sourceOptions.filter(
-      ({ value }) => value !== 'default' || source === 'default' || !config.profiles.some(p => p.source === 'default'),
-    ))] : []),
+    ...(choosingSource ? [options('app', '应用类型', appOptions), options('source', '实例来源', sourceOptions)] : []),
     { name: 'name', label: '实例名称', kind: 'text', required: true },
     { name: 'note', label: '账号备注', kind: 'textarea' },
     { name: 'color', label: '图标颜色', kind: 'color', visibleWhen: showRoot },
@@ -216,7 +222,8 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
     data: { configRevision: config.revision, input },
     values: {
       source,
-      name: prefill?.name ?? profile?.name ?? (source === 'default' ? 'ChatGPT A' : `ChatGPT ${config.profiles.length + 1}`),
+      app,
+      name: prefill?.name ?? profile?.name ?? suggestProfileName(app, source === 'migration' ? 'managed' : source, config.profiles),
       note: prefill?.note ?? profile?.note ?? '',
       color: prefill?.color ?? profile?.color ?? '#be185d',
       root: prefill?.root ?? '',
@@ -268,7 +275,7 @@ function readableError(reason: unknown): string {
 function diagnosticSummary(message: string | null | undefined): string | undefined {
   if (!message) return undefined
   if (message.includes('启动超时')) return '启动超时，未发现实例主进程'
-  if (message.includes('未检测到对应桌面应用')) return '未检测到 ChatGPT 桌面应用'
+  if (message.includes('未检测到对应桌面应用')) return '未检测到对应桌面应用'
   if (message.includes('启动前无法初始化实例资料目录')) return '无法初始化实例资料目录'
   if (message.includes('启动前无法准备实例图标')) return '无法准备启动所需的实例图标'
   if (message.includes('资料目录')) return '记录涉及实例资料目录'
@@ -284,10 +291,11 @@ function processResult(profile: Profile, snapshot: Snapshot): Result {
   return result(`${profile.name} · ${stateLabels[state]}`, {
     instanceId: profile.id, state, visible: runtime?.visible, sampledAt: snapshot.sampledAt,
     cpu: usage.cpu, memoryBytes: usage.memory, count: usage.count,
-    source: profile.source, proxyMode: profile.proxy.mode, appliedProxyMode: runtime?.appliedProxy?.mode,
+    app: profile.app, source: profile.source, proxyMode: profile.proxy.mode, appliedProxyMode: runtime?.appliedProxy?.mode,
     diagnostic: diagnosticSummary(runtime?.error), appearanceIssue: !!runtime?.appearanceError,
     processes: processes.map(({ name, role, cpu, memory, disk, network }) => ({ name, role, cpu, memory, disk, network })),
   }, [
+    '应用类型 ' + appLabels[profile.app],
     `已采样 ${new Date(snapshot.sampledAt).toLocaleString()}`,
     `运行时长 ${formatUptime(runtime?.startedAt, snapshot.sampledAt)}`,
     profile.note && `备注 ${profile.note}`,
@@ -308,6 +316,7 @@ async function loadConfiguration(action: 'bootstrap' | 'restore'): Promise<Resul
   if (manager.error) throw new Error(manager.error)
   return result(action === 'restore' ? '已恢复管理器配置。' : '已重新读取配置和安装信息。', {
     instances: manager.profiles.length, installationVersion: manager.installation?.version ?? null,
+    antigravityInstallationVersion: manager.antigravityInstallation?.version ?? null,
   }, manager.installation?.path)
 }
 
@@ -387,7 +396,7 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
     if (!manager.backupAvailable) return result('当前没有可在助手中恢复的配置备份。', undefined, manager.error, 'error')
     return confirmation(action, '从备份恢复管理器配置', '恢复配置', '使用可用备份恢复实例列表和设置。')
   }
-  if (action === 'exitManager') return confirmation(action, '退出 MultiAWE', '退出管理器', '管理器将退出，已运行的 ChatGPT 实例继续运行。')
+  if (action === 'exitManager') return confirmation(action, '退出 MultiAWE', '退出管理器', '管理器将退出，已运行的实例继续运行。')
   if (!manager.config) await loadConfiguration('bootstrap')
   const config = manager.config
   if (!config) throw new Error('无法读取管理器配置。')
@@ -433,7 +442,17 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
       break
   }
 
-  const profile = targetFor(input, config.profiles)
+  const codex = action === 'listCodexChats' || action === 'openCodexChat' || action === 'newCodexChat'
+  const availableProfiles = codex || action === 'exportInstance'
+    ? config.profiles.filter(profile => profile.app === 'chatgpt' && (!codex || profile.source !== 'default'))
+    : config.profiles
+  if (availableProfiles !== config.profiles) {
+    const targets = matchingProfiles(config.profiles, input.target)
+    if (!availableProfiles.length || (targets.length && !targets.some(target => availableProfiles.includes(target)))) {
+      return result(codex ? '此操作适用于独立 ChatGPT 实例。' : '此操作适用于 ChatGPT 实例。', undefined, undefined, 'error')
+    }
+  }
+  const profile = targetFor(input, availableProfiles)
   if ('kind' in profile) return profile
   switch (action) {
     case 'inspectInstance':
@@ -452,7 +471,9 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
     case 'forceStopInstance':
     case 'restartInstance':
       return confirmation(action, `${lifecycle[action].label} ${profile.name}`, lifecycle[action].label,
-        '正在进行的 ChatGPT 或 Codex 任务可能中断。', profile.id)
+        profile.app === 'antigravity' && action === 'restartInstance'
+          ? '先尝试关闭窗口，必要时结束实例进程，确认退出后再启动。'
+          : '实例中正在进行的任务可能中断。', profile.id)
     case 'openFolder':
       return form(action, `打开 ${profile.name} 的资料目录`, {
         values: { folder: 'profile' }, submitLabel: '打开目录', targetId: profile.id,
@@ -525,8 +546,8 @@ function proxyForm(input: AssistantToolInput, proxy: ProxyConfig, profile?: Prof
   })
 }
 
-async function checkProxy(proxy: ProxyConfig): Promise<Result> {
-  const response = await native<NativeMessage & { address: string | null }>({ action: 'checkProxy', proxy })
+async function checkProxy(proxy: ProxyConfig, app?: Profile['app']): Promise<Result> {
+  const response = await native<NativeMessage & { address: string | null }>({ action: 'checkProxy', proxy, app })
   return result(response.address ? '代理 TCP 端口可达。' : '当前配置为直连。', { mode: proxy.mode, checkedPort: !!response.address },
     [response.address, response.message].filter(Boolean).join(' · '))
 }
@@ -544,8 +565,13 @@ async function openCodex(profile: Profile, threadId: string | null) {
 async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction, current?: Profile): Promise<AssistantPlan> {
   const isImport = !current && (plan.action === 'importInstance' || values.source === 'migration')
   const source = current?.source ?? (isImport ? 'managed' : values.source)
+  const app = current?.app ?? values.app ?? 'chatgpt'
+  if (isImport && app !== 'chatgpt') throw new Error('迁移包导入仅适用于 ChatGPT。')
+  if (source === 'imported' && values.candidateRoot && !getManagerStore().candidates.some(
+    candidate => candidate.root === values.candidateRoot && candidate.app === app,
+  )) throw new Error('所选资料目录与应用类型不符。')
   const profileInput = parseProfileInput({
-    app: 'chatgpt',
+    app,
     name: text(values, 'name', '实例名称'),
     note: typeof values.note === 'string' ? values.note : '',
     color: source === 'default' ? current?.color ?? '#be185d' : values.color,
@@ -664,11 +690,11 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
     case 'refresh':
       return run({}, () => loadConfiguration('bootstrap'))
     case 'listInstances': {
-      const profiles = manager.profiles.map(({ id, name, source }) => ({ id, name, source }))
+      const profiles = manager.profiles.map(({ id, name, app, source }) => ({ id, name, app, source }))
       return run({}, async () => {
         const snapshot = await readSnapshot()
         const items = profiles.map(profile => ({ ...profile, state: snapshot.profiles.find(p => p.id === profile.id)?.state ?? 'unknown' }))
-        return result(`共 ${items.length} 个实例。`, items, items.map(p => `${p.name} · ${stateLabels[p.state]}`).join('\n'))
+        return result(`共 ${items.length} 个实例。`, items, items.map(p => `${p.name} · ${appLabels[p.app]} · ${stateLabels[p.state]}`).join('\n'))
       })
     }
     case 'inspectInstance':
@@ -679,10 +705,12 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
       const { theme, closeBehavior, defaultProxy, defaultRoot } = manager.config!.settings
       return run({}, async () => result('已读取全局设置。', {
         theme, closeBehavior, proxyMode: defaultProxy.mode, installationVersion: manager.installation?.version ?? null,
+        antigravityInstallationVersion: manager.antigravityInstallation?.version ?? null,
       }, [
         `主题 ${themes.find(t => t.value === theme)?.label}`, `关闭窗口 ${closeBehaviors.find(t => t.value === closeBehavior)?.label}`,
         `默认资料目录 ${defaultRoot}`, `默认代理 ${proxyLabels[defaultProxy.mode]} ${defaultProxy.url}`.trimEnd(),
-        `安装版本 ${manager.installation?.version ?? '未检测到'}`, manager.installation?.path,
+        `ChatGPT ${manager.installation?.version ?? '未检测到'}`, manager.installation?.path,
+        `Antigravity ${manager.antigravityInstallation?.version ?? '未检测到'}`, manager.antigravityInstallation?.path,
         manager.dataDir && `管理器目录 ${manager.dataDir}`,
       ].filter(Boolean).join('\n')))
     }
@@ -725,7 +753,7 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
       return run({}, () => executeLifecycle(action, profile!))
     case 'checkProxy': {
       const proxy = proxyFrom(values)
-      return run({ proxy }, () => checkProxy(proxy))
+      return run(profile ? { proxy, app: profile.app } : { proxy }, () => checkProxy(proxy, profile?.app))
     }
     case 'createShortcut': {
       const name = text(values, 'name', '快捷方式名称')

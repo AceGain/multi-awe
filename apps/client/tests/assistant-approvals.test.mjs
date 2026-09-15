@@ -5,7 +5,7 @@ import { createServer } from 'vite'
 
 const clientRoot = fileURLToPath(new URL('../', import.meta.url))
 const sourceRoot = fileURLToPath(new URL('../src', import.meta.url))
-const profile = { id: 'instance-b', name: 'B', source: 'managed', proxy: { mode: 'direct', url: '' } }
+const profile = { id: 'instance-b', name: 'B', app: 'chatgpt', source: 'managed', proxy: { mode: 'direct', url: '' } }
 const start = { action: 'startInstance', target: 'B' }
 const requests = []
 let tavilySecret = null
@@ -100,6 +100,15 @@ test('authorized calls still collect missing targets and private form inputs', a
   assert.equal(result.output.approval.audit.operation.parameters.path, 'private/export')
   assert.equal(requests.find(request => request.action === 'exportInstance').password, 'secret-password')
   assert.ok(!JSON.stringify(result.output).includes('secret-password'))
+})
+
+test('ChatGPT-specific tools reject an explicit Antigravity target', async () => {
+  manager.config.profiles.push({ ...profile, id: 'instance-a', name: 'Antigravity A', app: 'antigravity' })
+  for (const action of ['exportInstance', 'listCodexChats', 'openCodexChat', 'newCodexChat']) {
+    const result = await prepare({ action, target: 'Antigravity A' }, true)
+    assert.equal(result.output.status, 'error')
+  }
+  assert.deepEqual(requests, [])
 })
 
 test('desktop execution stops when the approved configuration, authorization or target is stale', async () => {

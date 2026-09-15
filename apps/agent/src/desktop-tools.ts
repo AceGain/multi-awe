@@ -50,7 +50,7 @@ function defineDesktopTool(
     }
     if (input.action === 'createInstance' && source === 'default' &&
         [root, color, proxyMode, proxyAddress].some(value => value !== undefined)) {
-      context.addIssue({ code: 'custom', path: ['source'], message: '接入系统默认实例时只预填名称、备注和是否启动。' })
+      context.addIssue({ code: 'custom', path: ['source'], message: '接入系统默认实例时可预填应用类型、名称、备注和是否启动。' })
     }
   })
   return { description, inputSchema }
@@ -95,6 +95,7 @@ const desktopToolDefinitions = {
       },
       createInstance: {
         ...newProfileFields,
+        app: z.enum(['chatgpt', 'antigravity']).optional().describe('ChatGPT 或 Antigravity 桌面应用类型'),
         source: z.enum(['default', 'managed', 'imported']).optional().describe('接入系统默认、新建独立实例或接入已有资料目录'),
       },
       editInstance: { target, ...profileFields },
@@ -107,7 +108,7 @@ const desktopToolDefinitions = {
     },
   ),
   multi_awe_migration: defineDesktopTool(
-    '导出实例迁移包、从迁移包导入实例或从本机备份恢复管理器配置。路径可通过本机文件选择器补齐，迁移包密码由本机表单收集。',
+    '导出或导入 ChatGPT 实例迁移包，或从本机备份恢复管理器配置。路径可通过本机文件选择器补齐，迁移包密码由本机表单收集。',
     {
       exportInstance: { target, path, scope: z.enum(['login', 'instance']).optional() },
       importInstance: { ...newProfileFields, path, scope: z.enum(['login', 'package']).optional() },
