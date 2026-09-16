@@ -1,7 +1,7 @@
 use super::ffi::*;
 use crate::{
     error::Result,
-    models::{ANTIGRAVITY, CHATGPT, Installation},
+    models::{ANTIGRAVITY, CHATGPT, CLAUDE, Installation},
 };
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::{
@@ -12,29 +12,71 @@ use windows_sys::Win32::{
 };
 
 pub(crate) const FAMILY: &str = "OpenAI.Codex_2p2nqsd0c76g0";
+pub(crate) const CLAUDE_FAMILY: &str = "Claude_pzs8sxrjxfjjc";
 pub(crate) const ANTIGRAVITY_EXE: &str = "Antigravity.exe";
 pub(crate) const CHATGPT_EXE: &str = "ChatGPT.exe";
+pub(crate) const CLAUDE_EXE: &str = "Claude.exe";
 
 pub fn for_app(app: &str) -> Option<Installation> {
     match app {
         CHATGPT => detect(),
         ANTIGRAVITY => detect_antigravity(),
+        CLAUDE => detect_package(CLAUDE_FAMILY, CLAUDE_EXE).or_else(detect_claude_standalone),
         _ => None,
     }
 }
 
 pub(crate) fn executable_name(app: &str) -> &'static str {
-    if app == ANTIGRAVITY {
-        ANTIGRAVITY_EXE
-    } else {
-        CHATGPT_EXE
+    match app {
+        ANTIGRAVITY => ANTIGRAVITY_EXE,
+        CLAUDE => CLAUDE_EXE,
+        _ => CHATGPT_EXE,
     }
 }
 
 pub(crate) fn is_app_executable(name: &str) -> bool {
-    [CHATGPT_EXE, ANTIGRAVITY_EXE]
+    [CHATGPT_EXE, ANTIGRAVITY_EXE, CLAUDE_EXE]
         .iter()
         .any(|app| name.eq_ignore_ascii_case(app))
+}
+
+fn detect_claude_standalone() -> Option<Installation> {
+    let install = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("AnthropicClaude");
+    claude_squirrel_installation(&install)
+}
+
+fn claude_squirrel_installation(install: &Path) -> Option<Installation> {
+    // Squirrel's top-level Claude.exe is an updater stub. Claude Code also has a
+    // claude.exe, so only accept a versioned Electron desktop installation.
+    std::fs::read_dir(install)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let directory = entry.file_name();
+            let version = directory.to_str()?.strip_prefix("app-")?;
+            let parts: Vec<u32> = version
+                .split('.')
+                .map(str::parse)
+                .collect::<std::result::Result<_, _>>()
+                .ok()?;
+            let exe = entry.path().join(CLAUDE_EXE);
+            if parts.len() < 3
+                || !exe.is_file()
+                || !entry.path().join("resources/app.asar").is_file()
+            {
+                return None;
+            }
+            Some((
+                parts,
+                Installation {
+                    version: version.into(),
+                    path: exe.to_string_lossy().into_owned(),
+                    family: String::new(),
+                },
+            ))
+        })
+        .max_by(|left, right| left.0.cmp(&right.0))
+        .map(|(_, app)| app)
 }
 
 fn detect_antigravity() -> Option<Installation> {
@@ -121,6 +163,14 @@ fn file_version(exe: &Path) -> Option<String> {
 }
 
 pub(crate) fn chatgpt_alias() -> Result<Option<PathBuf>> {
+    package_alias(FAMILY, "chatgpt-desktop.exe")
+}
+
+pub(crate) fn claude_alias() -> Result<Option<PathBuf>> {
+    package_alias(CLAUDE_FAMILY, "claude-desktop.exe")
+}
+
+fn package_alias(family: &str, alias: &str) -> Result<Option<PathBuf>> {
     // An elevated lifecycle helper must only execute the protected package image.
     if super::process::is_elevated(std::process::id())? {
         return Ok(None);
@@ -131,10 +181,7 @@ pub(crate) fn chatgpt_alias() -> Result<Option<PathBuf>> {
     else {
         return Ok(None);
     };
-    let path = local
-        .join("Microsoft/WindowsApps")
-        .join(FAMILY)
-        .join("chatgpt-desktop.exe");
+    let path = local.join("Microsoft/WindowsApps").join(family).join(alias);
     // The Windows SDK reports the reparse tag in dwReserved0 for an exact file lookup.
     const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001b;
     let registered = unsafe {
@@ -163,12 +210,16 @@ unsafe extern "system" {
 }
 
 pub fn detect() -> Option<Installation> {
+    detect_package(FAMILY, CHATGPT_EXE)
+}
+
+fn detect_package(family: &str, executable: &str) -> Option<Installation> {
     unsafe {
-        let family = wide(FAMILY);
+        let family_wide = wide(family);
         let mut count = 0;
         let mut size = 0;
         let code = GetPackagesByPackageFamily(
-            family.as_ptr(),
+            family_wide.as_ptr(),
             &mut count,
             std::ptr::null_mut(),
             &mut size,
@@ -180,7 +231,7 @@ pub fn detect() -> Option<Installation> {
         let mut names = vec![std::ptr::null_mut(); count as usize];
         let mut buffer = vec![0u16; size as usize];
         if GetPackagesByPackageFamily(
-            family.as_ptr(),
+            family_wide.as_ptr(),
             &mut count,
             names.as_mut_ptr(),
             &mut size,
@@ -203,13 +254,13 @@ pub fn detect() -> Option<Installation> {
             }
             let exe = std::path::PathBuf::from(string(path.as_ptr()))
                 .join("app")
-                .join("ChatGPT.exe");
+                .join(executable);
             if exe.is_file() {
                 let version = full.split('_').nth(1).unwrap_or_default().to_string();
                 installations.push(Installation {
                     version,
                     path: exe.to_string_lossy().into_owned(),
-                    family: FAMILY.into(),
+                    family: family.into(),
                 });
             }
         }
@@ -220,5 +271,31 @@ pub fn detect() -> Option<Installation> {
                 .collect::<Vec<_>>()
         });
         installations.pop()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_squirrel_chooses_latest_complete_desktop_installation() {
+        let base = tempfile::tempdir().unwrap();
+        for (version, has_resources) in [("1.9.0", true), ("1.11.0", true), ("2.0.0", false)] {
+            let dir = base.path().join(format!("app-{version}"));
+            std::fs::create_dir_all(dir.join("resources")).unwrap();
+            std::fs::write(dir.join(CLAUDE_EXE), []).unwrap();
+            if has_resources {
+                std::fs::write(dir.join("resources/app.asar"), []).unwrap();
+            }
+        }
+        std::fs::write(base.path().join(CLAUDE_EXE), []).unwrap();
+        let found = claude_squirrel_installation(base.path()).unwrap();
+        assert_eq!(found.version, "1.11.0");
+        assert_eq!(
+            Path::new(&found.path),
+            base.path().join("app-1.11.0").join(CLAUDE_EXE)
+        );
+        assert!(found.family.is_empty());
     }
 }

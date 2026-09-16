@@ -346,8 +346,8 @@ impl Engine {
             Request::ApplyAppearance { id } => profiles::appearance(self, &config, id),
             Request::Shortcut { id, name, replace } => {
                 let profile = profiles::get(&config, id)?;
-                let icon = if profile.app == ANTIGRAVITY {
-                    platform::windows::installation::for_app(ANTIGRAVITY)
+                let icon = if profile.app != CHATGPT {
+                    platform::windows::installation::for_app(&profile.app)
                         .map(|app| PathBuf::from(app.path))
                         .unwrap_or_else(|| self.executable.clone())
                 } else {
@@ -424,10 +424,15 @@ impl Engine {
         if let Ok(dir) = std::fs::read_dir(&config.settings.default_root) {
             for item in dir.flatten() {
                 let root = item.path();
-                if root.join("desktop-data").is_dir()
-                    && root.join("home/.gemini/antigravity").is_dir()
-                    && !root.join("codex-home").exists()
-                {
+                if root.join("desktop-data").is_dir() && !root.join("codex-home").exists() {
+                    let (app, title) = match (
+                        root.join("home/.gemini/antigravity").is_dir(),
+                        root.join("claude-config").is_dir(),
+                    ) {
+                        (true, false) => (ANTIGRAVITY, "Antigravity"),
+                        (false, true) => (CLAUDE, "Claude"),
+                        _ => continue,
+                    };
                     let directory = item.file_name();
                     let directory = directory.to_string_lossy();
                     let label: String = if uuid::Uuid::parse_str(&directory).is_ok() {
@@ -436,8 +441,8 @@ impl Engine {
                         directory.chars().take(27).collect()
                     };
                     candidates.push(Candidate {
-                        app: ANTIGRAVITY.into(),
-                        name: format!("Antigravity {label}"),
+                        app: app.into(),
+                        name: format!("{title} {label}"),
                         root: root.to_string_lossy().into_owned(),
                     });
                 }
@@ -448,6 +453,7 @@ impl Engine {
             data_dir: self.storage.data.to_string_lossy().into_owned(),
             installation: platform::windows::installation::detect(),
             antigravity_installation: platform::windows::installation::for_app(ANTIGRAVITY),
+            claude_installation: platform::windows::installation::for_app(CLAUDE),
             candidates,
             logs: logging::read(&self.storage.data),
         }

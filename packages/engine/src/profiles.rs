@@ -184,18 +184,14 @@ fn reopen_window(
     profile: &Profile,
     main: &ProcessInfo,
 ) -> Result<()> {
-    if profile.app == ANTIGRAVITY {
+    if profile.app != CHATGPT {
         require(
             crate::platform::windows::paths::same(&main.executable, &installation.path),
-            "无法确认当前 Antigravity 主进程的安装位置。",
+            "无法确认当前主进程的安装位置。",
         )?;
-        if profile.source == "default" {
-            launcher::start_antigravity_source(installation)
-        } else {
-            launcher::reopen(installation, executable, data, &profile.id, main, None)
-        }
-    } else if profile.source == "default" {
-        launcher::default_app(installation)
+    }
+    if profile.source == "default" {
+        launcher::start_source(installation, &profile.app)
     } else {
         launcher::reopen(installation, executable, data, &profile.id, main, None)
     }
@@ -462,8 +458,8 @@ pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<V
 }
 pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     let profile = get(config, id)?;
-    if profile.app == ANTIGRAVITY {
-        // The standalone app can keep running in the tray after its window closes.
+    if profile.app != CHATGPT {
+        // Claude and Antigravity can stay in the tray after their windows close.
         stop(engine, config, id, false)?;
         return start(engine, config, id);
     }

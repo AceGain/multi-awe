@@ -42,7 +42,7 @@ fn matches_main(
     if !is_app_main(process, &profile.app) || process.command.is_empty() {
         return false;
     }
-    if (profile.source == "default" || profile.app == ANTIGRAVITY)
+    if (profile.source == "default" || profile.app != CHATGPT)
         && !installed.is_some_and(|app| paths::same(&process.executable, &app.path))
     {
         return false;
@@ -54,18 +54,6 @@ fn matches_main(
     }
     user_data
         .is_some_and(|value| paths::same(value, &isolated_user_data(profile).to_string_lossy()))
-}
-
-fn installation_for<'a>(
-    profile: &Profile,
-    chatgpt: &'a Option<Installation>,
-    antigravity: &'a Option<Installation>,
-) -> Option<&'a Installation> {
-    if profile.app == ANTIGRAVITY {
-        antigravity.as_ref()
-    } else {
-        chatgpt.as_ref()
-    }
 }
 
 fn is_source_chatgpt(
@@ -103,15 +91,21 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
     let config = storage.read()?;
     let mut profiles = config.profiles;
     profiles.retain(|profile| profile.source != "default");
-    let processes =
-        process::scan_named(&[installation::CHATGPT_EXE, installation::ANTIGRAVITY_EXE])?;
-    let chatgpt = installation::detect();
-    let antigravity = installation::for_app(ANTIGRAVITY);
+    let processes = process::scan_named(&[
+        installation::CHATGPT_EXE,
+        installation::ANTIGRAVITY_EXE,
+        installation::CLAUDE_EXE,
+    ])?;
+    let installations = PROFILE_APPS
+        .into_iter()
+        .filter(|app| *app == CHATGPT || profiles.iter().any(|profile| profile.app == *app))
+        .filter_map(|app| Some((app, installation::for_app(app)?)))
+        .collect::<HashMap<_, _>>();
     let profiles: Vec<(Profile, u32)> = profiles
         .into_iter()
         .filter_map(|profile| {
             let record = storage.runtime(&profile.id);
-            let installed = installation_for(&profile, &chatgpt, &antigravity);
+            let installed = installations.get(profile.app.as_str());
             processes
                 .iter()
                 .find(|main| {
@@ -131,11 +125,12 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
         })
         .collect();
     let isolated_pids = profiles.iter().map(|(_, pid)| *pid).collect::<HashSet<_>>();
-    let source_pids = chatgpt
+    let source_pids = installations
+        .get(CHATGPT)
         .map(|installation| {
             processes
                 .iter()
-                .filter(|process| is_source_chatgpt(process, &installation, &isolated_pids))
+                .filter(|process| is_source_chatgpt(process, installation, &isolated_pids))
                 .map(|process| process.pid)
                 .collect()
         })
@@ -155,6 +150,28 @@ pub(crate) fn sample(
     appearance: &crate::appearance::Supervisor,
 ) -> Result<Snapshot> {
     let mut processes = process::scan()?;
+    let installations = PROFILE_APPS
+        .into_iter()
+        .filter(|app| {
+            config
+                .profiles
+                .iter()
+                .any(|p| p.app == *app && (*app != CHATGPT || p.source == "default"))
+                || *app == CLAUDE
+                    && processes
+                        .iter()
+                        .any(|p| p.name.eq_ignore_ascii_case(installation::CLAUDE_EXE))
+        })
+        .filter_map(|app| Some((app, installation::for_app(app)?)))
+        .collect::<HashMap<_, _>>();
+    // The standalone Claude Code CLI and Claude Desktop share the executable name.
+    let is_desktop_image = |process: &ProcessInfo| {
+        installation::is_app_executable(&process.name)
+            && (!process.name.eq_ignore_ascii_case(installation::CLAUDE_EXE)
+                || installations
+                    .get(CLAUDE)
+                    .is_some_and(|app| paths::same(&process.executable, &app.path)))
+    };
     let mut excluded: HashSet<u32> = processes
         .iter()
         .filter(|p| {
@@ -167,7 +184,7 @@ pub(crate) fn sample(
         let mut changed = false;
         for p in &processes {
             if excluded.contains(&p.parent_pid)
-                && !installation::is_app_executable(&p.name)
+                && !is_desktop_image(p)
                 && !p.command.contains("--appearance-helper")
                 && excluded.insert(p.pid)
             {
@@ -180,21 +197,9 @@ pub(crate) fn sample(
     }
     let mut owners: HashMap<u32, (String, String)> = HashMap::new();
     let mut records = HashMap::new();
-    let chatgpt = config
-        .profiles
-        .iter()
-        .any(|p| p.app == CHATGPT && p.source == "default")
-        .then(installation::detect)
-        .flatten();
-    let antigravity = config
-        .profiles
-        .iter()
-        .any(|p| p.app == ANTIGRAVITY)
-        .then(|| installation::for_app(ANTIGRAVITY))
-        .flatten();
     for profile in &config.profiles {
         let record = storage.runtime(&profile.id);
-        let installed = installation_for(profile, &chatgpt, &antigravity);
+        let installed = installations.get(profile.app.as_str());
         for p in &processes {
             if matches_main(p, profile, installed) {
                 owners.insert(p.pid, (profile.id.clone(), "main".into()));
@@ -228,7 +233,7 @@ pub(crate) fn sample(
         for p in &processes {
             if excluded.contains(&p.pid)
                 || owners.contains_key(&p.pid)
-                || installation::is_app_executable(&p.name) && !p.command.contains("--type=")
+                || is_desktop_image(p) && !p.command.contains("--type=")
             {
                 continue;
             }
@@ -249,7 +254,7 @@ pub(crate) fn sample(
     processes.retain(|p| {
         !excluded.contains(&p.pid)
             && (owners.contains_key(&p.pid)
-                || installation::is_app_executable(&p.name)
+                || is_desktop_image(p)
                 || p.name.eq_ignore_ascii_case("codex.exe"))
     });
     let sampled_at = now();
@@ -535,6 +540,35 @@ mod tests {
         assert!(!matches_main(&main, &profile, Some(&installed)));
         main.command = "Antigravity.exe".into();
         assert!(matches_main(&main, &profile, Some(&installed)));
+    }
+
+    #[test]
+    fn claude_desktop_and_cli_with_the_same_name_are_distinguished() {
+        let installed = Installation {
+            version: "6.0.0".into(),
+            path: r"C:\Programs\Claude\Claude.exe".into(),
+            family: installation::CLAUDE_FAMILY.into(),
+        };
+        let mut profile: Profile = serde_json::from_value(serde_json::json!({
+            "id": "fixture", "createdAt": "", "app": "claude", "name": "Claude A", "note": "",
+            "source": "managed", "color": "#be185d", "root": r"C:\Profile A",
+            "proxy": {"mode": "direct", "url": ""}
+        }))
+        .unwrap();
+        let mut main = process();
+        main.name = "claude.exe".into();
+        main.command = r#"Claude.exe "--user-data-dir=C:\Profile A\desktop-data""#.into();
+        main.executable = installed.path.clone();
+        assert!(matches_main(&main, &profile, Some(&installed)));
+        main.executable = r"C:\CLI\claude.exe".into();
+        assert!(!matches_main(&main, &profile, Some(&installed)));
+        main.executable = installed.path.clone();
+        profile.input.source = "default".into();
+        assert!(!matches_main(&main, &profile, Some(&installed)));
+        main.command = "Claude.exe".into();
+        assert!(matches_main(&main, &profile, Some(&installed)));
+        main.executable = r"C:\CLI\claude.exe".into();
+        assert!(!matches_main(&main, &profile, Some(&installed)));
     }
 
     #[test]

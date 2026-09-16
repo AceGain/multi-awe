@@ -1,7 +1,7 @@
 // Generated from packages/engine/src/models.rs. Do not edit.
 export type ProxyConfig = { mode: 'system' | 'manual' | 'direct', url: string, };
-export type ProfileInput = { app: 'chatgpt' | 'antigravity', name: string, note: string, color: string, source: 'default' | 'managed' | 'imported', root: string, proxy: ProxyConfig, };
-export type Profile = { id: string, createdAt: string, app: 'chatgpt' | 'antigravity', name: string, note: string, color: string, source: 'default' | 'managed' | 'imported', root: string, proxy: ProxyConfig, };
+export type ProfileInput = { app: 'chatgpt' | 'antigravity' | 'claude', name: string, note: string, color: string, source: 'default' | 'managed' | 'imported', root: string, proxy: ProxyConfig, };
+export type Profile = { id: string, createdAt: string, app: 'chatgpt' | 'antigravity' | 'claude', name: string, note: string, color: string, source: 'default' | 'managed' | 'imported', root: string, proxy: ProxyConfig, };
 export type Settings = { defaultRoot: string, defaultProxy: ProxyConfig, closeBehavior: 'tray' | 'exit', theme: 'auto' | 'light' | 'dark', };
 export type Config = { version: number, revision: number, profiles: Array<Profile>, settings: Settings, };
 export type ProcessInfo = { pid: number, parentPid: number, createdAt: string, name: string, profileId: string | null, role: 'main' | 'codex' | 'child' | 'helper' | 'unassigned', memory: number | null, cpuSeconds: number | null, cpu: number | null, disk: number | null, network: number | null, visible: boolean, };
@@ -11,4 +11,4 @@ export type IoSampling = { state: 'starting' | 'ready' | 'permissionRequired' | 
 export type Installation = { version: string, path: string, family: string, };
 export type Candidate = { app: ProfileInput['app'], name: string, root: string, };
 export type LogEntry = { time: string, profileId: string | null, action: string, message: string, };
-export type Bootstrap = { config: Config, dataDir: string, installation: Installation | null, antigravityInstallation: Installation | null, candidates: Array<Candidate>, logs: Array<LogEntry>, };
+export type Bootstrap = { config: Config, dataDir: string, installation: Installation | null, antigravityInstallation: Installation | null, claudeInstallation: Installation | null, candidates: Array<Candidate>, logs: Array<LogEntry>, };

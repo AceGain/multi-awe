@@ -2,7 +2,7 @@ import type { Config, ProfileInput, Settings } from '../generated/native'
 import * as v from 'valibot'
 
 export const ThemeSchema = v.picklist(['auto', 'light', 'dark'])
-export const ProfileAppSchema = v.picklist(['chatgpt', 'antigravity'])
+export const ProfileAppSchema = v.picklist(['chatgpt', 'antigravity', 'claude'])
 
 export const PreferencesSchema = v.object({
   theme: v.optional(ThemeSchema, 'auto'),

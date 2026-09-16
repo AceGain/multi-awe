@@ -1,7 +1,7 @@
 use super::ffi::*;
 use crate::{
     error::{Error, Result},
-    models::{ANTIGRAVITY, Installation, ProcessInfo, Profile},
+    models::{ANTIGRAVITY, CHATGPT, CLAUDE, Installation, ProcessInfo, Profile},
 };
 use std::{
     ffi::c_void,
@@ -71,7 +71,7 @@ pub(crate) fn antigravity_command(
     proxy: Option<&str>,
 ) -> Result<Command> {
     let home = root.join("home");
-    let mut command = antigravity_base_command(executable)?;
+    let mut command = electron_command(executable, executable)?;
     command
         .arg(format!(
             "--user-data-dir={}",
@@ -85,17 +85,47 @@ pub(crate) fn antigravity_command(
     Ok(command)
 }
 
+pub(crate) fn claude_command(
+    program: &Path,
+    executable: &Path,
+    root: &Path,
+    proxy: Option<&str>,
+) -> Result<Command> {
+    let mut command = electron_command(program, executable)?;
+    command
+        .arg(format!(
+            "--user-data-dir={}",
+            root.join("desktop-data").display()
+        ))
+        .env_remove("CLAUDE_USER_DATA_DIR")
+        .env("CLAUDE_CONFIG_DIR", root.join("claude-config"));
+    configure_proxy(&mut command, proxy);
+    Ok(command)
+}
+
+pub(crate) fn check_claude_isolation(installation: &Installation) -> Result<()> {
+    // MSIX 2.42304.x redirects an explicit user-data-dir to the default account.
+    crate::error::require(
+        installation.family != super::installation::CLAUDE_FAMILY
+            || !installation.version.starts_with("2.42304."),
+        "此版本的 Claude Desktop 会忽略独立资料目录，请更新应用后重试。",
+    )
+}
+
 pub(crate) fn start(
     installation: &Installation,
     exe: &Path,
     data: &Path,
     profile: &Profile,
 ) -> Result<()> {
-    if profile.app != ANTIGRAVITY {
+    if profile.app == CHATGPT {
         return start_chatgpt(installation, exe, data, profile);
     }
     if profile.source == "default" {
-        return start_antigravity_source(installation);
+        return start_source(installation, &profile.app);
+    }
+    if profile.app == CLAUDE {
+        check_claude_isolation(installation)?;
     }
     hidden(exe)
         .args(["--isolated-launch", "--data-dir"])
@@ -105,23 +135,28 @@ pub(crate) fn start(
     Ok(())
 }
 
-pub(crate) fn start_antigravity_source(installation: &Installation) -> Result<()> {
-    let home =
-        super::paths::windows_user_home().ok_or_else(|| Error::new("用户资料路径不可用。"))?;
-    antigravity_base_command(Path::new(&installation.path))?
-        .env("USERPROFILE", &home)
-        .env("HOME", &home)
-        .spawn()?;
+pub(crate) fn start_source(installation: &Installation, app: &str) -> Result<()> {
+    if !installation.family.is_empty() {
+        return default_app(installation);
+    }
+    let image = Path::new(&installation.path);
+    let mut command = electron_command(image, image)?;
+    if app == ANTIGRAVITY {
+        let home =
+            super::paths::windows_user_home().ok_or_else(|| Error::new("用户资料路径不可用。"))?;
+        command.env("USERPROFILE", &home).env("HOME", &home);
+    }
+    command.spawn()?;
     Ok(())
 }
 
-fn antigravity_base_command(image: &Path) -> Result<Command> {
-    let mut command = hidden(image);
+fn electron_command(program: &Path, image: &Path) -> Result<Command> {
+    let mut command = hidden(program);
     command
         .current_dir(
             image
                 .parent()
-                .ok_or_else(|| Error::new("Antigravity 安装路径无效。"))?,
+                .ok_or_else(|| Error::new("桌面应用安装路径无效。"))?,
         )
         .env_remove("DEV_URL")
         .env_remove("ELECTRON_RUN_AS_NODE")
@@ -352,8 +387,16 @@ fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> 
     }
 }
 pub fn default_app(installation: &Installation) -> Result<()> {
+    let app_id = if installation.family == super::installation::CLAUDE_FAMILY {
+        "Claude"
+    } else {
+        "App"
+    };
     Command::new("explorer.exe")
-        .arg(format!("shell:AppsFolder\\{}!App", installation.family))
+        .arg(format!(
+            "shell:AppsFolder\\{}!{app_id}",
+            installation.family
+        ))
         .spawn()?;
     Ok(())
 }
@@ -376,6 +419,50 @@ pub fn appearance(exe: &Path, data: &Path, id: &str, pid: u32, created: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_separates_desktop_and_code_data_for_alias_and_image() {
+        let executable = Path::new(r"C:\Program Files\WindowsApps\Claude\app\Claude.exe");
+        let alias = Path::new(r"C:\Aliases\claude-desktop.exe");
+        let root = Path::new(r"C:\实例资料\Claude A");
+        for program in [alias, executable] {
+            let command =
+                claude_command(program, executable, root, Some("http://localhost:8080")).unwrap();
+            assert_eq!(command.get_program(), program.as_os_str());
+            assert_eq!(command.get_current_dir(), executable.parent());
+            let args = command.get_args().collect::<Vec<_>>();
+            assert_eq!(
+                args,
+                [
+                    r"--user-data-dir=C:\实例资料\Claude A\desktop-data",
+                    "--proxy-server=http://localhost:8080"
+                ]
+            );
+            let env: std::collections::HashMap<_, _> = command.get_envs().collect();
+            assert_eq!(
+                env[std::ffi::OsStr::new("CLAUDE_CONFIG_DIR")],
+                Some(std::ffi::OsStr::new(r"C:\实例资料\Claude A\claude-config"))
+            );
+            assert!(!env.contains_key(std::ffi::OsStr::new("CODEX_HOME")));
+        }
+    }
+
+    #[test]
+    fn only_known_claude_msix_regression_is_blocked() {
+        let mut installed = Installation {
+            version: "2.42304.2.0".into(),
+            path: "Claude.exe".into(),
+            family: super::super::installation::CLAUDE_FAMILY.into(),
+        };
+        assert!(check_claude_isolation(&installed).is_err());
+        for version in ["2.37337.1.0", "3.1623.0.0", "6.28899.6.0"] {
+            installed.version = version.into();
+            assert!(check_claude_isolation(&installed).is_ok());
+        }
+        installed.family.clear();
+        installed.version = "2.42304.2".into();
+        assert!(check_claude_isolation(&installed).is_ok());
+    }
 
     #[test]
     fn chatgpt_alias_and_image_launches_use_the_same_isolation_settings() {

@@ -1,6 +1,6 @@
 use crate::{
     error::{Error, Result, require},
-    models::{ANTIGRAVITY, Installation, Profile},
+    models::{CHATGPT, Installation, Profile},
 };
 use std::{
     io::Cursor,
@@ -72,7 +72,7 @@ pub fn ensure(data: &Path, profile: &Profile, installation: &Installation) -> Re
         return Ok(target);
     }
     let executable = Path::new(&installation.path);
-    let input = if profile.app == ANTIGRAVITY {
+    let input = if profile.app != CHATGPT {
         executable_icon(executable)?
     } else {
         let source = executable
@@ -125,7 +125,7 @@ fn executable_icon(executable: &Path) -> Result<Vec<u8>> {
             LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE,
         )
     });
-    require(!resources.0.is_null(), "无法读取 Antigravity 图标资源。")?;
+    require(!resources.0.is_null(), "无法读取桌面应用图标资源。")?;
     let read = |resource: windows_sys::Win32::Foundation::HRSRC| -> Option<&[u8]> {
         if resource.is_null() {
             return None;
@@ -158,7 +158,7 @@ fn executable_icon(executable: &Path) -> Result<Vec<u8>> {
             (&mut group as *mut _) as isize,
         )
     };
-    let group = read(group).ok_or_else(|| Error::new("Antigravity 缺少图标资源。"))?;
+    let group = read(group).ok_or_else(|| Error::new("桌面应用缺少图标资源。"))?;
     require(group.len() >= 6, "图标目录损坏。")?;
     let count = u16::from_le_bytes([group[4], group[5]]) as usize;
     require(count > 0 && group.len() >= 6 + count * 14, "图标目录损坏。")?;
@@ -169,7 +169,7 @@ fn executable_icon(executable: &Path) -> Result<Vec<u8>> {
         let id = u16::from_le_bytes([entry[12], entry[13]]);
         let frame =
             unsafe { FindResourceW(resources.0, id as usize as *const u16, 3 as *const u16) };
-        let frame = read(frame).ok_or_else(|| Error::new("Antigravity 图标帧缺失。"))?;
+        let frame = read(frame).ok_or_else(|| Error::new("桌面应用图标帧缺失。"))?;
         let offset = (6 + count * 16 + images.len()) as u32;
         entries.extend_from_slice(&entry[..8]);
         entries.extend_from_slice(&(frame.len() as u32).to_le_bytes());

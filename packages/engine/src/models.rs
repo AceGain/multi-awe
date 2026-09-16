@@ -3,6 +3,8 @@ use ts_rs::TS;
 
 pub const CHATGPT: &str = "chatgpt";
 pub const ANTIGRAVITY: &str = "antigravity";
+pub const CLAUDE: &str = "claude";
+pub const PROFILE_APPS: [&str; 3] = [CHATGPT, ANTIGRAVITY, CLAUDE];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, TS)]
 pub struct ProxyConfig {
@@ -14,7 +16,7 @@ pub struct ProxyConfig {
 #[serde(rename_all = "camelCase")]
 pub struct ProfileInput {
     #[serde(default = "default_app")]
-    #[ts(type = "'chatgpt' | 'antigravity'")]
+    #[ts(type = "'chatgpt' | 'antigravity' | 'claude'")]
     pub app: String,
     pub name: String,
     pub note: String,
@@ -184,6 +186,7 @@ pub struct Bootstrap {
     pub data_dir: String,
     pub installation: Option<Installation>,
     pub antigravity_installation: Option<Installation>,
+    pub claude_installation: Option<Installation>,
     pub candidates: Vec<Candidate>,
     pub logs: Vec<LogEntry>,
 }
