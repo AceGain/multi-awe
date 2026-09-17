@@ -7,7 +7,8 @@ import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { FolderOpen } from 'lucide-react'
-import { appLabels, ProfileInputSchema, type ProfileInput, type Request } from '@multi-awe/shared'
+import { appLabels, ProfileAppSchema, ProfileInputSchema, type ProfileInput, type Request } from '@multi-awe/shared'
+import { is } from 'valibot'
 import { fieldError } from '@/lib/field-error'
 import ProxyFields from './ProxyFields'
 import { native } from '@/services/native'
@@ -129,8 +130,11 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
     : '直接使用所选资料目录，并保留已有登录资料。'
   const rootPlaceholder = importing ? '留空使用默认位置，或输入尚不存在的新目录'
     : source === 'managed' ? '默认：' + (defaultRoot || '自动建立独立目录') + '（自定义目录须为空）'
-    : app === 'antigravity' ? '选择包含 desktop-data 和 home 的资料目录'
-      : '选择包含 desktop-data 和 codex-home 的资料目录'
+    : {
+      chatgpt: '选择包含 desktop-data 和 codex-home 的资料目录',
+      antigravity: '选择包含 desktop-data 和 home 的资料目录',
+      claude: '选择包含 desktop-data 和 claude-config 的资料目录',
+    }[app]
   const submitLabel = importing ? (busy ? '导入中…' : '导入并创建实例') : (busy ? '保存中…' : '保存实例')
 
   return (
@@ -147,13 +151,12 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
             <Field label="应用类型" isGroupLabel inputID="profile-app">
               <SegmentedControl id="profile-app" label="应用类型" value={app} isDisabled={busy}
                 onChange={next => {
-                  if (next === 'chatgpt' || next === 'antigravity') {
-                    updateSelection(next, source === 'migration' && next === 'antigravity' ? 'managed' : source)
+                  if (is(ProfileAppSchema, next)) {
+                    updateSelection(next, source === 'migration' && next !== 'chatgpt' ? 'managed' : source)
                     setPassword('')
                   }
                 }}>
-                <SegmentedControlItem value="chatgpt" label={appLabels.chatgpt} />
-                <SegmentedControlItem value="antigravity" label={appLabels.antigravity} />
+                {ProfileAppSchema.options.map(app => <SegmentedControlItem key={app} value={app} label={appLabels[app]} />)}
               </SegmentedControl>
             </Field>
           )}

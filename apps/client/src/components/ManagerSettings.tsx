@@ -3,7 +3,7 @@ import { Banner } from '@astryxdesign/core/Banner'
 import { useForm } from '@tanstack/react-form'
 import { invoke } from '@tauri-apps/api/core'
 import { FolderOpen, RefreshCw } from 'lucide-react'
-import { SettingsSchema, type Settings } from '@multi-awe/shared'
+import { appLabels, ProfileAppSchema, SettingsSchema, type Settings } from '@multi-awe/shared'
 import { Button } from '@astryxdesign/core/Button'
 import { Field } from '@astryxdesign/core/Field'
 import { TextInput } from '@astryxdesign/core/TextInput'
@@ -67,16 +67,16 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
       <SettingsRow title="本机环境">
         <div className="grid gap-3">
           <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-            {([
-              ['ChatGPT', manager.installation],
-              ['Antigravity', manager.antigravityInstallation],
-            ] as const).map(([label, installation]) => <div key={label} className="contents">
-              <dt>{label}</dt>
-              <dd className="min-w-0">
-                {installation ? (installation.version === 'unknown' ? '版本未知' : installation.version) : '未检测到'}
-                {installation && <p className="select-text break-all text-xs text-muted-foreground">{installation.path}</p>}
-              </dd>
-            </div>)}
+            {ProfileAppSchema.options.map(app => {
+              const installation = manager.installations[app]
+              return <div key={app} className="contents">
+                <dt>{appLabels[app]}</dt>
+                <dd className="min-w-0">
+                  {installation ? (installation.version === 'unknown' ? '版本未知' : installation.version) : '未检测到'}
+                  {installation && <p className="select-text break-all text-xs text-muted-foreground">{installation.path}</p>}
+                </dd>
+              </div>
+            })}
             <dt>管理器数据</dt><dd className="select-text break-all">{manager.dataDir}</dd>
           </dl>
           <div className="flex flex-wrap gap-2">

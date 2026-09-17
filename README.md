@@ -1,6 +1,6 @@
 # MultiAWE
 
-Windows ChatGPT 和 Antigravity 桌面应用多实例管理器。客户端使用 React 19、TypeScript 与 Meta Astryx。Tauri 提供桌面能力，Rust 引擎负责本机业务。
+Windows ChatGPT、Antigravity 和 Claude Desktop 多实例管理器。客户端使用 React 19、TypeScript 与 Meta Astryx。Tauri 提供桌面能力，Rust 引擎负责本机业务。
 
 已接入实例配置、启动停止、独立代理、窗口标识、桌面快捷方式、进程监控和托盘。功能范围见 [业务设计](docs/business-design-v1.md)，当前架构与迁移说明见 [Rust 重构说明](docs/rust-refactor.md)。
 
@@ -60,6 +60,14 @@ ChatGPT 源实例通过 Windows 应用入口启动。独立实例优先使用安
 独立实例使用资料根目录下的 `desktop-data` 保存桌面资料，使用 `home/.gemini` 保存本地后端资料。接入历史实例时，选择包含 `desktop-data` 和 `home` 的根目录。独立实例启动本地后端，支持手动代理、直连、固定系统代理、窗口外观和桌面快捷方式。迁移包和 Codex 会话属于 ChatGPT 功能。
 
 运行 `cargo test -p multi-awe-engine --test antigravity_live -- --ignored` 可用两套临时资料验证真实 Antigravity 的启动、隔离、定位、重启和停止。验证使用 Antigravity 2.35.2。
+
+## Claude Desktop 实例
+
+安装 Windows 版 Claude Desktop 后，在「实例 → 添加实例」选择 **Claude**。选择「新建实例」可创建独立资料，选择「源实例」可管理平时从开始菜单打开的 Claude。接入「历史实例」时，选择同时包含 `desktop-data` 和 `claude-config` 的根目录。前者保存桌面会话，后者通过 `CLAUDE_CONFIG_DIR` 指定给 Claude Code。可在「设置 → 本机环境」查看识别到的版本和路径。
+
+首次登录时，如果浏览器提供登录码，请在目标 Claude 实例内输入。若通过企业 SSO 登录且浏览器回到了其他窗口，请从系统托盘退出其他 Claude 实例，再在目标实例发起登录。[Windows 多实例登录说明](https://github.com/thomasog/multi-claude/blob/main/docs/how-it-works.md#sign-in)
+
+运行 `cargo test -p multi-awe-engine --test claude_live -- --ignored` 可用两套临时资料验证启动、写入、窗口定位、重启和停止。已在 Windows MSIX 6.28899.6.0 上通过双实例验证。MSIX 2.42304.x 会忽略独立资料目录，使用此版本创建独立实例时需要先更新 Claude。
 
 ## 界面预设
 
