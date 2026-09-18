@@ -95,7 +95,7 @@ const desktopToolDefinitions = {
       },
       createInstance: {
         ...newProfileFields,
-        app: z.enum(['chatgpt', 'antigravity']).optional().describe('ChatGPT 或 Antigravity 桌面应用类型'),
+        app: z.enum(['chatgpt', 'antigravity', 'claude']).optional().describe('ChatGPT、Antigravity 或 Claude 桌面应用类型'),
         source: z.enum(['default', 'managed', 'imported']).optional().describe('接入系统默认、新建独立实例或接入已有资料目录'),
       },
       editInstance: { target, ...profileFields },

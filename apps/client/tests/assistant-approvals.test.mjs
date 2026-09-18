@@ -102,11 +102,13 @@ test('authorized calls still collect missing targets and private form inputs', a
   assert.ok(!JSON.stringify(result.output).includes('secret-password'))
 })
 
-test('ChatGPT-specific tools reject an explicit Antigravity target', async () => {
-  manager.config.profiles.push({ ...profile, id: 'instance-a', name: 'Antigravity A', app: 'antigravity' })
-  for (const action of ['exportInstance', 'listCodexChats', 'openCodexChat', 'newCodexChat']) {
-    const result = await prepare({ action, target: 'Antigravity A' }, true)
-    assert.equal(result.output.status, 'error')
+test('ChatGPT-specific tools reject other desktop applications', async () => {
+  for (const app of ['antigravity', 'claude']) {
+    manager.config.profiles.push({ ...profile, id: app, name: app, app })
+    for (const action of ['exportInstance', 'listCodexChats', 'openCodexChat', 'newCodexChat']) {
+      const result = await prepare({ action, target: app }, true)
+      assert.equal(result.output.status, 'error')
+    }
   }
   assert.deepEqual(requests, [])
 })
