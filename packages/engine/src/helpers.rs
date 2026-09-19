@@ -110,7 +110,8 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         } else {
             require(run.phase == "starting", "启动请求已失效。")?;
         }
-        storage::validate_root(profile, &config, &store.data, false)?;
+        let root = storage::validate_root(profile, &config, &store.data, false)?;
+        storage::check_app_root(&root, &profile.app, false)?;
         let installation = installation::for_app(&profile.app)
             .ok_or_else(|| Error::new("桌面应用安装状态已经变化。"))?;
         let executable = std::path::Path::new(&installation.path);
