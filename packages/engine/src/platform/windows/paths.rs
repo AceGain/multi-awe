@@ -81,7 +81,7 @@ pub(super) fn registry_string(
 
 pub(crate) fn source_codex_home() -> Result<PathBuf> {
     shell_env_path("CODEX_HOME")
-        .or_else(|| env_path("USERPROFILE").map(|home| home.join(".codex")))
+        .or_else(|| windows_user_home().map(|home| home.join(".codex")))
         .ok_or_else(|| Error::new("无法确定源实例的 Codex 资料位置。"))
 }
 

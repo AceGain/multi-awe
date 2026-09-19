@@ -191,6 +191,39 @@ pub struct Bootstrap {
     pub logs: Vec<LogEntry>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum MaintenanceStatus {
+    #[default]
+    Idle,
+    Running,
+    Requested,
+    Verified,
+    Awakened,
+    Active,
+    NeedsLogin,
+    Unsupported,
+    Error,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMaintenanceProfile {
+    pub id: String,
+    pub status: MaintenanceStatus,
+    pub last_attempt_at: Option<String>,
+    pub next_due_at: Option<String>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMaintenance {
+    pub interval_days: u8,
+    pub enabled_ids: Vec<String>,
+    pub profiles: Vec<SessionMaintenanceProfile>,
+}
+
 pub fn default_app() -> String {
     CHATGPT.into()
 }
@@ -218,6 +251,9 @@ mod bindings {
             Candidate::decl(),
             LogEntry::decl(),
             Bootstrap::decl(),
+            MaintenanceStatus::decl(),
+            SessionMaintenanceProfile::decl(),
+            SessionMaintenance::decl(),
         ];
         let output = format!(
             "// Generated from packages/engine/src/models.rs. Do not edit.\n{}\n",

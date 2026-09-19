@@ -13,7 +13,7 @@ fn isolated_user_data(profile: &Profile) -> PathBuf {
     Path::new(&profile.root).join("desktop-data")
 }
 
-fn user_data_arg(args: &[String]) -> Option<&str> {
+pub(crate) fn user_data_arg(args: &[String]) -> Option<&str> {
     args.iter()
         .enumerate()
         .skip(1)
@@ -34,7 +34,7 @@ fn is_app_main(process: &ProcessInfo, app: &str) -> bool {
         && !process.command.contains("--type=")
 }
 
-fn matches_main(
+pub(crate) fn matches_main(
     process: &ProcessInfo,
     profile: &Profile,
     installed: Option<&Installation>,

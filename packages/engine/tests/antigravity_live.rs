@@ -20,3 +20,74 @@ fn isolated_desktop_and_language_server_lifecycle() {
                 .is_file()
     });
 }
+
+#[test]
+#[ignore = "Requires Antigravity for Windows; wakes only a fresh isolated test profile"]
+fn maintenance_wakes_once_and_leaves_the_running_instance_alone() {
+    use multi_awe_engine::{Engine, Request, models::ProfileInput};
+    use std::{path::PathBuf, sync::Arc};
+
+    let temp = tempfile::tempdir().unwrap();
+    let engine = Engine::new(
+        temp.path().join("manager"),
+        PathBuf::from(env!("CARGO_BIN_EXE_engine-test-host")),
+    )
+    .unwrap();
+    let root = temp.path().join("offline test account");
+    let input: ProfileInput = serde_json::from_value(serde_json::json!({
+        "app": ANTIGRAVITY, "name":"Maintenance test", "note":"", "color":"#2c58d6",
+        "source":"managed", "root":root, "proxy":{"mode":"direct","url":""}
+    }))
+    .unwrap();
+    let saved = engine
+        .execute(Request::SaveProfile {
+            profile: input,
+            id: None,
+        })
+        .unwrap();
+    let id = saved["profile"]["id"].as_str().unwrap();
+    struct Cleanup<'a>(&'a Arc<Engine>, &'a str);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.execute(Request::ForceStop { id: self.1.into() });
+        }
+    }
+    let _cleanup = Cleanup(&engine, id);
+    let run = || {
+        let result = engine
+            .execute(Request::RunSessionMaintenance { id: id.into() })
+            .unwrap();
+        let record = result["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap();
+        (
+            record["status"].as_str().unwrap().to_owned(),
+            record["message"].clone(),
+        )
+    };
+    let identity = || {
+        let snapshot = engine.refresh().unwrap();
+        let main = snapshot
+            .processes
+            .iter()
+            .find(|p| p.profile_id.as_deref() == Some(id) && p.role == "main")
+            .unwrap();
+        assert!(
+            main.command
+                .contains(&root.join("desktop-data").to_string_lossy().into_owned())
+        );
+        (main.pid, main.created_at.clone())
+    };
+
+    let (status, message) = run();
+    assert_eq!(status, "awakened", "{message}");
+    let initial = identity();
+    let requested_at = engine.storage.runtime(id).requested_at;
+    let (status, message) = run();
+    assert_eq!(status, "active", "{message}");
+    assert_eq!(identity(), initial);
+    assert_eq!(engine.storage.runtime(id).requested_at, requested_at);
+}
