@@ -1,6 +1,6 @@
 {
   "name": "multi-awe",
-  "version": "1.5.0",
+  "version": "1.7.0",
   "private": true,
   "packageManager": "pnpm@12.16.1",
   "scripts": {
