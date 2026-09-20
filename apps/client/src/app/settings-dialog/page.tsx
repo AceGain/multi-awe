@@ -19,6 +19,7 @@ import { desktop } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 import { useSettingsDialogStore, type SettingsSection } from '@/stores/settings-dialog'
 import AppearancePanel from './AppearancePanel'
+import SessionMaintenancePanel from './SessionMaintenancePanel'
 import { panels, sectionIds } from './panels'
 import { SettingsSearchInput, SettingsSearchResults, useSettingsSearch } from './SettingsSearch'
 
@@ -68,7 +69,7 @@ export default function SettingsDialog() {
   })
 
   return <Dialog isOpen={settings.open} onOpenChange={open => { settings.open = open }} purpose="info"
-    width={1120} maxHeight={dialogHeight} padding={0} aria-labelledby={titleId} aria-description="管理外观、常规选项和助手配置。">
+    width={1120} maxHeight={dialogHeight} padding={0} aria-labelledby={titleId} aria-description="管理外观、常规选项、登录维护和助手配置。">
     <VStack height={dialogHeight} gap={0}>
       <Layout
         header={isNarrow && <VStack gap={0}>
@@ -109,6 +110,7 @@ export default function SettingsDialog() {
               </HStack>
               {section === 'appearance' && <AppearancePanel />}
               {section === 'general' && <GeneralPanel />}
+              {section === 'maintenance' && <SessionMaintenancePanel />}
               {section === 'agent' && <Suspense fallback={<p role="status">正在读取助手设置…</p>}><AssistantSettings /></Suspense>}
             </VStack>
           </LayoutContent>

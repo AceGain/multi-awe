@@ -1,7 +1,7 @@
 import { proxy } from 'valtio/vanilla'
 import { bindStore } from './store'
 
-export type SettingsSection = 'appearance' | 'general' | 'agent'
+export type SettingsSection = 'appearance' | 'general' | 'maintenance' | 'agent'
 
 function createSettingsDialogStore() {
   const state = proxy({

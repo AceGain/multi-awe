@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { openWorkspace } from './workspace.mjs'
+
+const chat = '11111111-1111-4111-8111-111111111111'
+const antigravity = '22222222-2222-4222-8222-222222222222'
+const claude = '33333333-3333-4333-8333-333333333333'
+
+async function openMaintenance(t) {
+  const profiles = [[chat, 'chatgpt', 'Work'], [antigravity, 'antigravity', 'Home'], [claude, 'claude', 'Other']]
+    .map(([id, app, name]) => ({
+      id, app, name, color: '#be185d', note: '', source: 'managed', root: 'C:/fixture/' + id,
+      proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01T00:00:00Z',
+    }))
+  const page = await openWorkspace(t, { profiles })
+  await page.evaluate(ids => {
+    const state = window.maintenanceFixture = {
+      enabledIds: [], intervalDays: 3,
+      profiles: ids.map(id => ({ id, status: 'idle', lastAttemptAt: null, nextDueAt: null, message: '' })),
+    }
+    const invoke = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__)
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      const request = args?.request
+      if (command !== 'engine_request' || !request?.action.endsWith('SessionMaintenance')) return invoke(command, args)
+      window.testRequests.push(structuredClone(request))
+      if (request.action === 'setSessionMaintenance') {
+        state.enabledIds = request.enabledIds
+        state.intervalDays = request.intervalDays
+        for (const p of state.profiles) p.nextDueAt = state.enabledIds.includes(p.id) ? '2026-12-01T00:00:00Z' : null
+      }
+      if (request.action === 'runSessionMaintenance') {
+        if (window.failNextMaintenance) {
+          window.failNextMaintenance = false
+          throw { message: '客户端暂不可用' }
+        }
+        Object.assign(state.profiles.find(p => p.id === request.id), {
+          status: window.nextMaintenanceStatus, lastAttemptAt: '2026-11-30T00:00:00Z',
+        })
+      }
+      return structuredClone(state)
+    }
+  }, [chat, antigravity])
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+  await dialog.getByRole('button', { name: '登录维护', exact: true }).click()
+  const panel = dialog.getByRole('region', { name: '登录维护', exact: true })
+  const work = panel.getByRole('region', { name: 'Work' })
+  const home = panel.getByRole('region', { name: 'Home' })
+  await work.getByRole('checkbox').waitFor()
+  return { page, panel, work, home }
+}
+
+test('maintenance defaults to off, validates its interval and keeps unsaved selections while polling', async t => {
+  const { page, panel, work, home } = await openMaintenance(t)
+  assert.equal(await panel.getByRole('region', { name: 'Other' }).count(), 0)
+  assert.equal(await work.getByRole('checkbox').isChecked(), false)
+  assert.equal(await home.getByRole('checkbox').isChecked(), false)
+  const interval = panel.getByRole('spinbutton', { name: '执行间隔（天）' })
+  const save = panel.getByRole('button', { name: '保存计划' })
+  assert.equal(await interval.inputValue(), '3')
+  await work.getByRole('checkbox').check()
+  await interval.fill('31')
+  assert.ok(await save.isDisabled())
+  await interval.fill('7')
+  await page.evaluate(() => { window.maintenanceFixture.profiles[0].status = 'requested' })
+  await work.getByText('已请求刷新，续期未确认').waitFor({ timeout: 12000 })
+  assert.ok(await work.getByRole('checkbox').isChecked())
+  assert.equal(await interval.inputValue(), '7')
+  await save.click()
+  await work.locator('time[datetime="2026-12-01T00:00:00Z"]').waitFor()
+  assert.ok(await save.isDisabled())
+  assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => r.action === 'setSessionMaintenance')), [
+    { action: 'setSessionMaintenance', enabledIds: [chat], intervalDays: 7 },
+  ])
+})
+
+test('one-time maintenance shows provider outcomes without enabling a schedule and supports retry', async t => {
+  const { page, panel, work, home } = await openMaintenance(t)
+  await page.evaluate(() => { window.failNextMaintenance = true })
+  await work.getByRole('button', { name: '立即执行' }).click()
+  await panel.getByRole('alert').filter({ hasText: '客户端暂不可用' }).waitFor()
+  for (const [instance, status, label] of [
+    [work, 'needsLogin', '需要重新登录'],
+    [work, 'unsupported', '当前登录方式不支持维护'], [work, 'verified', '官方已确认会话可用'],
+    [home, 'awakened', '已唤起客户端，续期未确认'], [home, 'active', '客户端已在运行，续期未确认'],
+    [home, 'error', '执行失败'],
+  ]) {
+    await page.evaluate(value => { window.nextMaintenanceStatus = value }, status)
+    await instance.getByRole('button', { name: '立即执行' }).click()
+    await instance.getByText(label, { exact: true }).waitFor()
+    await instance.locator('time[datetime="2026-11-30T00:00:00Z"]').waitFor()
+    assert.equal(await instance.getByRole('checkbox').isChecked(), false)
+  }
+  assert.equal(await page.evaluate(() => window.testRequests.some(r => r.action === 'setSessionMaintenance')), false)
+})
