@@ -32,6 +32,7 @@
     "resources": ["assistant-runtime"],
     "windows": {
       "nsis": {
+        "installerHooks": "nsis/manager-lifecycle.nsh",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico"
       },
