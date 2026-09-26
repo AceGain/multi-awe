@@ -1,38 +1,54 @@
-use multi_awe_engine::platform::windows::{icon, installation};
-use std::io::Cursor;
+use multi_awe_engine::{
+    models::{ANTIGRAVITY, CHATGPT, CLAUDE, Profile},
+    platform::windows::{icon, installation},
+};
+use std::{io::Cursor, path::Path};
 
 #[test]
-fn first_launch_can_prepare_an_icon_with_an_unreadable_msix_resource() {
-    use multi_awe_engine::models::{Installation, Profile};
+fn lobe_icons_are_available_offline_in_brand_and_profile_colors() {
     let temp = tempfile::tempdir().unwrap();
-    let app = temp.path().join("app");
-    let resource = app.join("resources/chatgpt-app-light.ico");
-    // Reading a directory as a file returns ERROR_ACCESS_DENIED on Windows.
-    std::fs::create_dir_all(&resource).unwrap();
-    assert_eq!(
-        std::fs::read(&resource).unwrap_err().raw_os_error(),
-        Some(5)
-    );
-    let installation = Installation {
-        path: app.join("ChatGPT.exe").to_string_lossy().into_owned(),
-        family: "test".into(),
-        version: "1".into(),
-    };
-    let profile: Profile = serde_json::from_value(serde_json::json!({
-        "id": "test", "createdAt": "", "app": "chatgpt", "name": "Test", "note": "",
-        "color": "#be185d", "source": "managed", "root": "",
-        "proxy": {"mode": "direct", "url": ""}
+    let dir = temp.path().join("assets");
+    std::fs::create_dir(&dir).unwrap();
+    let legacy = dir.join("test-be185d-1-rust.ico");
+    std::fs::write(&legacy, b"legacy cache").unwrap();
+    let mut profile: Profile = serde_json::from_value(serde_json::json!({
+        "id":"test","createdAt":"","app":CHATGPT,"name":"Test","note":"",
+        "color":"#be185d","source":"default","root":"","proxy":{"mode":"direct","url":""}
     }))
     .unwrap();
-    let result = icon::ensure(temp.path(), &profile, &installation).unwrap();
-    let expected = temp.path().join("expected.ico");
-    let backup =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/chatgpt-app-light.ico");
-    icon::recolor(&backup, &expected, &profile.color).unwrap();
-    assert_eq!(
-        std::fs::read(result).unwrap(),
-        std::fs::read(expected).unwrap()
-    );
+    for app in [CHATGPT, ANTIGRAVITY, CLAUDE] {
+        profile.app = app.into();
+        profile.source = "default".into();
+        let brand = icon::ensure(temp.path(), &profile).unwrap();
+        let original = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/lobe/{app}.ico")),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&brand).unwrap(), original);
+        profile.source = "managed".into();
+        let colored = icon::ensure(temp.path(), &profile).unwrap();
+        assert_ne!(brand, colored);
+        let before = ico::IconDir::read(Cursor::new(original)).unwrap();
+        let after = ico::IconDir::read(std::fs::File::open(&colored).unwrap()).unwrap();
+        assert_eq!(before.entries().len(), after.entries().len());
+        for (a, b) in before.entries().iter().zip(after.entries()) {
+            assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+            let (a, b) = (a.decode().unwrap(), b.decode().unwrap());
+            for (a, b) in a
+                .rgba_data()
+                .chunks_exact(4)
+                .zip(b.rgba_data().chunks_exact(4))
+            {
+                assert_eq!(a[3], b[3]);
+                assert_eq!(&b[..3], &[190, 24, 93]);
+            }
+        }
+        profile.color = "#345678".into();
+        assert_ne!(colored, icon::ensure(temp.path(), &profile).unwrap());
+        profile.color = "#be185d".into();
+        assert_eq!(colored, icon::ensure(temp.path(), &profile).unwrap());
+    }
+    assert_eq!(std::fs::read(legacy).unwrap(), b"legacy cache");
 }
 fn frame(bytes: &[u8], index: usize) -> (Vec<u8>, u32, u32) {
     let entry = 6 + index * 16;

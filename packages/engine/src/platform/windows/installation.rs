@@ -45,6 +45,67 @@ fn detect_claude_standalone() -> Option<Installation> {
     claude_squirrel_installation(&install)
 }
 
+// An updater may already have removed the version stored in a desktop link.
+pub(super) fn was_claude_image(icon: &Path, current: Option<&Installation>) -> bool {
+    if !icon
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(CLAUDE_EXE))
+    {
+        return false;
+    }
+    let Some(parent) = icon.parent() else {
+        return false;
+    };
+    let Some(directory) = parent.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let same = |left: &Path, right: &Path| {
+        super::paths::same(&left.to_string_lossy(), &right.to_string_lossy())
+    };
+    if let Some(version) = directory.strip_prefix("app-") {
+        return version.split('.').count() >= 3
+            && version
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+            && std::env::var_os("LOCALAPPDATA").is_some_and(|local| {
+                parent
+                    .parent()
+                    .is_some_and(|root| same(root, &Path::new(&local).join("AnthropicClaude")))
+            });
+    }
+    if !directory.eq_ignore_ascii_case("app") {
+        return false;
+    }
+    let Some(package) = parent.parent() else {
+        return false;
+    };
+    let Some(root) = package.parent() else {
+        return false;
+    };
+    let registered_root = current
+        .filter(|installed| installed.family == CLAUDE_FAMILY)
+        .and_then(|installed| Path::new(&installed.path).ancestors().nth(3));
+    let standard_root =
+        std::env::var_os("ProgramFiles").map(|dir| Path::new(&dir).join("WindowsApps"));
+    if ![registered_root, standard_root.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|known| same(root, known))
+    {
+        return false;
+    }
+    let Some(full_name) = package.file_name() else {
+        return false;
+    };
+    let mut family = [0u16; 128];
+    let mut length = family.len() as u32;
+    unsafe {
+        PackageFamilyNameFromFullName(wide(full_name).as_ptr(), &mut length, family.as_mut_ptr())
+            == 0
+            && string(family.as_ptr()).eq_ignore_ascii_case(CLAUDE_FAMILY)
+    }
+}
+
 fn claude_squirrel_installation(install: &Path) -> Option<Installation> {
     // Squirrel's top-level Claude.exe is an updater stub. Claude Code also has a
     // claude.exe, so only accept a versioned Electron desktop installation.
@@ -207,6 +268,7 @@ unsafe extern "system" {
         buffer: *mut u16,
     ) -> i32;
     fn GetPackagePathByFullName(name: *const u16, length: *mut u32, path: *mut u16) -> i32;
+    fn PackageFamilyNameFromFullName(full: *const u16, length: *mut u32, family: *mut u16) -> i32;
 }
 
 pub fn detect() -> Option<Installation> {
