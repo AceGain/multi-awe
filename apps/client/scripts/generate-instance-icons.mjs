@@ -4,10 +4,11 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import AntigravityColor from '@lobehub/icons/es/Antigravity/components/Color'
 import Antigravity from '@lobehub/icons/es/Antigravity/components/Mono'
-import Claude from '@lobehub/icons/es/Claude/components/Mono'
-import { COLOR_PRIMARY as claudeColor } from '@lobehub/icons/es/Claude/style'
+import ClaudeColor from '@lobehub/icons/es/Claude/components/Color'
 import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono'
+import { COLOR_GPT_3 } from '@lobehub/icons/es/OpenAI/style'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
@@ -15,13 +16,14 @@ const requireDesktop = createRequire(new URL('../../desktop/package.json', impor
 const tauri = requireDesktop.resolve('@tauri-apps/cli/tauri.js')
 const output = fileURLToPath(new URL('../../../packages/engine/assets/lobe/', import.meta.url))
 const sizes = [16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 128, 256]
-// Windows can show the same shortcut on light or dark backgrounds. A mid-tone
-// preserves contrast for the black/white brands; Claude already has a warm mid-tone.
+// Preserve the original masks and cache keys used by custom-colored profiles.
 const neutral = '#767676'
 const brands = [
   { name: 'chatgpt', mark: OpenAI, color: neutral },
+  { name: 'chatgpt-source', mark: OpenAI, color: COLOR_GPT_3 },
   { name: 'antigravity', mark: Antigravity, color: neutral },
-  { name: 'claude', mark: Claude, color: claudeColor },
+  { name: 'antigravity-source', mark: AntigravityColor },
+  { name: 'claude', mark: ClaudeColor },
 ]
 
 function encodeIcon(frames) {

@@ -20,11 +20,31 @@ fn lobe_icons_are_available_offline_in_brand_and_profile_colors() {
         profile.app = app.into();
         profile.source = "default".into();
         let brand = icon::ensure(temp.path(), &profile).unwrap();
+        let source = ico::IconDir::read(std::fs::File::open(&brand).unwrap()).unwrap();
+        assert_eq!(source.entries().len(), 16);
+        for entry in source.entries() {
+            let image = entry.decode().unwrap();
+            let mut dominant = [false; 3];
+            for rgb in image.rgba_data().chunks_exact(4).filter(|p| p[3] >= 220) {
+                for channel in 0..3 {
+                    let others = rgb[(channel + 1) % 3].max(rgb[(channel + 2) % 3]);
+                    if rgb[channel].saturating_sub(others) > 18 {
+                        dominant[channel] = true;
+                    }
+                }
+            }
+            let expected = match app {
+                CHATGPT => [false, true, false],   // GPT green
+                ANTIGRAVITY => [true, true, true], // gradient across the mark
+                CLAUDE => [true, false, false],    // terracotta
+                _ => unreachable!(),
+            };
+            assert_eq!(dominant, expected, "{app} at {}px", image.width());
+        }
         let original = std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/lobe/{app}.ico")),
         )
         .unwrap();
-        assert_eq!(std::fs::read(&brand).unwrap(), original);
         profile.source = "managed".into();
         let colored = icon::ensure(temp.path(), &profile).unwrap();
         assert_ne!(brand, colored);
