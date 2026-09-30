@@ -127,6 +127,12 @@ pub struct Engine {
     interval: AtomicU64,
     io: platform::windows::io::IoSampler,
     appearance: appearance::Supervisor,
+    monitor: Mutex<
+        Option<(
+            std::thread::ThreadId,
+            platform::windows::window::SourceIcons,
+        )>,
+    >,
 }
 impl Engine {
     pub fn refresh_desktop_shortcut_icons(&self) -> Result<()> {
@@ -150,6 +156,7 @@ impl Engine {
             interval: AtomicU64::new(2000),
             io: platform::windows::io::IoSampler::default(),
             appearance: appearance::Supervisor::default(),
+            monitor: Mutex::new(None),
         }))
     }
     pub fn listen(&self, listener: Listener) {
@@ -163,12 +170,26 @@ impl Engine {
             .store(if visible { 2000 } else { 10000 }, Ordering::Relaxed);
     }
     pub fn start_monitor(self: &Arc<Self>) {
+        let mut monitor = self.monitor.lock().unwrap_or_else(|e| e.into_inner());
+        if monitor.is_some() {
+            return;
+        }
         let weak = Arc::downgrade(self);
-        std::thread::spawn(move || {
+        let worker = std::thread::spawn(move || {
+            let worker_id = std::thread::current().id();
             loop {
                 let Some(engine) = weak.upgrade() else { break };
+                let mut monitor = engine.monitor.lock().unwrap_or_else(|e| e.into_inner());
+                let Some((owner, icons)) = monitor.as_mut() else {
+                    break;
+                };
+                if *owner != worker_id {
+                    break;
+                }
                 let delay = engine.interval.load(Ordering::Relaxed);
-                if let Err(error) = engine.refresh()
+                let result = engine.refresh_monitor(icons);
+                drop(monitor);
+                if let Err(error) = result
                     && let Some(listener) = engine
                         .errors
                         .lock()
@@ -181,17 +202,63 @@ impl Engine {
                 std::thread::sleep(Duration::from_millis(delay));
             }
         });
+        *monitor = Some((worker.thread().id(), Default::default()));
     }
+
+    fn refresh_monitor(&self, icons: &mut platform::windows::window::SourceIcons) -> Result<()> {
+        let mut sources = Vec::new();
+        self.refresh_with_sources(Some(&mut sources))?;
+        // Window messages and potential timeouts must not hold the engine or
+        // storage lock. Only the long-lived manager monitor owns these icons.
+        let mut targets = Vec::new();
+        let mut first_error = None;
+        for source in sources {
+            if !platform::windows::process::same_user(source.pid).unwrap_or(false) {
+                continue;
+            }
+            match platform::windows::icon::ensure(&self.storage.data, &source.profile) {
+                Ok(path) => targets.push((source.pid, source.creation_ticks, path)),
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        icons.reconcile(&targets)?;
+        first_error.map_or(Ok(()), Err)
+    }
+
+    pub fn stop_monitor(&self) {
+        // Wait for the current scan, restore the windows and stop I/O before
+        // releasing ownership. A retired worker also checks its ID on waking.
+        let mut monitor = self.monitor.lock().unwrap_or_else(|e| e.into_inner());
+        monitor.take();
+        self.stop_sampling();
+    }
+
     pub fn refresh(&self) -> Result<Snapshot> {
+        self.refresh_with_sources(None)
+    }
+
+    fn refresh_with_sources(
+        &self,
+        sources: Option<&mut Vec<runtime::SourceMain>>,
+    ) -> Result<Snapshot> {
         let _gate = self
             .gate
             .lock()
             .map_err(|_| Error::new("引擎状态不可用。"))?;
         let _lock = self.storage.lock()?;
         let config = self.storage.read()?;
-        self.sample(&config)
+        self.sample_with_sources(&config, sources)
     }
     fn sample(&self, config: &Config) -> Result<Snapshot> {
+        self.sample_with_sources(config, None)
+    }
+    fn sample_with_sources(
+        &self,
+        config: &Config,
+        sources: Option<&mut Vec<runtime::SourceMain>>,
+    ) -> Result<Snapshot> {
         let previous = self
             .snapshot
             .lock()
@@ -204,6 +271,7 @@ impl Engine {
             previous.as_ref(),
             &self.io,
             &self.appearance,
+            sources,
         )?;
         *self.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(snapshot.clone());
         if let Some(listener) = self

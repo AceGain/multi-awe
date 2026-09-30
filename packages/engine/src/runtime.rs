@@ -13,25 +13,57 @@ fn isolated_user_data(profile: &Profile) -> PathBuf {
     Path::new(&profile.root).join("desktop-data")
 }
 
+// Chromium accepts these switch prefixes and ASCII case-insensitive names on
+// Windows. In particular, an alternate spelling must not look like source data.
+fn switch_value<'a>(arg: &'a str, name: &str) -> Option<Option<&'a str>> {
+    let switch = arg
+        .strip_prefix("--")
+        .or_else(|| arg.strip_prefix(['-', '/']))?;
+    let (key, value) = switch
+        .split_once('=')
+        .map_or((switch, None), |(key, value)| (key, Some(value)));
+    key.eq_ignore_ascii_case(name).then_some(value)
+}
+
+fn switch_args(args: &[String]) -> &[String] {
+    let rest = args.get(1..).unwrap_or_default();
+    &rest[..rest
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(rest.len())]
+}
+
 pub(crate) fn user_data_arg(args: &[String]) -> Option<&str> {
-    args.iter()
-        .enumerate()
-        .skip(1)
-        .rev()
-        .find_map(|(index, arg)| {
-            if arg == "--user-data-dir" {
-                Some(args.get(index + 1).map_or("", String::as_str))
-            } else {
-                arg.strip_prefix("--user-data-dir=")
-            }
+    let switches = switch_args(args);
+    switches.iter().enumerate().rev().find_map(|(index, arg)| {
+        switch_value(arg, "user-data-dir").map(|value| {
+            value.unwrap_or_else(|| switches.get(index + 1).map_or("", String::as_str))
         })
+    })
+}
+
+fn main_args(process: &ProcessInfo, app: &str) -> Option<Vec<String>> {
+    if !process
+        .name
+        .eq_ignore_ascii_case(installation::executable_name(app))
+    {
+        return None;
+    }
+    let command = process.command.trim();
+    if command.is_empty() {
+        // Previously recorded identities can still recognize this process.
+        // Direct matching, including source-window observation, needs argv[0].
+        return Some(Vec::new());
+    }
+    let args = crate::parse_windows_args(command);
+    (!switch_args(&args)
+        .iter()
+        .any(|arg| switch_value(arg, "type").is_some()))
+    .then_some(args)
 }
 
 fn is_app_main(process: &ProcessInfo, app: &str) -> bool {
-    process
-        .name
-        .eq_ignore_ascii_case(installation::executable_name(app))
-        && !process.command.contains("--type=")
+    main_args(process, app).is_some()
 }
 
 pub(crate) fn matches_main(
@@ -39,7 +71,10 @@ pub(crate) fn matches_main(
     profile: &Profile,
     installed: Option<&Installation>,
 ) -> bool {
-    if !is_app_main(process, &profile.app) || process.command.is_empty() {
+    let Some(args) = main_args(process, &profile.app) else {
+        return false;
+    };
+    if args.first().is_none_or(|arg| arg.is_empty()) {
         return false;
     }
     if (profile.source == "default" || profile.app != CHATGPT)
@@ -47,7 +82,6 @@ pub(crate) fn matches_main(
     {
         return false;
     }
-    let args = crate::parse_windows_args(&process.command);
     let user_data = user_data_arg(&args);
     if profile.source == "default" {
         return user_data.is_none();
@@ -61,16 +95,52 @@ fn is_source_chatgpt(
     installation: &Installation,
     isolated_pids: &HashSet<u32>,
 ) -> bool {
-    is_app_main(process, CHATGPT)
-        && paths::same(&process.executable, &installation.path)
+    paths::same(&process.executable, &installation.path)
         && !isolated_pids.contains(&process.pid)
-        && user_data_arg(&crate::parse_windows_args(&process.command)).is_none()
+        && main_args(process, CHATGPT).is_some_and(|args| user_data_arg(&args).is_none())
 }
 
 /// Running profiles and the process IDs of source-instance ChatGPT processes.
 pub struct TrayProfiles {
     pub profiles: Vec<(Profile, u32)>,
     pub source_pids: HashSet<u32>,
+}
+
+/// A source process matched directly in this scan, including its creation
+/// time so the window observer can detect PID reuse.
+pub(crate) struct SourceMain {
+    pub pid: u32,
+    pub creation_ticks: u64,
+    pub profile: Profile,
+}
+
+fn source_mains(
+    profiles: &[Profile],
+    processes: &[ProcessInfo],
+    installations: &HashMap<&str, Installation>,
+) -> Vec<SourceMain> {
+    let mut sources = Vec::new();
+    for profile in profiles
+        .iter()
+        .filter(|profile| profile.source == "default")
+    {
+        let installed = installations.get(profile.app.as_str());
+        // The general ownership map also accepts saved identities for processes
+        // with unreadable arguments. Changing a window requires a direct match.
+        for main in processes.iter().filter(|p| {
+            p.visible
+                && p.role == "main"
+                && p.profile_id.as_ref() == Some(&profile.id)
+                && matches_main(p, profile, installed)
+        }) {
+            sources.push(SourceMain {
+                pid: main.pid,
+                creation_ticks: main.creation_ticks,
+                profile: profile.clone(),
+            });
+        }
+    }
+    sources
 }
 
 /// Read only the process ownership needed by the independent tray process.
@@ -148,6 +218,7 @@ pub(crate) fn sample(
     previous: Option<&Snapshot>,
     io: &crate::platform::windows::io::IoSampler,
     appearance: &crate::appearance::Supervisor,
+    source_windows: Option<&mut Vec<SourceMain>>,
 ) -> Result<Snapshot> {
     let mut processes = process::scan()?;
     let installations = PROFILE_APPS
@@ -279,6 +350,11 @@ pub(crate) fn sample(
         p.cpu = cpu_usage(p, previous, elapsed, cores);
     }
     let appearance_paused = crate::upgrade::appearance_paused(&storage.data);
+    if let Some(targets) = source_windows
+        && !appearance_paused
+    {
+        *targets = source_mains(&config.profiles, &processes, &installations);
+    }
     let mut states = Vec::new();
     for profile in &config.profiles {
         let mut record = records.remove(&profile.id).unwrap_or_default();
@@ -509,6 +585,117 @@ mod tests {
             &installation,
             &HashSet::new(),
         ));
+    }
+
+    #[test]
+    fn windows_profile_switches_preserve_order_quoted_paths_and_split_values() {
+        for (command, expected) in [
+            (
+                r#""C:\Dir --type=beta\ChatGPT.exe" "\Docs\--user-data-dir=A""#,
+                None,
+            ),
+            (
+                r#"ChatGPT.exe --name="--user-data-dir=A" -- --user-data-dir=A"#,
+                None,
+            ),
+            (
+                r#"ChatGPT.exe --user-data-dir "C:\My Profile" --flag"#,
+                Some(r"C:\My Profile"),
+            ),
+            (
+                r#"ChatGPT.exe --flag --user-data-dir=A -USER-DATA-DIR="C:\Last Value""#,
+                Some(r"C:\Last Value"),
+            ),
+            (r#"ChatGPT.exe --user-data-dir"#, Some("")),
+        ] {
+            let main = chatgpt_process(command, r"C:\ChatGPT.exe");
+            let args = main_args(&main, CHATGPT).expect("not an Electron child");
+            assert_eq!(user_data_arg(&args), expected, "{command}");
+        }
+        for command in ["ChatGPT.exe --type=renderer", "ChatGPT.exe /TyPe utility"] {
+            assert!(main_args(&chatgpt_process(command, r"C:\ChatGPT.exe"), CHATGPT).is_none());
+        }
+    }
+
+    #[test]
+    fn taskbar_sources_require_a_registered_visible_official_main_on_each_scan() {
+        for app in PROFILE_APPS {
+            let name = installation::executable_name(app);
+            let path = format!(r"C:\Programs\Desktop\{name}");
+            let installed = Installation {
+                version: "1".into(),
+                path: path.clone(),
+                family: String::new(),
+            };
+            let installations = HashMap::from([(app, installed)]);
+            let profile: Profile = serde_json::from_value(serde_json::json!({
+                "id": "source", "createdAt": "", "app": app, "name": "Source", "note": "",
+                "source": "default", "color": "#000000", "root": "", "proxy": {"mode": "system", "url": ""}
+            })).unwrap();
+            let main = ProcessInfo {
+                name: name.into(),
+                command: format!("\"{path}\""),
+                executable: path,
+                visible: true,
+                role: "main".into(),
+                profile_id: Some(profile.id.clone()),
+                creation_ticks: 10,
+                ..process()
+            };
+            let targets = |main: &ProcessInfo| {
+                source_mains(
+                    std::slice::from_ref(&profile),
+                    std::slice::from_ref(main),
+                    &installations,
+                )
+            };
+            let matched = targets(&main);
+            assert_eq!((matched[0].pid, matched[0].creation_ticks), (main.pid, 10));
+            assert!(source_mains(&[], std::slice::from_ref(&main), &installations).is_empty());
+            for candidate in [
+                ProcessInfo {
+                    command: String::new(),
+                    ..main.clone()
+                },
+                ProcessInfo {
+                    command: format!(r#"{name} "--user-data-dir=C:\Other""#),
+                    ..main.clone()
+                },
+                ProcessInfo {
+                    command: format!(r"{name} /USER-DATA-DIR C:\Other"),
+                    ..main.clone()
+                },
+                ProcessInfo {
+                    command: format!("{name} --TYPE=renderer"),
+                    ..main.clone()
+                },
+                ProcessInfo {
+                    executable: format!(r"C:\Other\{name}"),
+                    ..main.clone()
+                },
+                ProcessInfo {
+                    visible: false,
+                    ..main.clone()
+                },
+                ProcessInfo {
+                    profile_id: Some("other".into()),
+                    ..main.clone()
+                },
+            ] {
+                assert!(
+                    targets(&candidate).is_empty(),
+                    "{app} accepted an unrelated window"
+                );
+            }
+            let independent = Profile {
+                input: ProfileInput {
+                    source: "managed".into(),
+                    ..profile.input.clone()
+                },
+                ..profile
+            };
+            assert!(source_mains(&[independent], &[main], &installations).is_empty());
+        }
     }
 
     #[test]
