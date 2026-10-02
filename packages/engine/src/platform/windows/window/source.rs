@@ -17,7 +17,7 @@ struct SourceGroup {
     id: String,
     name: String,
     launch: String,
-    packaged: bool,
+    keep_native_command: bool,
 }
 
 impl SourceGroup {
@@ -47,7 +47,7 @@ impl SourceGroup {
             id: format!("MultiAWE.Source.{name}"),
             name: name.to_owned(),
             launch,
-            packaged: package_id.is_some(),
+            keep_native_command: package_id.is_none(),
         })
     }
 
@@ -164,7 +164,7 @@ impl SourceWindow {
         let store = unsafe { property_store(hwnd)? };
         self.refresh |= self
             .command
-            .set(&store, 2, &group.launch, !group.packaged)?;
+            .set(&store, 2, &group.launch, group.keep_native_command)?;
         self.refresh |= self
             .resource
             .set(&store, 3, &format!("{},0", path.display()), false)?;
@@ -212,6 +212,24 @@ pub struct SourceIcons {
 }
 
 impl SourceIcons {
+    /// Externally started independent profiles get only their taskbar identity and icon.
+    /// Relaunching their button must reopen the same registered profile.
+    pub(crate) fn use_profile_group(
+        &mut self,
+        pid: u32,
+        created: u64,
+        profile: &Profile,
+        manager: &Path,
+    ) {
+        let group = SourceGroup {
+            id: format!("{}.{}", crate::identity::TASKBAR_ID_PREFIX, profile.id),
+            launch: format!(r#""{}" --profile {}"#, manager.display(), profile.id),
+            name: profile.name.clone(),
+            keep_native_command: false,
+        };
+        self.groups.insert((pid, created), Some(group));
+    }
+
     /// Synchronize the icons of verified source processes (PID, creation ticks, ICO).
     /// An empty target list releases the windows previously managed by this monitor.
     pub fn reconcile(&mut self, targets: &[(u32, u64, PathBuf)]) -> Result<()> {
@@ -286,7 +304,7 @@ fn relaunches_the_original_package_or_verified_desktop_executable() {
     assert_eq!(desktop.id, "MultiAWE.Source.ChatGPT");
     assert_eq!(desktop.launch, r#""C:\Program Files\Vendor\chatgpt.exe""#);
     let packaged = SourceGroup::new(image, Some("Fixture_cw5n1h2txyewy!App")).unwrap();
-    assert!(packaged.packaged);
+    assert!(!packaged.keep_native_command);
     assert!(
         packaged
             .launch
@@ -364,5 +382,31 @@ pub(super) fn test_source_window(hwnd: Handle, tool: Handle) {
         for id in 2..=5 {
             assert_eq!(get(&store, id).unwrap(), "");
         }
+
+        let temp = tempfile::tempdir().unwrap();
+        let mut profile: Profile = serde_json::from_value(serde_json::json!({
+            "id": "e9ac3ff7-e351-473b-aa56-11ffd220228a", "createdAt": "",
+            "name": "Work", "note": "", "app": "chatgpt", "source": "imported",
+            "color": "#bc2940", "root": "C:/Profiles/Work", "proxy": {"mode":"system","url":""}
+        }))
+        .unwrap();
+        let manager = Path::new(r"C:\MultiAWE\multi-awe.exe");
+        for color in ["#bc2940", "#2940bc"] {
+            profile.color = color.to_owned();
+            let path = crate::platform::windows::icon::ensure(temp.path(), &profile).unwrap();
+            state.use_profile_group(pid, created, &profile, manager);
+            state.reconcile(&[(pid, created, path.clone())]).unwrap();
+            assert_eq!(
+                get(&store, 5).unwrap(),
+                format!("Local.MultiGPT.{}", profile.id)
+            );
+            assert_eq!(get(&store, 3).unwrap(), format!("{},0", path.display()));
+            assert_eq!(
+                get(&store, 2).unwrap(),
+                format!(r#""{}" --profile {}"#, manager.display(), profile.id)
+            );
+        }
+        state.reconcile(&[]).unwrap();
+        assert_eq!(get(&store, 5).unwrap(), "");
     }
 }

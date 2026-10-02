@@ -207,7 +207,7 @@ impl Engine {
 
     fn refresh_monitor(&self, icons: &mut platform::windows::window::SourceIcons) -> Result<()> {
         let mut sources = Vec::new();
-        self.refresh_with_sources(Some(&mut sources))?;
+        self.refresh_with_window_icons(Some(&mut sources))?;
         // Window messages and potential timeouts must not hold the engine or
         // storage lock. Only the long-lived manager monitor owns these icons.
         let mut targets = Vec::new();
@@ -217,7 +217,17 @@ impl Engine {
                 continue;
             }
             match platform::windows::icon::ensure(&self.storage.data, &source.profile) {
-                Ok(path) => targets.push((source.pid, source.creation_ticks, path)),
+                Ok(path) => {
+                    if source.profile.source != "default" {
+                        icons.use_profile_group(
+                            source.pid,
+                            source.creation_ticks,
+                            &source.profile,
+                            &self.executable,
+                        );
+                    }
+                    targets.push((source.pid, source.creation_ticks, path));
+                }
                 Err(error) => {
                     first_error.get_or_insert(error);
                 }
@@ -236,12 +246,12 @@ impl Engine {
     }
 
     pub fn refresh(&self) -> Result<Snapshot> {
-        self.refresh_with_sources(None)
+        self.refresh_with_window_icons(None)
     }
 
-    fn refresh_with_sources(
+    fn refresh_with_window_icons(
         &self,
-        sources: Option<&mut Vec<runtime::SourceMain>>,
+        sources: Option<&mut Vec<runtime::ObservedMain>>,
     ) -> Result<Snapshot> {
         let _gate = self
             .gate
@@ -249,15 +259,15 @@ impl Engine {
             .map_err(|_| Error::new("引擎状态不可用。"))?;
         let _lock = self.storage.lock()?;
         let config = self.storage.read()?;
-        self.sample_with_sources(&config, sources)
+        self.sample_with_window_icons(&config, sources)
     }
     fn sample(&self, config: &Config) -> Result<Snapshot> {
-        self.sample_with_sources(config, None)
+        self.sample_with_window_icons(config, None)
     }
-    fn sample_with_sources(
+    fn sample_with_window_icons(
         &self,
         config: &Config,
-        sources: Option<&mut Vec<runtime::SourceMain>>,
+        sources: Option<&mut Vec<runtime::ObservedMain>>,
     ) -> Result<Snapshot> {
         let previous = self
             .snapshot
