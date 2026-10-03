@@ -110,6 +110,15 @@ pub(crate) fn same_user(pid: u32) -> Result<bool> {
     Ok(user_sid(pid)? == user_sid(std::process::id())?)
 }
 
+pub(crate) fn session_id(pid: u32) -> Option<u32> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ProcessIdToSessionId(pid: u32, session: *mut u32) -> i32;
+    }
+    let mut session = 0;
+    (unsafe { ProcessIdToSessionId(pid, &mut session) } != 0).then_some(session)
+}
+
 pub(crate) fn needs_chatgpt_admin(pid: u32) -> Result<bool> {
     let token = match query_token(pid) {
         // The elevated helper verifies the target's token and user before acting.

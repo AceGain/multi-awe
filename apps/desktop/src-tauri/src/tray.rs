@@ -2,21 +2,22 @@ use crate::{AppState, lifecycle, tray_chats};
 use multi_awe_engine::{
     Engine, Request, Storage,
     helpers::appearance_paused,
-    models::Profile,
+    models::{CHATGPT, Profile},
     platform::windows::{
         ffi::{CreateMutexW, OpenMutexW, OwnedHandle, wide},
         icon, launcher,
-        tray::ChatGptTray,
+        tray::NativeTrays,
     },
     profiles, runtime,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::File,
     hash::{DefaultHasher, Hash, Hasher},
     io::BufReader,
+    os::windows::io::{FromRawHandle, OwnedHandle as WindowsHandle},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use tauri::{
@@ -29,8 +30,8 @@ use uuid::Uuid;
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
     UI::WindowsAndMessaging::{
-        IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO,
-        MessageBoxW,
+        FindWindowW, GetWindowThreadProcessId, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONQUESTION,
+        MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
     },
 };
 
@@ -38,10 +39,9 @@ const MANAGER: &str = "manager-tray";
 const INSTANCE_PREFIX: &str = "profile-tray-";
 const VISIBLE_ITEMS: usize = 3;
 
-#[derive(Default)]
-struct TrayState {
-    shown: HashMap<String, TrayDisplay>,
-    native_chatgpt: ChatGptTray,
+enum TrayUpdate {
+    Published(HashMap<u32, String>),
+    Exit,
 }
 
 fn manager_menu(app: &AppHandle, profiles: &[Profile]) -> tauri::Result<Menu<tauri::Wry>> {
@@ -142,22 +142,34 @@ pub(crate) struct Companion {
     data: PathBuf,
     executable: PathBuf,
     mutex: Vec<u16>,
+    _manager_presence: Option<WindowsHandle>,
     last_launch: Mutex<Option<Instant>>,
 }
 
 impl Companion {
     pub(crate) fn new(data: &Path, executable: &Path) -> Self {
+        let presence =
+            unsafe { CreateMutexW(std::ptr::null(), 0, tray_mutex(data, "Manager").as_ptr()) };
+        let manager_presence = if presence.is_null() {
+            log::warn!(
+                "Could not register the source tray owner: {}",
+                std::io::Error::last_os_error()
+            );
+            None
+        } else {
+            Some(unsafe { WindowsHandle::from_raw_handle(presence) })
+        };
         Self {
             data: data.to_owned(),
             executable: executable.to_owned(),
-            mutex: companion_mutex(data),
+            mutex: tray_mutex(data, "InstanceTrays"),
+            _manager_presence: manager_presence,
             last_launch: Mutex::default(),
         }
     }
 
     pub(crate) fn ensure_running(&self, needed: impl FnOnce() -> bool) {
-        let lock = OwnedHandle(unsafe { OpenMutexW(0x0010_0000, 0, self.mutex.as_ptr()) });
-        if !lock.0.is_null() {
+        if mutex_exists(&self.mutex) {
             return;
         }
         let Ok(mut last_launch) = self.last_launch.lock() else {
@@ -180,21 +192,23 @@ impl Companion {
     }
 }
 
-fn companion_mutex(data: &Path) -> Vec<u16> {
+fn tray_mutex(data: &Path, role: &str) -> Vec<u16> {
     let mut hash = DefaultHasher::new();
     let data = data.canonicalize().unwrap_or_else(|_| data.to_owned());
     data.to_string_lossy().to_lowercase().hash(&mut hash);
-    wide(format!(
-        "Local\\MultiAWE.InstanceTrays.{:016x}",
-        hash.finish()
-    ))
+    wide(format!("Local\\MultiAWE.{role}.{:016x}", hash.finish()))
+}
+
+fn mutex_exists(name: &[u16]) -> bool {
+    let handle = OwnedHandle(unsafe { OpenMutexW(0x0010_0000, 0, name.as_ptr()) });
+    !handle.0.is_null()
 }
 
 pub(crate) fn run_companion(
     data: PathBuf,
     context: tauri::Context<tauri::Wry>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let name = companion_mutex(&data);
+    let name = tray_mutex(&data, "InstanceTrays");
     let lock = OwnedHandle(unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) });
     let error = unsafe { GetLastError() };
     if lock.0.is_null() {
@@ -209,69 +223,99 @@ pub(crate) fn run_companion(
     let engine = Engine::new(data, std::env::current_exe()?)?;
     engine.stop_sampling();
     let app = tauri::Builder::default()
-        .manage(engine)
-        .manage(Mutex::new(TrayState::default()))
+        .manage(engine.clone())
+        .manage(Mutex::new(HashMap::<String, TrayDisplay>::new()))
         .on_menu_event(companion_menu)
         .on_tray_icon_event(companion_click)
-        .setup(|app| {
-            let app = app.handle().clone();
-            let engine = app.state::<Arc<Engine>>().inner().clone();
-            std::thread::spawn(move || watch_instances(&app, &engine.storage));
-            Ok(())
-        })
         .build(context)?;
-    app.run(|app, event| {
-        if matches!(event, tauri::RunEvent::Exit) {
-            restore_native_chatgpt(app);
-        }
+    let handle = app.handle().clone();
+    let (shutdown, messages) = mpsc::channel();
+    let published = shutdown.clone();
+    let worker = std::thread::spawn(move || {
+        watch_instances(&handle, &engine.storage, published, messages);
     });
+    let code = app.run_return(|_, _| {});
+    let _ = shutdown.send(TrayUpdate::Exit);
+    worker
+        .join()
+        .map_err(|_| std::io::Error::other("Instance tray watcher stopped unexpectedly"))?;
+    if code != 0 {
+        return Err(std::io::Error::other(format!("Instance tray exited with code {code}")).into());
+    }
     Ok(())
 }
 
-fn watch_instances(app: &AppHandle, storage: &Storage) {
+fn watch_instances(
+    app: &AppHandle,
+    storage: &Storage,
+    published: mpsc::Sender<TrayUpdate>,
+    messages: mpsc::Receiver<TrayUpdate>,
+) {
     let mut last_instance = Instant::now();
-    loop {
+    let manager_mutex = tray_mutex(&storage.data, "Manager");
+    let mut native = NativeTrays::default();
+    let mut shell = None;
+    let idle = loop {
         match runtime::tray_profiles_with_pids(storage) {
             Ok(tray_profiles) => {
-                if !tray_profiles.profiles.is_empty() {
-                    last_instance = Instant::now();
-                }
-                let pids = tray_profiles
-                    .profiles
-                    .iter()
-                    .filter(|(profile, _)| profile.app == multi_awe_engine::models::CHATGPT)
-                    .map(|(_, pid)| *pid)
-                    .collect::<HashSet<_>>();
-                let source_pids = tray_profiles.source_pids;
+                // Independent profiles retain their tray companion after the manager exits.
+                // Source profiles release the native tray along with their taskbar icon.
+                let manager_running = mutex_exists(&manager_mutex);
+                let mut source_pids = tray_profiles.source_pids;
                 let profiles = tray_profiles
                     .profiles
                     .into_iter()
-                    .map(|(profile, _)| TrayDisplay::new(profile))
+                    .filter(|(profile, _)| manager_running || profile.source != "default")
+                    .map(|(profile, pid)| (TrayDisplay::new(profile), pid))
                     .collect::<Vec<_>>();
+                if !profiles.is_empty() {
+                    last_instance = Instant::now();
+                }
                 let handle = app.clone();
+                let notify = published.clone();
+                let taskbar = explorer_taskbar();
+                let shell_changed = shell.replace(taskbar) != Some(taskbar);
                 if app
                     .run_on_main_thread(move || {
-                        if let Err(error) = sync_instances(&handle, profiles, pids, source_pids) {
-                            log::warn!("Could not synchronize instance trays: {error}");
-                        }
+                        let replacements = sync_instances(&handle, profiles, shell_changed);
+                        let _ = notify.send(TrayUpdate::Published(replacements));
                     })
                     .is_err()
                 {
-                    restore_native_chatgpt(app);
-                    app.exit(0);
-                    break;
+                    break false;
                 }
+                let Ok(TrayUpdate::Published(replacements)) = messages.recv() else {
+                    break false;
+                };
+                source_pids.retain(|pid| !replacements.contains_key(pid));
+                native.update(&replacements, &source_pids);
                 // Give in-flight launches and restarts time to register their new main process.
                 if last_instance.elapsed() >= Duration::from_secs(45) {
-                    restore_native_chatgpt(app);
-                    app.exit(0);
-                    break;
+                    break true;
                 }
             }
             Err(error) => log::warn!("Could not read instance tray state: {error}"),
         }
-        std::thread::sleep(Duration::from_secs(2));
+        if !matches!(
+            messages.recv_timeout(Duration::from_secs(2)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            break false;
+        }
+    };
+    native.restore();
+    if idle {
+        app.exit(0);
     }
+}
+
+fn explorer_taskbar() -> (usize, u32) {
+    let window = unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), std::ptr::null()) };
+    let mut pid = 0;
+    if !window.is_null() {
+        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    }
+    (window as usize, pid)
 }
 
 struct TrayDisplay {
@@ -284,80 +328,105 @@ impl TrayDisplay {
         let chats = tray_chats::for_profile(&profile);
         Self { chats, profile }
     }
+
+    fn same_icon(&self, other: &Self) -> bool {
+        let source = self.profile.source == "default";
+        self.profile.app == other.profile.app
+            && source == (other.profile.source == "default")
+            && (source || self.profile.color == other.profile.color)
+    }
 }
 
 fn sync_instances(
     app: &AppHandle,
-    profiles: Vec<TrayDisplay>,
-    pids: HashSet<u32>,
-    source_pids: HashSet<u32>,
-) -> tauri::Result<()> {
-    let state = app.state::<Mutex<TrayState>>();
-    let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
-    let shown = &mut state.shown;
+    profiles: Vec<(TrayDisplay, u32)>,
+    shell_changed: bool,
+) -> HashMap<u32, String> {
+    let shown = app.state::<Mutex<HashMap<String, TrayDisplay>>>();
+    let mut shown = shown.lock().unwrap_or_else(|error| error.into_inner());
     shown.retain(|id, _| {
-        let keep = profiles.iter().any(|display| display.profile.id == *id);
+        let keep = profiles
+            .iter()
+            .any(|(display, _)| display.profile.id == *id);
         if !keep {
             app.remove_tray_by_id(&format!("{INSTANCE_PREFIX}{id}"));
         }
         keep
     });
-    for display in profiles {
+    let mut replacements = HashMap::new();
+    for (display, pid) in profiles {
         let profile = &display.profile;
-        let old = shown.get(&profile.id);
-        let icon_changed = old.is_none_or(|old| old.profile.color != profile.color);
-        if !icon_changed
-            && old.is_some_and(|old| old.profile.name == profile.name && old.chats == display.chats)
-        {
+        let tray_id = format!("{INSTANCE_PREFIX}{}", profile.id);
+        if let Err(error) = sync_icon(
+            app,
+            &tray_id,
+            &display,
+            shown.get(&profile.id),
+            shell_changed,
+        ) {
+            log::warn!(
+                "Could not display tray icon for profile {}: {error}",
+                profile.id
+            );
+            app.remove_tray_by_id(&tray_id);
+            shown.remove(&profile.id);
             continue;
         }
-        let tray_id = format!("{INSTANCE_PREFIX}{}", profile.id);
-        let menu = instance_menu(app, &display)?;
-        let engine = app.state::<Arc<Engine>>();
-        let image = || {
-            instance_icon(&engine.storage.data, profile)
-                .or_else(|| app.default_window_icon().cloned().map(Image::to_owned))
-        };
-        if let Some(tray) = app.tray_by_id(&tray_id) {
-            tray.set_tooltip(Some(&profile.name))?;
-            tray.set_menu(Some(menu))?;
-            if icon_changed {
-                tray.set_icon(image())?;
-            }
-        } else {
-            let mut tray = TrayIconBuilder::with_id(tray_id)
-                .tooltip(&profile.name)
-                .menu(&menu)
-                .show_menu_on_left_click(false);
-            if let Some(image) = image() {
-                tray = tray.icon(image);
-            }
-            tray.build(app)?;
-        }
+        replacements.insert(pid, profile.app.clone());
         shown.insert(profile.id.clone(), display);
     }
-    state.native_chatgpt.update(&pids, &source_pids);
-    Ok(())
+    replacements
 }
 
-fn restore_native_chatgpt(app: &AppHandle) {
-    let state = app.state::<Mutex<TrayState>>();
-    state
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .native_chatgpt
-        .restore();
+fn sync_icon(
+    app: &AppHandle,
+    tray_id: &str,
+    display: &TrayDisplay,
+    old: Option<&TrayDisplay>,
+    shell_changed: bool,
+) -> tauri::Result<()> {
+    let profile = &display.profile;
+    let engine = app.state::<Arc<Engine>>();
+    let tray = if let Some(tray) = app.tray_by_id(tray_id) {
+        let same_icon = old.is_some_and(|old| old.same_icon(display));
+        if same_icon
+            && old.is_some_and(|old| old.profile.name == profile.name && old.chats == display.chats)
+        {
+            if !shell_changed {
+                return Ok(());
+            }
+        } else {
+            if !same_icon {
+                tray.set_icon(Some(instance_icon(&engine.storage.data, profile)?))?;
+            }
+            tray.set_menu(Some(instance_menu(app, display)?))?;
+        }
+        tray
+    } else {
+        TrayIconBuilder::with_id(tray_id)
+            .icon(instance_icon(&engine.storage.data, profile)?)
+            .tooltip(&profile.name)
+            .menu(&instance_menu(app, display)?)
+            .show_menu_on_left_click(false)
+            .build(app)?
+    };
+    // The Windows tray builder can return success even when Explorer rejected
+    // NIM_ADD. NIM_MODIFY confirms registration, including in the overflow.
+    tray.set_tooltip(Some(&profile.name))
 }
 
-fn instance_icon(data: &Path, profile: &Profile) -> Option<Image<'static>> {
-    let path = icon::ensure(data, profile).ok()?;
-    let ico = ico::IconDir::read(BufReader::new(File::open(path).ok()?)).ok()?;
+fn instance_icon(data: &Path, profile: &Profile) -> tauri::Result<Image<'static>> {
+    let path = icon::ensure(data, profile).map_err(std::io::Error::other)?;
+    let ico = ico::IconDir::read(BufReader::new(File::open(path)?))?;
     let entry = ico
         .entries()
         .iter()
-        .min_by_key(|entry| entry.width().abs_diff(32))?;
-    let image = entry.decode().ok()?;
-    Some(Image::new_owned(
+        .min_by_key(|entry| entry.width().abs_diff(32))
+        .ok_or_else(|| {
+            tauri::Error::InvalidIcon(std::io::Error::other("ICO contains no frames"))
+        })?;
+    let image = entry.decode()?;
+    Ok(Image::new_owned(
         image.rgba_data().to_vec(),
         image.width(),
         image.height(),
@@ -394,13 +463,15 @@ fn instance_menu(app: &AppHandle, display: &TrayDisplay) -> tauri::Result<Menu<t
         }
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
-    menu.append(&MenuItem::with_id(
-        app,
-        format!("chat:{id}:new"),
-        "新建会话",
-        true,
-        None::<&str>,
-    )?)?;
+    if display.profile.app == CHATGPT && display.profile.source != "default" {
+        menu.append(&MenuItem::with_id(
+            app,
+            format!("chat:{id}:new"),
+            "新建会话",
+            true,
+            None::<&str>,
+        )?)?;
+    }
     for (action, label) in [("focus", "打开窗口"), ("manager", "在 MultiAWE 中查看")] {
         menu.append(&MenuItem::with_id(
             app,
@@ -498,5 +569,60 @@ fn message_box(text: &str, style: u32) -> i32 {
             wide("MultiAWE").as_ptr(),
             style | MB_SETFOREGROUND,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use multi_awe_engine::models::{ANTIGRAVITY, CLAUDE};
+
+    #[test]
+    fn manager_presence_is_scoped_to_the_data_directory_and_released_on_exit() {
+        let data = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let name = tray_mutex(&data, "Manager");
+        let companion = Companion::new(&data, Path::new("manager.exe"));
+        assert!(mutex_exists(&name));
+        assert!(!mutex_exists(&companion.mutex));
+        assert!(!mutex_exists(&tray_mutex(&data.join("other"), "Manager")));
+        drop(companion);
+        assert!(!mutex_exists(&name));
+    }
+
+    #[test]
+    fn tray_uses_the_same_pixels_as_the_profile_shortcut_for_every_source() {
+        let data = std::env::temp_dir().join(format!("multiawe-tray-{}", Uuid::new_v4()));
+        for app in [CHATGPT, CLAUDE, ANTIGRAVITY] {
+            let mut profile: Profile = serde_json::from_value(serde_json::json!({
+                "id":"fixture", "app":app, "source":"default", "root":"", "name":"fixture",
+                "color":"#ab1234", "note":"", "createdAt":"", "proxy":{"mode":"system","url":""}
+            }))
+            .unwrap();
+            let source = TrayDisplay {
+                profile: profile.clone(),
+                chats: vec![],
+            };
+            for kind in ["default", "managed", "imported"] {
+                profile.source = kind.into();
+                let display = TrayDisplay {
+                    profile: profile.clone(),
+                    chats: vec![],
+                };
+                assert_eq!(source.same_icon(&display), kind == "default");
+                let tray = instance_icon(&data, &profile).unwrap();
+                let shortcut = icon::ensure(&data, &profile).unwrap();
+                let ico =
+                    ico::IconDir::read(BufReader::new(File::open(shortcut).unwrap())).unwrap();
+                let expected = ico
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.width() == 32)
+                    .unwrap()
+                    .decode()
+                    .unwrap();
+                assert_eq!(tray.rgba(), expected.rgba_data());
+            }
+        }
+        std::fs::remove_dir_all(data).unwrap();
     }
 }

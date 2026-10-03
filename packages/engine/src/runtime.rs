@@ -150,7 +150,7 @@ fn observed_window_mains(
     sources
 }
 
-/// Read only the process ownership needed by the independent tray process.
+/// Read the active profiles represented in the system tray.
 pub fn tray_profiles(storage: &Storage) -> Result<Vec<Profile>> {
     Ok(tray_profiles_with_pids(storage)?
         .profiles
@@ -159,15 +159,14 @@ pub fn tray_profiles(storage: &Storage) -> Result<Vec<Profile>> {
         .collect())
 }
 
-/// Read independent profiles, their main processes, and ChatGPT source PIDs.
+/// Read registered profiles, their main processes, and all ChatGPT source PIDs.
 ///
-/// The companion tray uses the process IDs to reconcile the native ChatGPT
-/// tray icon with its per-instance replacement. Keeping the process matching
-/// here ensures the companion and the manager use the same ownership rules.
+/// The companion uses these IDs to reconcile native and per-instance icons.
+/// ChatGPT shares one native registration across all processes, so an
+/// unregistered source must also be detectable when isolated profiles run.
 pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
     let config = storage.read()?;
-    let mut profiles = config.profiles;
-    profiles.retain(|profile| profile.source != "default");
+    let profiles = config.profiles;
     let processes = process::scan_named(&[
         installation::CHATGPT_EXE,
         installation::ANTIGRAVITY_EXE,
@@ -178,6 +177,7 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
         .filter(|app| *app == CHATGPT || profiles.iter().any(|profile| profile.app == *app))
         .filter_map(|app| Some((app, installation::for_app(app)?)))
         .collect::<HashMap<_, _>>();
+    let session = process::session_id(std::process::id());
     let profiles: Vec<(Profile, u32)> = profiles
         .into_iter()
         .filter_map(|profile| {
@@ -186,28 +186,27 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
             processes
                 .iter()
                 .find(|main| {
-                    matches_main(main, &profile, installed)
-                        || (is_app_main(main, &profile.app)
-                            && main.command.is_empty()
-                            && record.identities.iter().any(|identity| {
-                                identity.role == "main"
-                                    && identity.pid == main.pid
-                                    && process::same_creation(
-                                        &main.created_at,
-                                        &identity.created_at,
-                                    )
-                            }))
+                    tray_matches_main(main, &profile, installed, &record)
+                        && session.is_some_and(|id| process::session_id(main.pid) == Some(id))
+                        && process::same_user(main.pid).unwrap_or(false)
                 })
                 .map(|main| (profile, main.pid))
         })
         .collect();
-    let isolated_pids = profiles.iter().map(|(_, pid)| *pid).collect::<HashSet<_>>();
+    let isolated_pids = profiles
+        .iter()
+        .filter(|(profile, _)| profile.source != "default")
+        .map(|(_, pid)| *pid)
+        .collect::<HashSet<_>>();
     let source_pids = installations
         .get(CHATGPT)
         .map(|installation| {
             processes
                 .iter()
-                .filter(|process| is_source_chatgpt(process, installation, &isolated_pids))
+                .filter(|main| {
+                    is_source_chatgpt(main, installation, &isolated_pids)
+                        && session.is_some_and(|id| process::session_id(main.pid) == Some(id))
+                })
                 .map(|process| process.pid)
                 .collect()
         })
@@ -216,6 +215,23 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
         profiles,
         source_pids,
     })
+}
+
+fn tray_matches_main(
+    main: &ProcessInfo,
+    profile: &Profile,
+    installed: Option<&Installation>,
+    record: &RuntimeRecord,
+) -> bool {
+    matches_main(main, profile, installed)
+        || (profile.source != "default"
+            && main.command.is_empty()
+            && is_app_main(main, &profile.app)
+            && record.identities.iter().any(|identity| {
+                identity.role == "main"
+                    && identity.pid == main.pid
+                    && process::same_creation(&main.created_at, &identity.created_at)
+            }))
 }
 
 pub(crate) fn sample(
@@ -591,6 +607,77 @@ mod tests {
             &installation,
             &HashSet::new(),
         ));
+    }
+
+    #[test]
+    fn tray_detects_background_source_and_independent_profiles_without_assigning_an_unknown_source()
+    {
+        for (app, executable) in [
+            (CHATGPT, "ChatGPT.exe"),
+            (ANTIGRAVITY, "Antigravity.exe"),
+            (CLAUDE, "Claude.exe"),
+        ] {
+            let image = format!(r"C:\Programs\{executable}");
+            let installed = Installation {
+                path: image.clone(),
+                family: String::new(),
+                version: "1".into(),
+            };
+            let mut profile: Profile = serde_json::from_value(serde_json::json!({
+                "id":"tray","createdAt":"","app":app,"name":"sample","source":"default",
+                "root":r"C:\Profile","color":"#123456","note":"","proxy":{"mode":"system","url":""}
+            }))
+            .unwrap();
+            let mut main = chatgpt_process(executable, &image);
+            main.name = executable.into();
+            // A tray-only window is still represented; no visible taskbar window is required.
+            assert!(!main.visible);
+            let record = RuntimeRecord {
+                identities: vec![Identity {
+                    role: "main".into(),
+                    pid: main.pid,
+                    created_at: main.created_at.clone(),
+                }],
+                ..Default::default()
+            };
+            assert!(tray_matches_main(
+                &main,
+                &profile,
+                Some(&installed),
+                &record
+            ));
+            main.command.clear();
+            assert!(!tray_matches_main(
+                &main,
+                &profile,
+                Some(&installed),
+                &record
+            ));
+            for source in ["managed", "imported"] {
+                profile.source = source.into();
+                assert!(tray_matches_main(
+                    &main,
+                    &profile,
+                    Some(&installed),
+                    &record
+                ));
+                main.command = format!(r"{executable} --user-data-dir=C:\Profile\desktop-data");
+                assert!(tray_matches_main(
+                    &main,
+                    &profile,
+                    Some(&installed),
+                    &record
+                ));
+                profile.source = "default".into();
+                assert!(!tray_matches_main(
+                    &main,
+                    &profile,
+                    Some(&installed),
+                    &record
+                ));
+                main.command.clear();
+            }
+        }
     }
 
     #[test]
