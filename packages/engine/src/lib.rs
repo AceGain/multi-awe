@@ -369,7 +369,15 @@ impl Engine {
             .map_err(|_| Error::new("引擎状态不可用。"))?;
         let _lock = self.storage.lock()?;
         let mut config = if matches!(request, Request::Restore) {
-            self.storage.restore()?
+            let restored = self.storage.restore()?;
+            if let Err(error) = platform::windows::shortcut::refresh_icons(
+                &self.storage.data,
+                &self.executable,
+                &restored.profiles,
+            ) {
+                let _ = logging::write(&self.storage.data, None, "shortcutIcon", &error.message);
+            }
+            restored
         } else {
             self.storage.read()?
         };
