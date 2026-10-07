@@ -61,13 +61,37 @@ pub fn ensure(data: &Path, profile: &Profile) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn shell_path(assets: &Path, taskbar_id: &str) -> PathBuf {
+fn shell_prefix(taskbar_id: &str) -> String {
     let group = Sha256::digest(taskbar_id.as_bytes());
-    assets.join(format!("taskbar-{group:x}.ico"))
+    format!("taskbar-{group:x}-")
+}
+
+fn shell_path(cache: &Path, prefix: &str) -> PathBuf {
+    cache.with_file_name(format!(
+        "{prefix}{}",
+        cache.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
+pub(super) fn is_cache_name(name: &str, app: &str) -> bool {
+    name.strip_prefix(&format!("lobe-{app}-"))
+        .and_then(|name| name.strip_suffix(".ico"))
+        .and_then(|name| name.split_once('-'))
+        .is_some_and(|(hash, tone)| {
+            hash.len() == 16
+                && hash.bytes().all(|c| c.is_ascii_hexdigit())
+                && (tone == "brand"
+                    || tone.len() == 6 && tone.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+}
+
+pub(super) fn is_shell_name(name: &str, profile: &Profile) -> bool {
+    name.strip_prefix(&shell_prefix(&crate::identity::taskbar_id(profile)))
+        .is_some_and(|cache| is_cache_name(cache, &profile.app))
 }
 
 pub(super) fn shell_resource(cache: &Path, taskbar_id: &str) -> String {
-    let pinned = shell_path(cache.parent().unwrap_or(Path::new("")), taskbar_id);
+    let pinned = shell_path(cache, &shell_prefix(taskbar_id));
     let path = if pinned.is_file() {
         pinned.as_path()
     } else {
@@ -76,21 +100,45 @@ pub(super) fn shell_resource(cache: &Path, taskbar_id: &str) -> String {
     format!("{},0", path.display())
 }
 
-// The caller holds the storage lock. A pinned copy of a shortcut keeps this
-// path even after its desktop original has been moved or deleted.
+// Explorer can keep the old pixels for a pinned path after SHUpdateImageW.
+// Publish a new per-profile name for the active color and keep the other
+// copies current for shortcuts Windows reads again later.
 pub(crate) fn for_shell(data: &Path, profile: &Profile) -> Result<PathBuf> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     let cache = ensure(data, profile)?;
-    let target = shell_path(&data.join("assets"), &crate::identity::taskbar_id(profile));
+    let assets = data.join("assets");
+    let prefix = shell_prefix(&crate::identity::taskbar_id(profile));
+    let target = shell_path(&cache, &prefix);
     let image = fs::read(cache)?;
-    match fs::read(&target) {
-        Ok(current) if current == image => return Ok(target),
+    update_shell_copy(&target, &image)?;
+    for entry in fs::read_dir(&assets)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if let Some(name) = name.to_str().and_then(|name| name.strip_prefix(&prefix))
+            && is_cache_name(name, &profile.app)
+            && assets.join(name).is_file()
+            && entry.path() != target
+            && fs::symlink_metadata(entry.path()).is_ok_and(|meta| {
+                meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            })
+        {
+            update_shell_copy(&entry.path(), &image)?;
+        }
+    }
+    Ok(target)
+}
+
+fn update_shell_copy(target: &Path, image: &[u8]) -> Result<()> {
+    match fs::read(target) {
+        Ok(current) if current == image => return Ok(()),
         Ok(_) => (),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         Err(e) => return Err(e.into()),
     }
-    publish(&target, |temp| Ok(fs::write(temp, &image)?))?;
-    super::shortcut::notify_icon_update(&target);
-    Ok(target)
+    publish(target, |temp| Ok(fs::write(temp, image)?))?;
+    super::shortcut::notify_icon_update(target);
+    Ok(())
 }
 
 // Shortcuts copied off the desktop may still refer to this shared cache path.

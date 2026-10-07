@@ -4,18 +4,18 @@ use crate::models::{CHATGPT, CLAUDE, Profile};
 use std::collections::HashMap;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use windows_sys::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify};
+use windows_sys::Win32::{
+    Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
+    UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_UserPinned, SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify,
+        SHGetKnownFolderPath,
+    },
+};
 const SHELL_LINK: Guid = Guid::new(0x00021401, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 const LINK_W: Guid = Guid::new(0x000214f9, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 const PERSIST_FILE: Guid = Guid::new(0x10b, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 #[link(name = "shell32")]
 unsafe extern "system" {
-    fn SHGetKnownFolderPath(
-        folder: *const Guid,
-        flags: u32,
-        token: Handle,
-        path: *mut *mut u16,
-    ) -> i32;
     fn ShellExecuteW(
         window: Handle,
         operation: *const u16,
@@ -26,15 +26,14 @@ unsafe extern "system" {
     ) -> Handle;
 }
 pub fn desktop() -> Result<std::path::PathBuf> {
+    known_folder(&FOLDERID_Desktop)
+}
+
+fn known_folder(folder: &windows_sys::core::GUID) -> Result<PathBuf> {
     unsafe {
         let mut path = std::ptr::null_mut();
         hr(SHGetKnownFolderPath(
-            &Guid::new(
-                0xb4bfcc3a,
-                0xdb2c,
-                0x424c,
-                [0xb0, 0x29, 0x7f, 0xe9, 0x9a, 0x87, 0xc6, 0x41],
-            ),
+            folder,
             0,
             std::ptr::null_mut(),
             &mut path,
@@ -151,16 +150,22 @@ pub(crate) fn refresh_icons(data: &Path, exe: &Path, profiles: &[Profile]) -> Re
     if profiles.is_empty() {
         return Ok(());
     }
-    refresh_icons_in(desktop(), data, exe, profiles)
+    refresh_icons_in(
+        desktop(),
+        known_folder(&FOLDERID_UserPinned).ok().as_deref(),
+        data,
+        exe,
+        profiles,
+    )
 }
 
 fn refresh_icons_in(
     folder: Result<PathBuf>,
+    user_pinned: Option<&Path>,
     data: &Path,
     exe: &Path,
     profiles: &[Profile],
 ) -> Result<()> {
-    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     let _com = Apartment::new()?;
     let mut first_error = None;
     let mut icons = HashMap::new();
@@ -176,20 +181,61 @@ fn refresh_icons_in(
             }
         }
     }
-    for entry in std::fs::read_dir(folder?)?.flatten() {
-        let path = entry.path();
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
-            && std::fs::symlink_metadata(&path).is_ok_and(|meta| {
-                meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
-            })
-            && let Err(error) = update_owned_link(&path, data, exe, &icons)
-        {
+    let mut folders = Vec::new();
+    match folder {
+        Ok(desktop) => folders.push((desktop, false)),
+        Err(error) => {
             first_error.get_or_insert(error);
         }
     }
+    if let Some(root) = user_pinned.filter(|p| ordinary_directory(p)) {
+        let taskbar = root.join("TaskBar");
+        if ordinary_directory(&taskbar) {
+            folders.push((taskbar, true));
+        }
+        let implicit = root.join("ImplicitAppShortcuts");
+        if ordinary_directory(&implicit) {
+            for group in std::fs::read_dir(implicit)?.flatten() {
+                let name = group.file_name();
+                if name
+                    .to_str()
+                    .is_some_and(|s| s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+                    && ordinary_directory(&group.path())
+                {
+                    folders.push((group.path(), true));
+                }
+            }
+        }
+    }
+    for (folder, pinned) in folders {
+        let entries = match std::fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(e) => {
+                first_error.get_or_insert(e.into());
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+                && std::fs::symlink_metadata(&path).is_ok_and(|meta| {
+                    meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+                })
+                && let Err(error) = update_owned_link(&path, data, exe, &icons, pinned)
+            {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
     first_error.map_or(Ok(()), Err)
+}
+
+fn ordinary_directory(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| {
+        meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    })
 }
 
 fn update_owned_link(
@@ -197,6 +243,7 @@ fn update_owned_link(
     data: &Path,
     exe: &Path,
     icons: &HashMap<&str, (&Profile, PathBuf)>,
+    pinned: bool,
 ) -> Result<()> {
     unsafe {
         let link = Com::create(&SHELL_LINK, &LINK_W)?;
@@ -234,7 +281,7 @@ fn update_owned_link(
         else {
             return Ok(());
         };
-        if !get_text(6)?.starts_with("通过 MultiAWE 打开 ") {
+        if !pinned && !get_text(6)?.starts_with("通过 MultiAWE 打开 ") {
             return Ok(());
         }
         let get_icon: unsafe extern "system" fn(*mut *mut usize, *mut u16, i32, *mut i32) -> i32 =
@@ -248,7 +295,25 @@ fn update_owned_link(
         }
         let id = crate::identity::taskbar_id(profile);
         let store = link.query(&super::window::STORE)?;
-        if same_icon && super::window::get(&store, 5)? == id {
+        let same_group = super::window::get(&store, 5)? == id;
+        // Explorer's autogenerated relaunch links have no MultiAWE description.
+        // Require both the exact group and its profile-specific icon resource.
+        if pinned
+            && !(same_group
+                && Path::new(&old)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| super::icon::is_shell_name(name, profile))
+                && Path::new(&old).parent().is_some_and(|parent| {
+                    super::paths::same(
+                        &parent.to_string_lossy(),
+                        &data.join("assets").to_string_lossy(),
+                    )
+                }))
+        {
+            return Ok(());
+        }
+        if same_icon && same_group {
             notify_update(path);
             return Ok(());
         }
@@ -291,21 +356,12 @@ fn was_instance_icon(icon: &Path, data: &Path, exe: &Path, profile: &Profile) ->
         .parent()
         .is_some_and(|dir| super::paths::same(&dir.to_string_lossy(), &assets.to_string_lossy()))
         && icon
-            .file_stem()
-            .and_then(|s| s.to_str())
+            .file_name()
+            .and_then(|name| name.to_str())
             .is_some_and(|name| {
-                name.strip_prefix(&format!("lobe-{}-", profile.app))
-                    .and_then(|tail| tail.split_once('-'))
-                    .is_some_and(|(hash, tone)| {
-                        hash.len() == 16
-                            && hash.bytes().all(|c| c.is_ascii_hexdigit())
-                            && (tone == "brand"
-                                || tone.len() == 6 && tone.bytes().all(|c| c.is_ascii_hexdigit()))
-                    })
+                super::icon::is_cache_name(name, &profile.app)
+                    || super::icon::is_shell_name(name, profile)
             })
-        && icon
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("ico"))
     {
         return true;
     }
@@ -583,7 +639,14 @@ mod tests {
         std::fs::write(folder.join("broken.lnk"), b"broken").unwrap();
         let original = std::fs::read(&ours).unwrap();
         let update = |p: &Profile| {
-            refresh_icons_in(Ok(folder.clone()), &data, &exe, std::slice::from_ref(p)).unwrap()
+            refresh_icons_in(
+                Ok(folder.clone()),
+                None,
+                &data,
+                &exe,
+                std::slice::from_ref(p),
+            )
+            .unwrap()
         };
         update(&profile);
         let migrated = std::fs::read(&ours).unwrap();
@@ -597,6 +660,9 @@ mod tests {
         let original_cache = super::super::icon::ensure(&data, &profile).unwrap();
         let first_pixels = std::fs::read(&stable_icon).unwrap();
         assert_eq!(first_pixels, std::fs::read(&original_cache).unwrap());
+        let mut neighbor = profile.clone();
+        neighbor.id = uuid::Uuid::new_v4().to_string();
+        let neighbor_icon = super::super::icon::for_shell(&data, &neighbor).unwrap();
         profile.color = "#654321".into();
         update(&profile);
         assert_eq!(std::fs::read(&pinned).unwrap(), migrated);
@@ -605,8 +671,112 @@ mod tests {
         assert_ne!(changed, first_pixels);
         assert_eq!(std::fs::read(original_cache).unwrap(), first_pixels);
         let recolored = super::super::icon::ensure(&data, &profile).unwrap();
-        assert_eq!(changed, std::fs::read(recolored).unwrap());
+        assert_eq!(changed, std::fs::read(&recolored).unwrap());
+        let new_path = super::super::icon::for_shell(&data, &profile).unwrap();
+        assert_ne!(new_path, stable_icon);
+        assert_eq!(std::fs::read(&new_path).unwrap(), changed);
+        assert_eq!(std::fs::read(neighbor_icon).unwrap(), first_pixels);
+        assert_eq!(
+            super::super::icon::shell_resource(&recolored, &crate::identity::taskbar_id(&profile)),
+            format!("{},0", new_path.display())
+        );
         for (path, bytes) in preserved {
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn refreshes_only_pinned_links_owned_by_the_exact_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("User Pinned");
+        let taskbar = root.join("TaskBar");
+        let implicit = root.join("ImplicitAppShortcuts/0123456789abcdef");
+        let outside = root.join("ImplicitAppShortcuts/unrelated");
+        for dir in [&taskbar, &implicit, &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let data = temp.path().join("data");
+        let exe = std::env::current_exe().unwrap();
+        let mut profile: Profile = serde_json::from_value(serde_json::json!({
+            "id":uuid::Uuid::new_v4().to_string(),"createdAt":"","app":"chatgpt",
+            "name":"Pin","note":"","color":"#123456","source":"imported","root":"",
+            "proxy":{"mode":"system","url":""}
+        }))
+        .unwrap();
+        let mut other = profile.clone();
+        other.id = uuid::Uuid::new_v4().to_string();
+        let wrong_icon = super::super::icon::for_shell(&data, &other).unwrap();
+        let old = super::super::icon::for_shell(&data, &profile).unwrap();
+        let group = crate::identity::taskbar_id(&profile);
+        let good = [taskbar.join("good.lnk"), implicit.join("relaunch.lnk")];
+        let other_exe = temp.path().join("official.exe");
+        for path in &good {
+            create_for_profile(path, &exe, &profile, "Pin", &old, false).unwrap();
+            let _com = Apartment::new().unwrap();
+            unsafe {
+                let link = Com::create(&SHELL_LINK, &LINK_W).unwrap();
+                let file = link.query(&PERSIST_FILE).unwrap();
+                let load: unsafe extern "system" fn(*mut *mut usize, *const u16, u32) -> i32 =
+                    file.method(5);
+                hr(load(file.0, wide(path).as_ptr(), 2)).unwrap();
+                let clear: unsafe extern "system" fn(*mut *mut usize, *const u16) -> i32 =
+                    link.method(7);
+                hr(clear(link.0, wide("").as_ptr())).unwrap();
+                let save: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
+                    file.method(6);
+                hr(save(file.0, wide(path).as_ptr(), 1)).unwrap();
+            }
+        }
+        let mut controls = Vec::new();
+        for (dir, name, file, id, app_id, icon) in [
+            (
+                &taskbar,
+                "target",
+                &other_exe,
+                &profile.id,
+                group.as_str(),
+                &old,
+            ),
+            (&implicit, "args", &exe, &other.id, group.as_str(), &old),
+            (&implicit, "group", &exe, &profile.id, "Official.App", &old),
+            (
+                &taskbar,
+                "icon",
+                &exe,
+                &profile.id,
+                group.as_str(),
+                &wrong_icon,
+            ),
+            (
+                &outside,
+                "location",
+                &exe,
+                &profile.id,
+                group.as_str(),
+                &old,
+            ),
+        ] {
+            let path = dir.join(format!("{name}.lnk"));
+            write_link(&path, file, id, name, icon, false, Some(app_id)).unwrap();
+            controls.push((path.clone(), std::fs::read(path).unwrap()));
+        }
+        profile.color = "#654321".into();
+        // A missing desktop must not prevent Shell's own two copies from refreshing.
+        assert!(
+            refresh_icons_in(
+                Err(Error::new("no desktop")),
+                Some(&root),
+                &data,
+                &exe,
+                std::slice::from_ref(&profile)
+            )
+            .is_err()
+        );
+        let new_icon = super::super::icon::for_shell(&data, &profile).unwrap();
+        for path in &good {
+            assert_eq!(read_icon_and_group(path), (new_icon.clone(), group.clone()));
+        }
+        for (path, bytes) in controls {
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
     }
@@ -650,6 +820,7 @@ mod tests {
             let before = std::fs::read(&path).unwrap();
             refresh_icons_in(
                 Ok(desktop.clone()),
+                None,
                 &data,
                 &exe,
                 std::slice::from_ref(&profile),
