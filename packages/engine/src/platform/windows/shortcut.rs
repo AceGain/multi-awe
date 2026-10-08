@@ -133,18 +133,6 @@ pub(super) fn notify_update(path: &Path) {
     }
 }
 
-pub(super) fn notify_icon_update(path: &Path) {
-    use windows_sys::Win32::UI::Shell::{SHUpdateImageW, Shell_GetCachedImageIndexW};
-    let icon = wide(path);
-    unsafe {
-        let index = Shell_GetCachedImageIndexW(icon.as_ptr(), 0, 0);
-        if index >= 0 {
-            SHUpdateImageW(icon.as_ptr(), 0, 0, index);
-        }
-    }
-    notify_update(path);
-}
-
 pub(crate) fn refresh_icons(data: &Path, exe: &Path, profiles: &[Profile]) -> Result<()> {
     super::icon::refresh_legacy_icons(data)?;
     if profiles.is_empty() {
@@ -655,10 +643,10 @@ mod tests {
         assert_eq!(std::fs::read(&ours).unwrap(), migrated);
         let pinned = temp.path().join("pin.lnk");
         std::fs::rename(&ours, &pinned).unwrap();
-        let (stable_icon, group) = read_icon_and_group(&pinned);
+        let (first_icon, group) = read_icon_and_group(&pinned);
         assert_eq!(group, format!("Local.MultiGPT.{}", profile.id));
         let original_cache = super::super::icon::ensure(&data, &profile).unwrap();
-        let first_pixels = std::fs::read(&stable_icon).unwrap();
+        let first_pixels = std::fs::read(&first_icon).unwrap();
         assert_eq!(first_pixels, std::fs::read(&original_cache).unwrap());
         let mut neighbor = profile.clone();
         neighbor.id = uuid::Uuid::new_v4().to_string();
@@ -666,14 +654,15 @@ mod tests {
         profile.color = "#654321".into();
         update(&profile);
         assert_eq!(std::fs::read(&pinned).unwrap(), migrated);
-        assert_eq!(read_icon_and_group(&pinned), (stable_icon.clone(), group));
-        let changed = std::fs::read(&stable_icon).unwrap();
-        assert_ne!(changed, first_pixels);
+        assert_eq!(read_icon_and_group(&pinned), (first_icon.clone(), group));
+        let first_after_update = std::fs::read(&first_icon).unwrap();
+        assert_eq!(first_after_update, first_pixels);
         assert_eq!(std::fs::read(original_cache).unwrap(), first_pixels);
         let recolored = super::super::icon::ensure(&data, &profile).unwrap();
-        assert_eq!(changed, std::fs::read(&recolored).unwrap());
+        let changed = std::fs::read(&recolored).unwrap();
+        assert_ne!(changed, first_pixels);
         let new_path = super::super::icon::for_shell(&data, &profile).unwrap();
-        assert_ne!(new_path, stable_icon);
+        assert_ne!(new_path, first_icon);
         assert_eq!(std::fs::read(&new_path).unwrap(), changed);
         assert_eq!(std::fs::read(neighbor_icon).unwrap(), first_pixels);
         assert_eq!(
