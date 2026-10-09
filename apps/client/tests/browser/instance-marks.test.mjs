@@ -3,12 +3,13 @@ import test from 'node:test'
 import { openWorkspace } from './workspace.mjs'
 
 const brands = [
-  { app: 'chatgpt', title: 'OpenAI', color: '#be185d', brandFills: ['#19c37d'] },
+  { app: 'chatgpt', title: 'OpenAI', color: '#19c37d', brandFills: ['#fff', '#000'] },
   { app: 'antigravity', title: 'Antigravity', color: '#17826a', brandFills: ['#ffe432', '#fc413d', '#00b95c', '#3186ff'] },
   { app: 'claude', title: 'Claude', color: '#7a4bbb', brandFills: ['#d97757'] },
 ]
 const profiles = brands.flatMap(({ app, title, color }) => ['managed', 'imported', 'default'].map(source => ({
-  id: crypto.randomUUID(), name: title + ' ' + source, app, source, color,
+  id: crypto.randomUUID(), name: title + ' ' + source, app, source,
+  color: app === 'chatgpt' && source === 'imported' ? '#be185d' : color,
   root: source === 'default' ? '' : 'C:/fixture/' + app, note: '', createdAt: '2026-01-01T00:00:00Z',
   proxy: { mode: 'system', url: '' },
 })))
@@ -25,20 +26,20 @@ test('list and sidebar use brand colors for source profiles and each independent
       const listLink = list.locator(`[data-profile-id="${profile.id}"]`).getByRole('link')
       const sidebarLink = nav.getByRole('link', { name: profile.name, exact: true })
       for (const [location, link] of [['list', listLink], ['sidebar', sidebarLink]]) {
-        const svg = link.locator('svg').filter({ has: page.locator('title', { hasText: title }) })
+        const svg = link.locator('svg:not(svg svg)').filter({ has: page.locator('title', { hasText: title }) })
         await svg.waitFor()
         const key = [profile.name, location, theme].join(' ')
         const mark = await svg.evaluate((icon, expected) => {
           const sample = document.createElement('span')
           return {
-            fills: [...new Set([...icon.querySelectorAll('path[d]')].map(path => getComputedStyle(path).fill))],
+            fills: [...new Set([...icon.querySelectorAll(':scope > rect, path[d]')].map(shape => getComputedStyle(shape).fill))],
             expected: expected.map(color => {
               sample.style.color = color
               return sample.style.color
             }),
           }
         }, profile.source === 'default' ? brandFills : [profile.color])
-        if (mark.expected.length === 1) assert.deepEqual(mark.fills, mark.expected, key)
+        if (profile.app === 'chatgpt' || mark.expected.length === 1) assert.deepEqual(mark.fills, mark.expected, key)
         else for (const color of mark.expected) assert.ok(mark.fills.includes(color), key + ' missing ' + color)
       }
     }

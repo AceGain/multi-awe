@@ -8,7 +8,7 @@ Windows ChatGPT、Antigravity 和 Claude Desktop 多实例管理器。客户端�
 
 实例资料目录的重复、嵌套、链接及系统默认资料冲突防护见 [资料目录检查记录](docs/profile-directory-guard.md)。
 
-每个实例在管理界面、MultiAWE 创建的 Windows 桌面快捷方式、运行窗口的任务栏按钮和系统托盘中使用同一套 [Lobe Icons](https://icons.lobehub.com/) 图形。ChatGPT 源实例为绿色结形，Claude 源实例为陶土橙色，Antigravity 源实例为多色渐变。新建或接入已有资料的独立实例使用各自设置的颜色。升级图标库后，运行 `pnpm icons:generate` 可用同一套 SVG 重新生成多尺寸 ICO，运行 `pnpm icons:generate --check` 可核对已提交的图标。
+每个实例在管理界面、MultiAWE 创建的 Windows 桌面快捷方式、运行窗口的任务栏按钮和系统托盘中使用同一套 [Lobe Icons](https://icons.lobehub.com/) 图形。ChatGPT 源实例使用白底黑色 OpenAI 结形，Claude 源实例为陶土橙色，Antigravity 源实例为多色渐变。新建或接入已有资料的独立实例使用各自设置的颜色。升级图标库后，运行 `pnpm icons:generate` 可用同一套 SVG 重新生成多尺寸 ICO，运行 `pnpm icons:generate --check` 可核对已提交的图标。
 
 接入源实例后，MultiAWE 运行或驻留托盘期间，会为源应用显示品牌色托盘图标。从 Windows 开始菜单直接打开的源应用也会显示彩色任务栏按钮。若已固定官方应用，点击原固定项仍可启动它，运行窗口会另显示为彩色按钮。正常退出 MultiAWE 后，源应用恢复自己的任务栏分组和托盘图标。
 
