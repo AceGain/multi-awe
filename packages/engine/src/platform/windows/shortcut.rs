@@ -572,6 +572,55 @@ mod tests {
     }
 
     #[test]
+    fn chatgpt_source_pins_move_to_the_new_brand_icon_without_changing_their_group() {
+        let temp = tempfile::tempdir().unwrap();
+        let desktop = temp.path().join("Desktop");
+        let pinned = temp.path().join("User Pinned");
+        let taskbar = pinned.join("TaskBar");
+        std::fs::create_dir(&desktop).unwrap();
+        std::fs::create_dir_all(&taskbar).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let data = temp.path().join("data");
+        let profile: Profile = serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::new_v4().to_string(), "createdAt":"", "app":"chatgpt",
+            "name":"GPT Origin", "note":"", "color":"#123456", "source":"default", "root":"",
+            "proxy":{"mode":"system","url":""}
+        }))
+        .unwrap();
+        let group = "MultiAWE.Source.ChatGPT";
+        let current = super::super::icon::for_shell(&data, &profile).unwrap();
+        let old = current.with_file_name(concat!(
+            "taskbar-a3789323c8549317cacd38dc1e822dde7030e77980929ed5cccba174370b100d-",
+            "lobe-chatgpt-211d44b5641870aa-brand.ico"
+        ));
+        assert_ne!(old, current);
+        std::fs::write(&old, b"1.7.5 icon location").unwrap();
+        let links = [desktop.join("renamed.lnk"), taskbar.join("source.lnk")];
+        for link in &links {
+            create_for_profile(link, &exe, &profile, "GPT Origin", &old, false).unwrap();
+        }
+        let official = taskbar.join("official.lnk");
+        create_for_profile(
+            &official,
+            &temp.path().join("ChatGPT.exe"),
+            &profile,
+            "ChatGPT",
+            &old,
+            false,
+        )
+        .unwrap();
+        let original = std::fs::read(&official).unwrap();
+        refresh_icons_in(Ok(desktop), Some(&pinned), &data, &exe, &[profile]).unwrap();
+        for link in &links {
+            assert_eq!(
+                read_icon_and_group(link),
+                (current.clone(), group.to_owned())
+            );
+        }
+        assert_eq!(std::fs::read(official).unwrap(), original);
+    }
+
+    #[test]
     fn migration_updates_only_generated_desktop_links_and_tracks_color_changes() {
         let temp = tempfile::tempdir().unwrap();
         let folder = temp.path().join("desktop");
