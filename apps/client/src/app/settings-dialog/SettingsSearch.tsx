@@ -12,13 +12,13 @@ import { panels } from './panels'
 
 const settings = [
   { id: 'theme', panel: 'appearance', label: '界面主题', icon: Paintbrush, description: '跟随系统、浅色或深色' },
-  { id: 'root', panel: 'general', label: '默认资料根目录', icon: FolderOpen, description: '新建实例的资料位置' },
-  { id: 'proxy', panel: 'general', label: '默认代理', icon: Network, description: '网络代理、HTTP 地址和连接检查' },
-  { id: 'close', panel: 'general', label: '关闭窗口时', icon: PanelTopClose, description: '隐藏到托盘或退出管理器' },
+  { id: 'close', panel: 'general', label: '窗口行为', icon: PanelTopClose, description: '关闭窗口时隐藏到托盘或退出管理器' },
+  { id: 'root', panel: 'general', label: '默认资料根目录', icon: FolderOpen, description: '新建实例的数据目录' },
+  { id: 'proxy', panel: 'general', label: '网络代理', icon: Network, description: '默认代理模式、HTTP 地址和连接检查' },
   { id: 'environment', panel: 'general', label: '本机环境', icon: Monitor, description: 'ChatGPT、Antigravity 和 Claude 安装、配置目录和日志' },
   { id: 'maintenance', panel: 'maintenance', label: '登录维护', icon: Clock, description: 'ChatGPT、Antigravity 自动续期、执行间隔与最近结果' },
-  { id: 'workspace', panel: 'agent', label: '助手目录', icon: Folder, description: '助手使用的工作目录' },
-  { id: 'provider', panel: 'agent', label: 'AI 供应商', icon: Bot, description: '默认模型、API 地址、密钥和高级设置' },
+  { id: 'workspace', panel: 'agent', label: '助手目录', icon: Folder, description: '数据 · 文件工具和命令的工作目录' },
+  { id: 'provider', panel: 'agent', label: 'AI 供应商', icon: Bot, description: 'API 地址、接口格式、API 密钥和默认模型' },
   { id: 'web', panel: 'agent', label: '网页搜索', icon: Globe, description: 'Tavily API 密钥' },
 ] satisfies { id: string; panel: SettingsSection; label: string; icon: typeof Search; description: string }[]
 

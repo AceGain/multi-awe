@@ -17,7 +17,7 @@ type Props = {
   modelId: string
   defaultAddress?: string
   previousConnection: boolean
-  connectionFocused: boolean
+  autoFetch: boolean
   disabled: boolean
   error?: string
   onChange: (model: string) => void
@@ -37,7 +37,7 @@ function catalogInputError(provider: string, baseUrl?: string, defaultAddress?: 
 }
 
 export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, modelId, defaultAddress,
-  previousConnection, connectionFocused, disabled, error, onChange }: Props) {
+  previousConnection, autoFetch, disabled, error, onChange }: Props) {
   const assistant = useAssistantStore()
   const id = useId()
   const [models, setModels] = useState<AssistantCatalogModel[]>([])
@@ -103,11 +103,11 @@ export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, m
   }
 
   useEffect(() => {
-    if (connectionFocused || disabled || inputError || loading || models.length || catalogError ||
+    if (!autoFetch || disabled || inputError || loading || models.length || catalogError ||
       !(previousConnection || baseUrl || apiKey || configured)) return
     const timer = setTimeout(() => { void fetchModels(false) }, 150)
     return () => clearTimeout(timer)
-  }, [connectionFocused, disabled, inputError, loading, models.length, catalogError, previousConnection, configured, provider, baseUrl, apiKey, api, profileId])
+  }, [autoFetch, disabled, inputError, loading, models.length, catalogError, previousConnection, configured, provider, baseUrl, apiKey, api, profileId])
 
   const modelInput = (
     <TextInput id={id} label="默认模型" isLabelHidden value={modelId} {...{ maxLength: 240 }}

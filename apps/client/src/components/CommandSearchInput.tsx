@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useLayoutEffect } from 'react'
 import { CommandPaletteInput, useCommandPaletteContext, type CommandPaletteInputProps } from '@astryxdesign/core/CommandPalette'
 
 export default function CommandSearchInput(props: CommandPaletteInputProps) {
@@ -6,9 +6,9 @@ export default function CommandSearchInput(props: CommandPaletteInputProps) {
   const first = palette?.selectableItems[0]?.value
   const highlight = palette?.setHighlightedIndex
   const query = palette?.search
-  const busy = palette?.isBusy
-  useEffect(() => {
-    if (first && !busy) highlight?.(0)
-  }, [first, query, highlight, busy])
+  // Results become selectable before the search transition finishes.
+  useLayoutEffect(() => {
+    if (first) highlight?.(0)
+  }, [first, query, highlight])
   return <CommandPaletteInput {...props} />
 }
