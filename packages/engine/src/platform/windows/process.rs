@@ -1,0 +1,320 @@
+use super::ffi::*;
+use crate::{
+    error::{Result, require},
+    models::ProcessInfo,
+};
+use std::{collections::HashSet, ffi::c_void, mem::size_of};
+#[repr(C)]
+struct Entry {
+    size: u32,
+    usage: u32,
+    pid: u32,
+    heap: usize,
+    module: u32,
+    threads: u32,
+    parent: u32,
+    priority: i32,
+    flags: u32,
+    exe: [u16; 260],
+}
+#[repr(C)]
+struct Counters {
+    size: u32,
+    faults: u32,
+    peak: usize,
+    working: usize,
+    peak_paged: usize,
+    paged: usize,
+    peak_nonpaged: usize,
+    nonpaged: usize,
+    pagefile: usize,
+    peak_pagefile: usize,
+    private: usize,
+}
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+    fn Process32FirstW(snapshot: Handle, entry: *mut Entry) -> i32;
+    fn Process32NextW(snapshot: Handle, entry: *mut Entry) -> i32;
+    fn K32GetProcessMemoryInfo(process: Handle, counters: *mut Counters, size: u32) -> i32;
+}
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQueryInformationProcess(
+        process: Handle,
+        class: u32,
+        info: *mut c_void,
+        length: u32,
+        returned: *mut u32,
+    ) -> i32;
+}
+pub fn created_at(ticks: u64) -> String {
+    let unix = ticks as i128 - 116444736000000000i128;
+    chrono::DateTime::from_timestamp(
+        (unix / 10000000) as i64,
+        ((unix % 10000000).max(0) * 100) as u32,
+    )
+    .unwrap_or_default()
+    .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+}
+/// # Safety
+/// `process` must be a valid process handle for the duration of this call.
+pub unsafe fn ticks(process: Handle) -> Option<(u64, f64)> {
+    unsafe {
+        let (mut creation, mut exit, mut kernel, mut user) = (
+            FileTime::default(),
+            FileTime::default(),
+            FileTime::default(),
+            FileTime::default(),
+        );
+        if GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) == 0 {
+            return None;
+        }
+        Some((
+            creation.ticks(),
+            (kernel.ticks() + user.ticks()) as f64 / 1e7,
+        ))
+    }
+}
+fn read(process: Handle, address: usize, buffer: &mut [u8]) -> bool {
+    unsafe {
+        let mut got = 0;
+        ReadProcessMemory(
+            process,
+            address as _,
+            buffer.as_mut_ptr() as _,
+            buffer.len(),
+            &mut got,
+        ) != 0
+            && got == buffer.len()
+    }
+}
+fn pointer(process: Handle, address: usize) -> Option<usize> {
+    let mut b = [0u8; 8];
+    read(process, address, &mut b).then(|| u64::from_le_bytes(b) as usize)
+}
+fn parameters(process: Handle) -> Option<usize> {
+    unsafe {
+        let mut data = [0usize; 6];
+        let mut returned = 0;
+        if NtQueryInformationProcess(
+            process,
+            0,
+            data.as_mut_ptr() as _,
+            size_of_val(&data) as u32,
+            &mut returned,
+        ) < 0
+        {
+            return None;
+        }
+        pointer(process, data[1] + 0x20)
+    }
+}
+fn command(process: Handle) -> String {
+    let Some(p) = parameters(process) else {
+        return String::new();
+    };
+    let mut descriptor = [0u8; 16];
+    if !read(process, p + 0x70, &mut descriptor) {
+        return String::new();
+    }
+    let len = u16::from_le_bytes([descriptor[0], descriptor[1]]) as usize;
+    if len > 65534 {
+        return String::new();
+    }
+    let address = u64::from_le_bytes(descriptor[8..16].try_into().unwrap()) as usize;
+    let mut bytes = vec![0; len];
+    if !read(process, address, &mut bytes) {
+        return String::new();
+    }
+    String::from_utf16_lossy(
+        &bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect::<Vec<_>>(),
+    )
+}
+pub fn scan() -> Result<Vec<ProcessInfo>> {
+    unsafe {
+        let snapshot = OwnedHandle(CreateToolhelp32Snapshot(2, 0));
+        require(snapshot.0 as isize != -1, "无法枚举系统进程。")?;
+        let mut entry: Entry = std::mem::zeroed();
+        entry.size = size_of::<Entry>() as u32;
+        let mut more = Process32FirstW(snapshot.0, &mut entry);
+        let mut output = Vec::new();
+        let visible = super::window::visible_pids();
+        while more != 0 {
+            let process = OwnedHandle(OpenProcess(0x1000 | 0x10, 0, entry.pid));
+            let process = if process.0.is_null() {
+                OwnedHandle(OpenProcess(0x1000, 0, entry.pid))
+            } else {
+                process
+            };
+            if !process.0.is_null()
+                && let Some((created, cpu)) = ticks(process.0)
+            {
+                let mut path = vec![0u16; 32768];
+                let mut len = path.len() as u32;
+                let executable =
+                    if QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) != 0 {
+                        String::from_utf16_lossy(&path[..len as usize])
+                    } else {
+                        String::new()
+                    };
+                let mut counters: Counters = std::mem::zeroed();
+                counters.size = size_of::<Counters>() as u32;
+                let memory = (K32GetProcessMemoryInfo(process.0, &mut counters, counters.size)
+                    != 0)
+                    .then_some(counters.working as f64);
+                output.push(ProcessInfo {
+                    pid: entry.pid,
+                    parent_pid: entry.parent,
+                    created_at: created_at(created),
+                    name: string(entry.exe.as_ptr()),
+                    profile_id: None,
+                    role: "unassigned".into(),
+                    memory,
+                    cpu_seconds: Some(cpu),
+                    cpu: None,
+                    disk: None,
+                    network: None,
+                    visible: visible.contains(&entry.pid),
+                    command: command(process.0),
+                    executable,
+                    creation_ticks: created,
+                });
+            }
+            more = Process32NextW(snapshot.0, &mut entry);
+        }
+        Ok(output)
+    }
+}
+pub fn terminate(pid: u32, created: &str) -> Result<()> {
+    unsafe {
+        // Keep a query/synchronize handle even if termination permission is no longer available.
+        // It identifies the original process and lets us observe concurrent/asynchronous exit.
+        let observed = OwnedHandle(OpenProcess(0x1000 | 0x100000, 0, pid));
+        if observed.0.is_null() {
+            let error = std::io::Error::last_os_error();
+            // ERROR_INVALID_PARAMETER means the PID no longer exists. Access denied is a failure.
+            if pid != 0 && error.raw_os_error() == Some(87) {
+                return Ok(());
+            }
+            return Err(crate::error::Error::new(format!(
+                "无法打开目标进程：{error}"
+            )));
+        }
+        let Some((stamp, _)) = ticks(observed.0) else {
+            return Err(os_error("无法核验目标进程身份"));
+        };
+        require(
+            same_creation(&created_at(stamp), created),
+            "PID 已被复用，已取消结束操作。",
+        )?;
+        match WaitForSingleObject(observed.0, 0) {
+            0 => return Ok(()),
+            258 => {}
+            _ => return Err(os_error("无法检查目标进程退出状态")),
+        }
+        let target = OwnedHandle(OpenProcess(0x1000 | 1 | 0x100000, 0, pid));
+        let termination = if target.0.is_null() {
+            Err(std::io::Error::last_os_error())
+        } else {
+            let Some((stamp, _)) = ticks(target.0) else {
+                return Err(os_error("无法核验目标进程身份"));
+            };
+            require(
+                same_creation(&created_at(stamp), created),
+                "PID 已被复用，已取消结束操作。",
+            )?;
+            if TerminateProcess(target.0, 0) == 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        };
+        // Windows can return ACCESS_DENIED for an already terminating process. Only a signaled
+        // original handle proves completion; genuine permission errors and timeouts stay errors.
+        match WaitForSingleObject(observed.0, 2000) {
+            0 => Ok(()),
+            258 => match termination {
+                Err(error) => Err(crate::error::Error::new(format!(
+                    "结束进程 {pid} 失败：{error}"
+                ))),
+                Ok(()) => Err(crate::error::Error::new(format!(
+                    "进程 {pid} 仍在退出中，尚未确认结束，请稍后刷新。"
+                ))),
+            },
+            _ => Err(os_error("等待目标进程退出失败")),
+        }
+    }
+}
+pub fn same_creation(left: &str, right: &str) -> bool {
+    match (
+        chrono::DateTime::parse_from_rfc3339(left),
+        chrono::DateTime::parse_from_rfc3339(right),
+    ) {
+        (Ok(a), Ok(b)) => (a - b).num_nanoseconds().is_some_and(|n| n.abs() < 1000),
+        _ => false,
+    }
+}
+pub fn environment(pid: u32) -> Result<std::collections::BTreeMap<String, String>> {
+    unsafe {
+        let process = OwnedHandle(OpenProcess(0x410, 0, pid));
+        require(!process.0.is_null(), "无法检查测试进程。")?;
+        let params = parameters(process.0)
+            .ok_or_else(|| crate::error::Error::new("无法读取测试进程参数。"))?;
+        let address = pointer(process.0, params + 0x80)
+            .ok_or_else(|| crate::error::Error::new("无法读取测试环境。"))?;
+        let allowed: HashSet<&str> = [
+            "CODEX_HOME",
+            "CODEX_ELECTRON_USER_DATA_PATH",
+            "OPENCODE_DESKTOP_TEST_ROOT",
+            "XDG_DATA_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_STATE_HOME",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+        ]
+        .into_iter()
+        .collect();
+        let mut bytes = Vec::new();
+        for offset in (0..262144).step_by(512) {
+            let mut block = [0u8; 512];
+            if !read(process.0, address + offset, &mut block) {
+                break;
+            }
+            bytes.extend(block);
+            if bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|w| w == [0, 0])
+            {
+                break;
+            }
+        }
+        let text = String::from_utf16_lossy(
+            &bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect::<Vec<_>>(),
+        );
+        Ok(text
+            .split('\0')
+            .filter_map(|s| s.split_once('='))
+            .filter(|(name, _)| allowed.contains(name))
+            .map(|(a, b)| (a.into(), b.into()))
+            .collect())
+    }
+}
