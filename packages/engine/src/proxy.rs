@@ -130,11 +130,19 @@ pub(crate) fn check_for_app(proxy: &ProxyConfig, app: &str) -> Result<serde_json
                 break;
             }
         }
-        require(connected, "代理 TCP 端口不可达。")?;
+        require(connected, "代理 TCP 端口不可达。")
+            .map_err(|error| error.with_message_key("native.proxyUnreachable"))?;
     }
-    Ok(
-        serde_json::json!({"address":address,"message":if address.is_some(){
-        "代理 TCP 端口可达。应用登录和业务连接需在对应实例验证。"
-    }else{"当前配置为直连。应用登录和业务连接需在对应实例验证。"}}),
-    )
+    let (key, message) = if address.is_some() {
+        (
+            "native.proxyReachable",
+            "代理 TCP 端口可达。应用登录和业务连接需在对应实例验证。",
+        )
+    } else {
+        (
+            "native.proxyDirect",
+            "当前配置为直连。应用登录和业务连接需在对应实例验证。",
+        )
+    };
+    Ok(serde_json::json!({ "address": address, "message": message, "messageKey": key }))
 }

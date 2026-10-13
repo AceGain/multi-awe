@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseConfig, parseProfileInput } from '../packages/shared/src/schemas/index.ts'
-import { formatRate } from '../packages/shared/src/format.ts'
+import { parseConfig, parsePreferences, parseProfileInput } from '../packages/shared/src/schemas/index.ts'
+import { formatRate, formatUptime } from '../packages/shared/src/format.ts'
 import { assistantToolInputSchema } from '../packages/shared/src/assistant.ts'
 
 test('I/O rates distinguish idle, unavailable and byte units', () => {
@@ -11,6 +11,16 @@ test('I/O rates distinguish idle, unavailable and byte units', () => {
   assert.equal(formatRate(1024 ** 2), '1.00 MB/s')
   assert.equal(formatRate(1024 ** 3), '1.00 GB/s')
   for (const value of [null, undefined, NaN, Infinity, -1]) assert.equal(formatRate(value), '—')
+})
+
+test('language preferences default to simplified Chinese and localize durations', () => {
+  assert.equal(parsePreferences({}).locale, 'zh-CN')
+  assert.equal(parsePreferences({ locale: 'zh-TW' }).locale, 'zh-TW')
+  assert.throws(() => parsePreferences({ locale: 'fr-FR' }))
+  const start = '2026-01-01T00:00:00Z'
+  const sampled = '2026-01-01T01:02:00Z'
+  assert.equal(formatUptime(start, sampled, 'en-US'), '1 hour 2 minutes')
+  assert.match(formatUptime(start, sampled, 'zh-TW'), /小時.*分鐘/u)
 })
 
 const input = {
@@ -70,6 +80,7 @@ test('application types are validated and legacy profiles default to ChatGPT', (
     settings: { defaultRoot: 'C:\\Profiles', defaultProxy: input.proxy, theme: 'auto', closeBehavior: 'tray' },
   })
   assert.equal(config.profiles[0].app, 'chatgpt')
+  assert.equal(config.settings.locale, 'zh-CN')
 })
 
 test('assistant tools use named actions and keep migration passwords in the local form', async () => {

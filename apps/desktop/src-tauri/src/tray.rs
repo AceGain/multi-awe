@@ -2,7 +2,7 @@ use crate::{AppState, lifecycle, tray_chats};
 use multi_awe_engine::{
     Engine, Request, Storage,
     helpers::appearance_paused,
-    models::{CHATGPT, Profile},
+    models::{CHATGPT, Config, Locale, Profile},
     platform::windows::{
         ffi::{CreateMutexW, OpenMutexW, OwnedHandle, wide},
         icon, launcher,
@@ -44,12 +44,16 @@ enum TrayUpdate {
     Exit,
 }
 
-fn manager_menu(app: &AppHandle, profiles: &[Profile]) -> tauri::Result<Menu<tauri::Wry>> {
+fn manager_menu(
+    app: &AppHandle,
+    profiles: &[Profile],
+    locale: Locale,
+) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
     menu.append(&MenuItem::with_id(
         app,
         "show",
-        "打开 MultiAWE",
+        locale.text("打开 MultiAWE", "開啟 MultiAWE", "Open MultiAWE"),
         true,
         None::<&str>,
     )?)?;
@@ -59,7 +63,11 @@ fn manager_menu(app: &AppHandle, profiles: &[Profile]) -> tauri::Result<Menu<tau
             menu.append(&profile_item(app, profile)?)?;
         }
         if profiles.len() > VISIBLE_ITEMS {
-            let more = Submenu::new(app, "更多实例", true)?;
+            let more = Submenu::new(
+                app,
+                locale.text("更多实例", "更多實例", "More instances"),
+                true,
+            )?;
             for profile in profiles.iter().skip(VISIBLE_ITEMS) {
                 more.append(&profile_item(app, profile)?)?;
             }
@@ -70,7 +78,7 @@ fn manager_menu(app: &AppHandle, profiles: &[Profile]) -> tauri::Result<Menu<tau
     menu.append(&MenuItem::with_id(
         app,
         "quit",
-        "退出管理器",
+        locale.text("退出管理器", "結束管理器", "Quit manager"),
         true,
         None::<&str>,
     )?)?;
@@ -114,10 +122,21 @@ pub(crate) fn on_tray_event(app: &AppHandle, event: TrayIconEvent) {
     }
 }
 
-pub(crate) fn create(app: &AppHandle) -> tauri::Result<()> {
+fn manager_tooltip(locale: Locale) -> &'static str {
+    locale.text(
+        "MultiAWE · 多实例管理",
+        "MultiAWE · 多實例管理",
+        "MultiAWE · Instance manager",
+    )
+}
+
+pub(crate) fn create(app: &AppHandle, config: Option<&Config>) -> tauri::Result<()> {
+    let (profiles, locale) = config
+        .map(|c| (c.profiles.as_slice(), c.settings.locale))
+        .unwrap_or_default();
     let mut tray = TrayIconBuilder::with_id(MANAGER)
-        .tooltip("MultiAWE · 多实例管理")
-        .menu(&manager_menu(app, &[])?)
+        .tooltip(manager_tooltip(locale))
+        .menu(&manager_menu(app, profiles, locale)?)
         .show_menu_on_left_click(false);
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
@@ -131,8 +150,12 @@ pub fn set_tray_profiles(app: AppHandle) -> Result<(), String> {
     let engine = &app.state::<AppState>().engine;
     let config = engine.storage.read().map_err(|error| error.message)?;
     if let Some(tray) = app.tray_by_id(MANAGER) {
-        let menu = manager_menu(&app, &config.profiles).map_err(|error| error.to_string())?;
+        let locale = config.settings.locale;
+        let menu =
+            manager_menu(&app, &config.profiles, locale).map_err(|error| error.to_string())?;
         tray.set_menu(Some(menu))
+            .map_err(|error| error.to_string())?;
+        tray.set_tooltip(Some(manager_tooltip(locale)))
             .map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -266,7 +289,7 @@ fn watch_instances(
                     .profiles
                     .into_iter()
                     .filter(|(profile, _)| manager_running || profile.source != "default")
-                    .map(|(profile, pid)| (TrayDisplay::new(profile), pid))
+                    .map(|(profile, pid)| (TrayDisplay::new(profile, tray_profiles.locale), pid))
                     .collect::<Vec<_>>();
                 if !profiles.is_empty() {
                     last_instance = Instant::now();
@@ -321,12 +344,17 @@ fn explorer_taskbar() -> (usize, u32) {
 struct TrayDisplay {
     chats: Vec<tray_chats::Chat>,
     profile: Profile,
+    locale: Locale,
 }
 
 impl TrayDisplay {
-    fn new(profile: Profile) -> Self {
+    fn new(profile: Profile, locale: Locale) -> Self {
         let chats = tray_chats::for_profile(&profile);
-        Self { chats, profile }
+        Self {
+            chats,
+            profile,
+            locale,
+        }
     }
 
     fn same_icon(&self, other: &Self) -> bool {
@@ -390,7 +418,11 @@ fn sync_icon(
     let tray = if let Some(tray) = app.tray_by_id(tray_id) {
         let same_icon = old.is_some_and(|old| old.same_icon(display));
         if same_icon
-            && old.is_some_and(|old| old.profile.name == profile.name && old.chats == display.chats)
+            && old.is_some_and(|old| {
+                old.profile.name == profile.name
+                    && old.chats == display.chats
+                    && old.locale == display.locale
+            })
         {
             if !shell_changed {
                 return Ok(());
@@ -436,8 +468,14 @@ fn instance_icon(data: &Path, profile: &Profile) -> tauri::Result<Image<'static>
 fn instance_menu(app: &AppHandle, display: &TrayDisplay) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
     let id = &display.profile.id;
+    let locale = display.locale;
     if !display.chats.is_empty() {
-        menu.append(&MenuItem::new(app, "最近会话", false, None::<&str>)?)?;
+        menu.append(&MenuItem::new(
+            app,
+            locale.text("最近会话", "近期對話", "Recent conversations"),
+            false,
+            None::<&str>,
+        )?)?;
         let chat_item = |chat: &tray_chats::Chat| {
             MenuItem::with_id(
                 app,
@@ -455,7 +493,11 @@ fn instance_menu(app: &AppHandle, display: &TrayDisplay) -> tauri::Result<Menu<t
             menu.append(&chat_item(chat)?)?;
         }
         if display.chats.len() > VISIBLE_ITEMS {
-            let more = Submenu::new(app, "更多会话", true)?;
+            let more = Submenu::new(
+                app,
+                locale.text("更多会话", "更多對話", "More conversations"),
+                true,
+            )?;
             for chat in display.chats.iter().skip(VISIBLE_ITEMS) {
                 more.append(&chat_item(chat)?)?;
             }
@@ -467,12 +509,22 @@ fn instance_menu(app: &AppHandle, display: &TrayDisplay) -> tauri::Result<Menu<t
         menu.append(&MenuItem::with_id(
             app,
             format!("chat:{id}:new"),
-            "新建会话",
+            locale.text("新建会话", "新增對話", "New conversation"),
             true,
             None::<&str>,
         )?)?;
     }
-    for (action, label) in [("focus", "打开窗口"), ("manager", "在 MultiAWE 中查看")] {
+    for (action, label) in [
+        ("focus", locale.text("打开窗口", "開啟視窗", "Open window")),
+        (
+            "manager",
+            locale.text(
+                "在 MultiAWE 中查看",
+                "在 MultiAWE 中查看",
+                "View in MultiAWE",
+            ),
+        ),
+    ] {
         menu.append(&MenuItem::with_id(
             app,
             format!("{action}:{id}"),
@@ -485,7 +537,7 @@ fn instance_menu(app: &AppHandle, display: &TrayDisplay) -> tauri::Result<Menu<t
     menu.append(&MenuItem::with_id(
         app,
         format!("stop:{id}"),
-        "退出实例",
+        locale.text("退出实例", "結束實例", "Quit instance"),
         true,
         None::<&str>,
     )?)?;
@@ -528,11 +580,20 @@ fn instance_action(app: &AppHandle, action: &str, id: &str, thread: Option<&str>
     let thread = thread.map(str::to_owned);
     tauri::async_runtime::spawn_blocking(move || {
         use multi_awe_engine::error::Error;
+        let locale = engine
+            .storage
+            .read()
+            .map(|c| c.settings.locale)
+            .unwrap_or_default();
         let result = match action.as_str() {
             "focus" => engine.execute(Request::Focus { id }).map(|_| ()),
             "stop" => {
                 let confirmed = message_box(
-                    "退出此实例？正在进行的任务可能中断。",
+                    locale.text(
+                        "退出此实例？正在进行的任务可能中断。",
+                        "結束這個實例？正在進行的工作可能會中斷。",
+                        "Quit this instance? Running tasks may be interrupted.",
+                    ),
                     MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2,
                 ) == IDYES;
                 if confirmed {
@@ -549,7 +610,13 @@ fn instance_action(app: &AppHandle, action: &str, id: &str, thread: Option<&str>
             "chat" => match thread.as_deref() {
                 Some("new") => profiles::open_codex_thread(&engine, &id, None),
                 Some(thread) => Uuid::parse_str(thread)
-                    .map_err(|_| Error::new("会话链接无效。"))
+                    .map_err(|_| {
+                        Error::new(locale.text(
+                            "会话链接无效。",
+                            "對話連結無效。",
+                            "Invalid conversation link.",
+                        ))
+                    })
                     .and_then(|thread| profiles::open_codex_thread(&engine, &id, Some(thread))),
                 None => return,
             },

@@ -46,6 +46,32 @@ impl std::ops::DerefMut for Profile {
         &mut self.input
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub enum Locale {
+    #[default]
+    #[serde(rename = "zh-CN")]
+    SimplifiedChinese,
+    #[serde(rename = "zh-TW")]
+    TraditionalChinese,
+    #[serde(rename = "en-US")]
+    AmericanEnglish,
+}
+
+impl Locale {
+    pub fn text(
+        self,
+        simplified: &'static str,
+        traditional: &'static str,
+        english: &'static str,
+    ) -> &'static str {
+        match self {
+            Self::SimplifiedChinese => simplified,
+            Self::TraditionalChinese => traditional,
+            Self::AmericanEnglish => english,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -55,6 +81,8 @@ pub struct Settings {
     pub close_behavior: String,
     #[ts(type = "'auto' | 'light' | 'dark'")]
     pub theme: String,
+    #[serde(default)]
+    pub locale: Locale,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 pub struct Config {
@@ -241,6 +269,7 @@ mod bindings {
             ProxyConfig::decl(),
             ProfileInput::decl(),
             Profile::decl(),
+            Locale::decl(),
             Settings::decl(),
             Config::decl(),
             ProcessInfo::decl(),

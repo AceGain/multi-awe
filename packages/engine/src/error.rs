@@ -4,6 +4,8 @@ use serde::Serialize;
 pub struct Error {
     pub code: String,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_key: Option<&'static str>,
     pub backup_available: bool,
 }
 pub type Result<T> = std::result::Result<T, Error>;
@@ -12,8 +14,14 @@ impl Error {
         Self {
             code: "ENGINE_ERROR".into(),
             message: message.into(),
+            message_key: None,
             backup_available: false,
         }
+    }
+
+    pub fn with_message_key(mut self, key: &'static str) -> Self {
+        self.message_key = Some(key);
+        self
     }
 }
 impl std::fmt::Display for Error {

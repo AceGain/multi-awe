@@ -55,11 +55,10 @@ pub fn run() {
                     log::warn!("Could not refresh MultiAWE shortcut icons: {error}");
                 }
             });
-            let close_to_tray = engine
-                .storage
-                .read()
-                .map(|c| c.settings.close_behavior == "tray")
-                .unwrap_or(true);
+            let config = engine.storage.read().ok();
+            let close_to_tray = config
+                .as_ref()
+                .is_none_or(|c| c.settings.close_behavior == "tray");
             let handle = app.handle().clone();
             let companion = Arc::new(tray::Companion::new(
                 &engine.storage.data,
@@ -85,7 +84,7 @@ pub fn run() {
                 companion,
                 close_to_tray: AtomicBool::new(close_to_tray),
             });
-            tray::create(app.handle())?;
+            tray::create(app.handle(), config.as_ref())?;
             if let Some(window) = app.get_webview_window("main") {
                 webview::configure(&window)?;
             }

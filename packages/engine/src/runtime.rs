@@ -104,6 +104,7 @@ fn is_source_chatgpt(
 pub struct TrayProfiles {
     pub profiles: Vec<(Profile, u32)>,
     pub source_pids: HashSet<u32>,
+    pub locale: Locale,
 }
 
 /// A registered process matched directly in this scan, including its creation
@@ -214,6 +215,7 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
     Ok(TrayProfiles {
         profiles,
         source_pids,
+        locale: config.settings.locale,
     })
 }
 

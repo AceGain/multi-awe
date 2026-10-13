@@ -1,4 +1,4 @@
-import type { ProfileInput, ProfileRuntime, ProxyConfig } from './generated/native'
+import type { Locale, ProfileInput, ProfileRuntime, ProxyConfig } from './generated/native'
 
 export const appLabels = {
   chatgpt: 'ChatGPT',
@@ -33,15 +33,34 @@ export function formatRate(bytesPerSecond: number | null | undefined): string {
   return `${(bytesPerSecond / 1024 ** 3).toFixed(2)} GB/s`
 }
 
-export function formatUptime(startedAt: string | null | undefined, sampledAt?: string): string {
+type TimeUnit = 'second' | 'minute' | 'hour' | 'day'
+const uptimeFormatters = new Map<string, Intl.NumberFormat>()
+
+function formatTimeUnit(value: number, unit: TimeUnit, locale: Locale): string {
+  const key = locale + ':' + unit
+  let formatter = uptimeFormatters.get(key)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'long' })
+    uptimeFormatters.set(key, formatter)
+  }
+  return formatter.format(value)
+}
+
+export function formatUptime(startedAt: string | null | undefined, sampledAt?: string, locale: Locale = 'zh-CN'): string {
   if (!startedAt) return '—'
   const seconds = Math.max(
     0,
     Math.floor(((sampledAt ? Date.parse(sampledAt) : Date.now()) - Date.parse(startedAt)) / 1000),
   )
   if (!Number.isFinite(seconds)) return '—'
-  if (seconds < 60) return `${seconds} 秒`
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟`
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分钟`
-  return `${Math.floor(seconds / 86400)} 天 ${Math.floor((seconds % 86400) / 3600)} 小时`
+  if (seconds < 60) return formatTimeUnit(seconds, 'second', locale)
+  if (seconds < 3600) return formatTimeUnit(Math.floor(seconds / 60), 'minute', locale)
+  if (seconds < 86400) return [
+    formatTimeUnit(Math.floor(seconds / 3600), 'hour', locale),
+    formatTimeUnit(Math.floor((seconds % 3600) / 60), 'minute', locale),
+  ].join(' ')
+  return [
+    formatTimeUnit(Math.floor(seconds / 86400), 'day', locale),
+    formatTimeUnit(Math.floor((seconds % 86400) / 3600), 'hour', locale),
+  ].join(' ')
 }
