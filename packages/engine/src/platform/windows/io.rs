@@ -80,10 +80,10 @@ impl IoSampler {
     }
     pub fn enable(&self, executable: &std::path::Path) -> crate::error::Result<()> {
         let mut guard = self.collector.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(Ok(Source::Remote(remote))) = guard.as_mut() {
-            if remote.retry().is_ok() {
-                return Ok(());
-            }
+        if let Some(Ok(Source::Remote(remote))) = guard.as_mut()
+            && remote.retry().is_ok()
+        {
+            return Ok(());
         }
         // Release an existing collector before asking for another system-logger slot.
         guard.take();
@@ -139,46 +139,48 @@ impl Counters {
         }
         ready
     }
-    fn accept(
-        &mut self,
-        provider: &GUID,
-        opcode: u8,
-        version: u8,
-        pointer_size: usize,
-        pid: u32,
-        timestamp: u64,
-        data: &[u8],
-    ) {
+    fn accept(&mut self, header: &EVENT_HEADER, data: &[u8]) {
+        let provider = &header.ProviderId;
+        let opcode = header.EventDescriptor.Opcode;
+        let version = header.EventDescriptor.Version;
+        let pointer_size = if header.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER as u16 != 0 {
+            4
+        } else {
+            8
+        };
+        let pid = header.ProcessId;
+        let timestamp = header.TimeStamp as u64;
         if same_guid(provider, &DISK) {
             if matches!(opcode, 12 | 13) {
                 if let (Some(irp), Some(target)) =
                     (pointer(data, 0, pointer_size), self.targets.get(&pid))
+                    && timestamp >= target.created
+                    && self.inflight.len() < 100_000
                 {
-                    if timestamp >= target.created && self.inflight.len() < 100_000 {
-                        self.inflight
-                            .insert(irp, (pid, target.created, Instant::now()));
-                    }
+                    self.inflight
+                        .insert(irp, (pid, target.created, Instant::now()));
                 }
-            } else if matches!(opcode, 10 | 11) && version >= 2 {
-                if let (Some(irp), Some(bytes)) = (
+            } else if matches!(opcode, 10 | 11)
+                && version >= 2
+                && let (Some(irp), Some(bytes)) = (
                     pointer(data, 24 + pointer_size, pointer_size),
                     integer(data, 8),
-                ) {
-                    let identity = self
-                        .inflight
-                        .remove(&irp)
-                        .map(|(pid, created, _)| (pid, created))
-                        .or_else(|| {
-                            let tid = integer(data, 32 + 2 * pointer_size)?;
-                            self.thread_identity(tid, timestamp)
-                        });
-                    if let Some((pid, created)) = identity {
-                        if let Some(target) = self.targets.get_mut(&pid) {
-                            if target.created == created && timestamp >= created {
-                                target.disk = target.disk.saturating_add(bytes as u64);
-                            }
-                        }
-                    }
+                )
+            {
+                let identity = self
+                    .inflight
+                    .remove(&irp)
+                    .map(|(pid, created, _)| (pid, created))
+                    .or_else(|| {
+                        let tid = integer(data, 32 + 2 * pointer_size)?;
+                        self.thread_identity(tid, timestamp)
+                    });
+                if let Some((pid, created)) = identity
+                    && let Some(target) = self.targets.get_mut(&pid)
+                    && target.created == created
+                    && timestamp >= created
+                {
+                    target.disk = target.disk.saturating_add(bytes as u64);
                 }
             }
         } else if (same_guid(provider, &TCP) || same_guid(provider, &UDP))
@@ -187,12 +189,11 @@ impl Counters {
         {
             // Both TCP and UDP, IPv4 and IPv6 begin with PID and payload size.
             // Exclude connect, disconnect, copy and retransmit events to avoid double counting.
-            if let (Some(pid), Some(bytes)) = (integer(data, 0), integer(data, 4)) {
-                if let Some(target) = self.targets.get_mut(&pid) {
-                    if timestamp >= target.created {
-                        target.network = target.network.saturating_add(bytes as u64);
-                    }
-                }
+            if let (Some(pid), Some(bytes)) = (integer(data, 0), integer(data, 4))
+                && let Some(target) = self.targets.get_mut(&pid)
+                && timestamp >= target.created
+            {
+                target.network = target.network.saturating_add(bytes as u64);
             }
         }
     }
@@ -302,12 +303,14 @@ impl Collector {
             return Err(failure(result, "启动系统跟踪"));
         }
         let counters = Arc::new(Mutex::new(Counters::default()));
-        let mut logfile = EVENT_TRACE_LOGFILEW::default();
-        logfile.LoggerName = name.as_mut_ptr();
+        let mut logfile = EVENT_TRACE_LOGFILEW {
+            LoggerName: name.as_mut_ptr(),
+            Context: Arc::as_ptr(&counters) as *mut _,
+            ..Default::default()
+        };
         logfile.Anonymous1.ProcessTraceMode =
             PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
         logfile.Anonymous2.EventRecordCallback = Some(event);
-        logfile.Context = Arc::as_ptr(&counters) as *mut _;
         let trace = unsafe { OpenTraceW(&mut logfile) };
         if trace.Value == u64::MAX {
             let error = std::io::Error::last_os_error().raw_os_error().unwrap_or(1) as u32;
@@ -403,8 +406,10 @@ fn enable_profile_privilege() {
         {
             return;
         }
-        let mut privileges = TOKEN_PRIVILEGES::default();
-        privileges.PrivilegeCount = 1;
+        let mut privileges = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            ..Default::default()
+        };
         let name = super::ffi::wide("SeSystemProfilePrivilege");
         if LookupPrivilegeValueW(null(), name.as_ptr(), &mut privileges.Privileges[0].Luid) != 0 {
             privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
@@ -451,26 +456,40 @@ unsafe extern "system" fn event(record: *mut EVENT_RECORD) {
     let data = unsafe {
         std::slice::from_raw_parts(record.UserData as *const u8, record.UserDataLength as usize)
     };
-    let header = &record.EventHeader;
-    let pointer_size = if header.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER as u16 != 0 {
-        4
-    } else {
-        8
-    };
-    shared.lock().unwrap_or_else(|e| e.into_inner()).accept(
-        &header.ProviderId,
-        header.EventDescriptor.Opcode,
-        header.EventDescriptor.Version,
-        pointer_size,
-        header.ProcessId,
-        header.TimeStamp as u64,
-        data,
-    );
+    shared
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .accept(&record.EventHeader, data);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn header(
+        provider: GUID,
+        opcode: u8,
+        version: u8,
+        pointer_size: usize,
+        pid: u32,
+        timestamp: u64,
+    ) -> EVENT_HEADER {
+        EVENT_HEADER {
+            ProviderId: provider,
+            EventDescriptor: EVENT_DESCRIPTOR {
+                Opcode: opcode,
+                Version: version,
+                ..Default::default()
+            },
+            Flags: if pointer_size == 4 {
+                EVENT_HEADER_FLAG_32_BIT_HEADER as u16
+            } else {
+                0
+            },
+            ProcessId: pid,
+            TimeStamp: timestamp as i64,
+            ..Default::default()
+        }
+    }
     fn process() -> ProcessInfo {
         ProcessInfo {
             pid: 42,
@@ -516,16 +535,16 @@ mod tests {
         payload[4..].copy_from_slice(&512u32.to_le_bytes());
         for provider in [TCP, UDP] {
             for opcode in [10, 11, 26, 27] {
-                counters.accept(&provider, opcode, 2, 8, 4, 101, &payload);
+                counters.accept(&header(provider, opcode, 2, 8, 4, 101), &payload);
             }
         }
         assert_eq!(counters.targets[&42].network, 4096);
         for opcode in [12, 13, 14, 18] {
-            counters.accept(&TCP, opcode, 2, 8, 42, 101, &payload);
+            counters.accept(&header(TCP, opcode, 2, 8, 42, 101), &payload);
         }
-        counters.accept(&TCP, 10, 2, 8, 42, 99, &payload); // Earlier PID generation.
-        counters.accept(&TCP, 10, 1, 8, 42, 101, &payload); // Unsupported legacy layout.
-        counters.accept(&TCP, 10, 2, 8, 42, 101, &[0]); // Truncated payload.
+        counters.accept(&header(TCP, 10, 2, 8, 42, 99), &payload); // Earlier PID generation.
+        counters.accept(&header(TCP, 10, 1, 8, 42, 101), &payload); // Unsupported legacy layout.
+        counters.accept(&header(TCP, 10, 2, 8, 42, 101), &[0]); // Truncated payload.
         assert_eq!(counters.targets[&42].network, 4096);
     }
     #[test]
@@ -539,11 +558,11 @@ mod tests {
             completion[8..12].copy_from_slice(&4096u32.to_le_bytes());
             completion[24 + width] = 9;
             for (init_opcode, opcode) in [(12, 10), (13, 11)] {
-                counters.accept(&DISK, init_opcode, 3, width, 42, 101, &init);
-                counters.accept(&DISK, opcode, 3, width, 4, 102, &completion);
+                counters.accept(&header(DISK, init_opcode, 3, width, 42, 101), &init);
+                counters.accept(&header(DISK, opcode, 3, width, 4, 102), &completion);
             }
             assert_eq!(counters.targets[&42].disk, 8192);
-            counters.accept(&DISK, 10, 3, width, 42, 102, &completion); // No init; no guess.
+            counters.accept(&header(DISK, 10, 3, width, 42, 102), &completion); // No init; no guess.
             assert_eq!(counters.targets[&42].disk, 8192);
         }
     }
@@ -558,7 +577,7 @@ mod tests {
         let mut completion = [0u8; 52];
         completion[8..12].copy_from_slice(&4096u32.to_le_bytes());
         completion[48..52].copy_from_slice(&tid.to_le_bytes());
-        counters.accept(&DISK, 10, 3, 8, u32::MAX, u64::MAX, &completion);
+        counters.accept(&header(DISK, 10, 3, 8, u32::MAX, u64::MAX), &completion);
         assert_eq!(counters.targets[&std::process::id()].disk, 4096);
     }
     #[test]
