@@ -114,9 +114,8 @@ async function browse() {
               <div class="flex items-center gap-1">
                 <FieldLabel id="source-label">实例来源</FieldLabel>
                 <FieldHelp
-                  v-if="source === 'default'"
                   label="实例来源"
-                  text="系统默认实例沿用现有资料、代理和窗口外观。"
+                  text="新建实例会创建独立资料。历史实例使用已有的独立资料。源实例接入原版应用，沿用其资料、代理和窗口外观。"
                 />
               </div>
               <ToggleGroup
@@ -130,9 +129,9 @@ async function browse() {
                   }
                 "
               >
-                <ToggleGroupItem value="managed">新建资料</ToggleGroupItem>
-                <ToggleGroupItem value="imported">接入已有资料</ToggleGroupItem>
-                <ToggleGroupItem value="default">系统默认 A</ToggleGroupItem>
+                <ToggleGroupItem value="managed">新建实例</ToggleGroupItem>
+                <ToggleGroupItem value="imported">历史实例</ToggleGroupItem>
+                <ToggleGroupItem value="default">源实例</ToggleGroupItem>
               </ToggleGroup>
             </Field>
           </form.Field>
