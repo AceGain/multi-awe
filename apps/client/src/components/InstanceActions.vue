@@ -28,13 +28,14 @@ const manager = useManagerStore()
 const state = computed(() => manager.runtime(props.profile.id)?.state ?? 'unknown')
 const disabled = computed(() => manager.busy[props.profile.id] || !!manager.monitorError || !manager.snapshot)
 const canStart = computed(() => state.value === 'stopped' || state.value === 'error')
+const canStop = computed(() => ['running', 'unknown'].includes(state.value) && !!manager.runtime(props.profile.id))
 const transitioning = computed(() => state.value === 'starting' || state.value === 'stopping')
 const lifecycleLabel = computed(() =>
-  canStart.value ? '启动' : state.value === 'running' ? '停止' : stateLabels[state.value],
+  canStart.value ? '启动' : canStop.value ? '停止' : stateLabels[state.value],
 )
 function toggleLifecycle() {
   if (canStart.value) void manager.action(props.profile.id, 'start')
-  else if (state.value === 'running') confirmation.value = 'stop'
+  else if (canStop.value) confirmation.value = 'stop'
 }
 const confirmation = ref<'stop' | 'forceStop' | 'restart'>()
 async function confirm() {
@@ -50,9 +51,9 @@ async function confirm() {
       <TooltipTrigger as-child>
         <Button
           size="sm"
-          :variant="state === 'running' || state === 'stopping' ? 'destructive' : 'outline'"
+          :variant="canStop || state === 'stopping' ? 'destructive' : 'outline'"
           :aria-label="lifecycleLabel"
-          :disabled="disabled || transitioning || state === 'unknown'"
+          :disabled="disabled || (!canStart && !canStop)"
           :aria-busy="transitioning"
           @click="toggleLifecycle"
         >
@@ -143,7 +144,9 @@ async function confirm() {
           此操作可能中断这个实例正在进行的 Codex 任务。{{
             confirmation === 'forceStop'
               ? '将强制结束已确认属于该实例的应用进程。'
-              : '先请求正常关闭窗口，仍在后台运行时会保留停止中状态。'
+              : confirmation === 'stop'
+                ? '先请求正常关闭窗口，仍在后台运行时会结束属于该实例的应用进程。'
+                : '先请求关闭实例，确认退出后再启动。'
           }}
         </AlertDialogDescription>
       </AlertDialogHeader>

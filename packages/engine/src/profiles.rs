@@ -6,7 +6,11 @@ use crate::{
     storage,
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 pub fn get<'a>(config: &'a Config, id: &str) -> Result<&'a Profile> {
     config
         .profiles
@@ -184,40 +188,84 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     }
     Ok(json!({"message":"启动请求已提交。"}))
 }
-pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<Value> {
-    let (snapshot, _) = state(engine, config, id)?;
-    let mut apps = snapshot
+fn app_processes<'a>(snapshot: &'a Snapshot, id: &'a str) -> impl Iterator<Item = &'a ProcessInfo> {
+    snapshot
         .processes
         .iter()
         .filter(|p| p.profile_id.as_deref() == Some(id) && p.role != "helper")
-        .collect::<Vec<_>>();
-    if force {
+}
+fn request_close(snapshot: &Snapshot, id: &str) -> bool {
+    app_processes(snapshot, id)
+        .filter(|p| p.role == "main" && alive(p.pid, &p.created_at))
+        .map(|p| window::control(p.pid, true))
+        .sum::<usize>()
+        > 0
+}
+fn finish_stop(
+    engine: &Engine,
+    config: &Config,
+    id: &str,
+    mut snapshot: Snapshot,
+    force: bool,
+) -> Result<()> {
+    if !force && request_close(&snapshot, id) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app_processes(&snapshot, id).next().is_some() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(300));
+            snapshot = engine.sample(config)?;
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app_processes(&snapshot, id).next().is_some() {
+        let mut apps: Vec<_> = app_processes(&snapshot, id).collect();
+        // End the main process first so it cannot spawn replacements during cleanup.
         apps.sort_by_key(|p| p.role != "main");
-        for process in apps {
-            process::terminate(process.pid, &process.created_at)?;
+        let mut failures = Vec::new();
+        for p in apps {
+            if let Err(error) = process::terminate(p.pid, &p.created_at) {
+                failures.push((p.pid, p.created_at.clone(), error));
+            }
         }
-        return Ok(json!({"message":"已结束对应实例进程。"}));
-    }
-    let mut count = 0;
-    for process in &apps {
-        if process.role == "main" && alive(process.pid, &process.created_at) {
-            count += window::control(process.pid, true);
+        snapshot = engine.sample(config)?;
+        if let Some((_, _, error)) = failures.into_iter().find(|(pid, created, _)| {
+            app_processes(&snapshot, id)
+                .any(|p| p.pid == *pid && process::same_creation(&p.created_at, created))
+        }) {
+            return Err(error);
         }
+        require(
+            app_processes(&snapshot, id).next().is_none() || Instant::now() < deadline,
+            "仍有归属该实例的进程，尚未确认停止。",
+        )?;
     }
-    require(
-        apps.is_empty() || count > 0,
-        "没有可正常关闭的窗口，可确认后使用强制结束。",
-    )?;
-    if !apps.is_empty() {
+    Ok(())
+}
+pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<Value> {
+    let (snapshot, runtime) = state(engine, config, id)?;
+    require(runtime.state != "starting", "实例正在启动，请稍后重试。")?;
+    if app_processes(&snapshot, id).next().is_none() {
+        return Ok(json!({"message":"实例已停止。"}));
+    }
+    let mut record = engine.storage.runtime(id);
+    record.phase = "stopping".into();
+    record.requested_at = now();
+    engine.storage.write_runtime(id, &record)?;
+    let result = finish_stop(engine, config, id, snapshot, force);
+    if result.is_err() {
         let mut record = engine.storage.runtime(id);
-        record.phase = "stopping".into();
-        engine.storage.write_runtime(id, &record)?;
+        record.phase.clear();
+        let _ = engine.storage.write_runtime(id, &record);
+        let _ = engine.sample(config);
     }
-    Ok(json!({"message":"已请求关闭；仍在后台运行时可强制结束。"}))
+    result.map(|()| json!({"message":"实例已停止。"}))
 }
 pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
-    stop(engine, config, id, false)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    let (snapshot, _) = state(engine, config, id)?;
+    require(
+        app_processes(&snapshot, id).next().is_none() || request_close(&snapshot, id),
+        "没有可正常关闭的窗口，可确认后使用强制结束。",
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(12);
     loop {
         let (_, runtime) = state(engine, config, id)?;
         if ["stopped", "error"].contains(&runtime.state.as_str()) {
@@ -230,10 +278,10 @@ pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
             continue;
         }
         require(
-            std::time::Instant::now() < deadline,
+            Instant::now() < deadline,
             "实例仍在后台运行，请确认强制结束后再启动。",
         )?;
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        thread::sleep(Duration::from_millis(400));
     }
 }
 pub fn appearance(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
