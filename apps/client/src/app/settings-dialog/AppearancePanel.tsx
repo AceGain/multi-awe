@@ -1,9 +1,10 @@
 import { useId } from 'react'
-import { ComputerDesktopIcon, MoonIcon, PaintBrushIcon, SunIcon } from '@heroicons/react/24/outline'
+import { ComputerDesktopIcon, LanguageIcon, MoonIcon, PaintBrushIcon, SunIcon } from '@heroicons/react/24/outline'
 import { AspectRatio } from '@astryxdesign/core/AspectRatio'
 import { Card } from '@astryxdesign/core/Card'
 import { Grid } from '@astryxdesign/core/Grid'
 import { HStack } from '@astryxdesign/core/HStack'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { SelectableCardInputContext } from '@astryxdesign/core/internal/selectable-card'
 import { SelectableCard } from '@astryxdesign/core/SelectableCard'
 import { StackItem } from '@astryxdesign/core/Stack'
@@ -11,16 +12,24 @@ import { Text } from '@astryxdesign/core/Text'
 import { Theme } from '@astryxdesign/core/theme'
 import { VStack } from '@astryxdesign/core/VStack'
 import { neutralTheme } from '@astryxdesign/theme-neutral/built'
-import type { Theme as ThemePreference } from '@multi-awe/shared'
+import { LocaleSchema, type Locale, type Theme as ThemePreference } from '@multi-awe/shared'
+import * as v from 'valibot'
 import { desktop } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
+import { useTranslate } from '@/i18n'
 
 const themes = [
-  { value: 'light', label: '浅色', icon: SunIcon },
-  { value: 'dark', label: '深色', icon: MoonIcon },
-  { value: 'auto', label: '跟随系统', icon: ComputerDesktopIcon },
+  { value: 'light', label: 'appearance.light', icon: SunIcon },
+  { value: 'dark', label: 'appearance.dark', icon: MoonIcon },
+  { value: 'auto', label: 'appearance.system', icon: ComputerDesktopIcon },
 ] as const
+
+const languageNames = {
+  'zh-CN': '简体中文',
+  'zh-TW': '繁體中文',
+  'en-US': 'English (US)',
+} satisfies Record<Locale, string>
 
 const previewBar = 'h-1 w-1/2 rounded-full bg-(--color-border-emphasized)'
 
@@ -58,6 +67,7 @@ function ThemePreview({ value }: { value: ThemePreference }) {
 }
 
 export default function AppearancePanel() {
+  const t = useTranslate()
   const manager = useManagerStore()
   const preferences = usePreferencesStore()
   const labelId = useId()
@@ -69,31 +79,55 @@ export default function AppearancePanel() {
     else preferences.setTheme(value)
   }
 
+  function updateLocale(value: string) {
+    if (disabled || value === preferences.locale || !v.is(LocaleSchema, value)) return
+    if (manager.config) void manager.saveSettings({ ...manager.config.settings, locale: value })
+    else preferences.setLocale(value)
+  }
+
   return (
-    <Card variant="muted" padding={4}>
-      <VStack gap={3}>
-        <HStack gap={2} align="center">
-          <PaintBrushIcon aria-hidden="true" width={18} height={18} />
-          <Text id={labelId} type="body" weight="semibold">界面主题</Text>
-        </HStack>
-        <Grid role="radiogroup" aria-labelledby={labelId} columns={{ minWidth: 96, max: 3 }} gap={2} maxWidth={480}>
-          {/* The pinned Core version uses this context to give its preview cards native radio inputs. */}
-          {themes.map(({ value, label, icon: Icon }) => (
-            <SelectableCardInputContext key={value} value={{ type: 'radio', name: labelId, value }}>
-              <SelectableCard label={label} padding={2} isSelected={preferences.theme === value}
-                isDisabled={disabled} onChange={() => updateTheme(value)}>
-                <VStack gap={1.5}>
-                  <ThemePreview value={value} />
-                  <HStack gap={1} align="center" justify="center">
-                    <Icon aria-hidden="true" width={16} height={16} />
-                    <Text type="supporting" weight={preferences.theme === value ? 'semibold' : undefined}>{label}</Text>
-                  </HStack>
-                </VStack>
-              </SelectableCard>
-            </SelectableCardInputContext>
-          ))}
-        </Grid>
-      </VStack>
-    </Card>
+    <>
+      <Card variant="muted" padding={4}>
+        <VStack gap={3}>
+          <HStack gap={2} align="center">
+            <LanguageIcon aria-hidden="true" width={18} height={18} />
+            <Text type="body" weight="semibold">{t('appearance.language')}</Text>
+          </HStack>
+          <div className="max-w-full overflow-x-auto">
+            <SegmentedControl label={t('appearance.language')} value={preferences.locale}
+              isDisabled={disabled} onChange={updateLocale}>
+              {LocaleSchema.options.map(locale => (
+                <SegmentedControlItem key={locale} value={locale} label={languageNames[locale]} />
+              ))}
+            </SegmentedControl>
+          </div>
+        </VStack>
+      </Card>
+      <Card variant="muted" padding={4}>
+        <VStack gap={3}>
+          <HStack gap={2} align="center">
+            <PaintBrushIcon aria-hidden="true" width={18} height={18} />
+            <Text id={labelId} type="body" weight="semibold">{t('appearance.theme')}</Text>
+          </HStack>
+          <Grid role="radiogroup" aria-labelledby={labelId} columns={{ minWidth: 96, max: 3 }} gap={2} maxWidth={480}>
+            {/* The pinned Core version uses this context to give its preview cards native radio inputs. */}
+            {themes.map(({ value, label, icon: Icon }) => (
+              <SelectableCardInputContext key={value} value={{ type: 'radio', name: labelId, value }}>
+                <SelectableCard label={t(label)} padding={2} isSelected={preferences.theme === value}
+                  isDisabled={disabled} onChange={() => updateTheme(value)}>
+                  <VStack gap={1.5}>
+                    <ThemePreview value={value} />
+                    <HStack gap={1} align="center" justify="center">
+                      <Icon aria-hidden="true" width={16} height={16} />
+                      <Text type="supporting" weight={preferences.theme === value ? 'semibold' : undefined}>{t(label)}</Text>
+                    </HStack>
+                  </VStack>
+                </SelectableCard>
+              </SelectableCardInputContext>
+            ))}
+          </Grid>
+        </VStack>
+      </Card>
+    </>
   )
 }
