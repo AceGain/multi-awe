@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Request } from '@multi-awe/shared'
+import { isMessageKey, translate as t } from '@/i18n'
 
 export class NativeError extends Error {
   constructor(
@@ -13,13 +14,20 @@ export class NativeError extends Error {
 
 export const desktop = isTauri()
 
+export type NativeMessage = { message: string; messageKey?: string }
+
+export function nativeMessage({ message, messageKey }: NativeMessage): string {
+  return isMessageKey(messageKey) ? t(messageKey) : message
+}
+
 export async function native<T>(request: Request): Promise<T> {
-  if (!desktop) throw new NativeError('请在 MultiAWE 桌面应用中使用本机管理功能。')
+  if (!desktop) throw new NativeError(t('workspace.desktopRequired'))
   try {
     return await invoke<T>('engine_request', { request })
   } catch (reason) {
-    const error = reason as { message?: string; code?: string; backupAvailable?: boolean }
-    throw new NativeError(error?.message ?? String(reason), error?.code, error?.backupAvailable)
+    const error = reason as Partial<NativeMessage> & { code?: string; backupAvailable?: boolean }
+    const message = nativeMessage({ message: error?.message ?? String(reason), messageKey: error?.messageKey })
+    throw new NativeError(message, error?.code, error?.backupAvailable)
   }
 }
 

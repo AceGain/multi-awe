@@ -8,6 +8,7 @@ import { notify } from '@/services/notifications'
 import { InstanceActionButtons, instanceControlState } from '@/components/InstanceControls'
 import ProfileEditor from '@/components/ProfileEditor'
 import InstanceDetailPage, { type DetailProps } from './InstanceDetailPage'
+import { useTranslate } from '@/i18n'
 
 export default function InstanceDetailView() {
   const { id } = useParams()
@@ -15,6 +16,7 @@ export default function InstanceDetailView() {
 }
 
 function Detail({ id }: { id: string }) {
+  const t = useTranslate()
   const manager = useManagerStore()
   const navigate = useNavigate()
   const profile = manager.profiles.find(item => item.id === id)
@@ -25,17 +27,17 @@ function Detail({ id }: { id: string }) {
   useEffect(() => {
     if (!error && !appearanceError) return
     const toastId = 'instance-error-' + id
-    notify.error(appearanceError ? '窗口外观异常' : '实例需要处理', { id: toastId,
-      description: [error, appearanceError].filter(Boolean).join('；'), duration: Infinity,
-      action: appearanceError && appearanceOwned ? { label: '重新应用外观', onClick: () => void manager.action(id, 'applyAppearance') } : undefined })
+    notify.error(appearanceError ? t('instances.appearanceError') : t('instances.needsAttention'), { id: toastId,
+      description: [error, appearanceError].filter(Boolean).join('\n'), duration: Infinity,
+      action: appearanceError && appearanceOwned ? { label: t('instances.reapplyAppearance'), onClick: () => void manager.action(id, 'applyAppearance') } : undefined })
     return () => notify.dismiss(toastId)
-  }, [manager, id, error, appearanceError, appearanceOwned])
+  }, [manager, id, error, appearanceError, appearanceOwned, t])
   useEffect(() => {
     if (!external) return
     const toastId = 'external-instance-' + id
-    notify.info('外部启动的实例', { id: toastId, description: '任务栏图标使用此实例的颜色。通过 MultiAWE 启动时，窗口标题也会显示实例名称。', duration: 8000 })
+    notify.info(t('instances.startedExternally'), { id: toastId, description: t('instances.startedExternallyHelp'), duration: 8000 })
     return () => notify.dismiss(toastId)
-  }, [id, external])
+  }, [id, external, t])
 
   const createShortcut: DetailProps['createShortcut'] = async (profileId, name, replace) => {
     try {
@@ -52,7 +54,7 @@ function Detail({ id }: { id: string }) {
   async function retrySampling() {
     const action = manager.snapshot?.ioSampling.state === 'permissionRequired' ? 'enableIoSampling' : 'retryIoSampling'
     try { await manager.acceptSnapshot(await native<Snapshot>({ action })) }
-    catch (reason) { notify.error('无法启用采样', { description: String(reason) }) }
+    catch (reason) { notify.error(t('instances.samplingFailed'), { description: String(reason) }) }
   }
   const toolbar = document.getElementById('page-actions')
   return <>
@@ -66,7 +68,7 @@ function Detail({ id }: { id: string }) {
       openFolder={profileId => void manager.openFolder('profile', profileId)}
       remove={async profileId => { if (await manager.remove(profileId)) await navigate('/instances') }}
       onExported={scope => {
-        notify.success(scope === 'instance' ? '实例已加密导出' : '登录状态已加密导出', { description: '请单独保管迁移密码。恢复时，在添加实例中选择“导入实例”。' })
+        notify.success(scope === 'instance' ? t('instances.exportComplete') : t('instances.loginExportComplete'), { description: t('instances.exportCompleteHelp') })
         void manager.refreshLogs().catch(() => {})
       }} />
     {editing && profile && <ProfileEditor profile={profile} close={() => setEditing(false)} />}

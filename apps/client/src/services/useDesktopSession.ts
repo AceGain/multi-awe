@@ -5,7 +5,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type EventCallback, type UnlistenFn } from '@tauri-apps/api/event'
 import type { Snapshot } from '@multi-awe/shared'
 import { getManagerStore } from '@/stores/manager'
-import { desktop } from './native'
+import { desktop, nativeMessage, type NativeMessage } from './native'
+import { translate as t } from '@/i18n'
 
 export function useDesktopSession() {
   const navigate = useNavigate()
@@ -33,7 +34,7 @@ export function useDesktopSession() {
       if (!ready) { queued.push(args); return }
       const id = args[index + 1]
       if (!manager.profiles.some(p => p.id === id)) {
-        manager.report(new Error('快捷方式对应的实例不存在，可能已被移除。'))
+        manager.report(new Error(t('workspace.missingShortcutInstance')))
         return
       }
       await navigateRef.current('/instances/' + encodeURIComponent(id))
@@ -41,9 +42,9 @@ export function useDesktopSession() {
     }
     async function start() {
       if (desktop) {
-        void getVersion().then(value => { if (!disposed) setVersion(value) }).catch(error => console.warn('未能读取应用版本。', error))
+        void getVersion().then(value => { if (!disposed) setVersion(value) }).catch(error => console.warn(t('workspace.versionFailed'), error))
         await Promise.all([
-          register<{ message: string }>('runtime-error', e => { manager.monitorError = e.payload.message }),
+          register<NativeMessage>('runtime-error', e => { manager.monitorError = nativeMessage(e.payload) }),
           register<Snapshot>('runtime-updated', e => void manager.acceptSnapshot(e.payload)),
           register<string[]>('launch-request', e => void launch(e.payload).catch(manager.report)),
           register('hidden-to-tray', () => { hiddenToTray = true; visibility() }),

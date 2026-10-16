@@ -3,32 +3,36 @@ import { useNavigate } from 'react-router'
 import { appLabels, ProfileAppSchema } from '@multi-awe/shared'
 import { useManagerStore } from '@/stores/manager'
 import { useSettingsDialogStore } from '@/stores/settings-dialog'
+import { usePreferencesStore } from '@/stores/preferences'
 import { desktop } from '@/services/native'
 import { notify } from '@/services/notifications'
 import { instanceControlState, instanceStatus } from '@/components/InstanceControls'
 import ProfileEditor, { type EditorOptions } from '@/components/ProfileEditor'
 import { InstancesPage } from './InstancesPage'
+import { useTranslate } from '@/i18n'
 
 export default function InstancesView() {
+  const t = useTranslate()
+  const { locale } = usePreferencesStore()
   const manager = useManagerStore()
   const settings = useSettingsDialogStore()
   const navigate = useNavigate()
   const [editor, setEditor] = useState<EditorOptions>()
   const noneInstalled = !Object.values(manager.installations).some(Boolean)
-  const missing = desktop && !manager.loading && ProfileAppSchema.options
+  const missing = desktop && !manager.loading ? new Intl.ListFormat(locale).format(ProfileAppSchema.options
     .filter(app => !manager.installations[app] && (noneInstalled || manager.profiles.some(profile => profile.app === app)))
-    .map(app => appLabels[app]).join('、')
+    .map(app => appLabels[app])) : ''
   useEffect(() => {
     if (!missing) return
-    notify.warning('未检测到 ' + missing + ' 桌面应用', { id: 'installation-missing',
-      description: '请在设置的“本机环境”中重新检测。', duration: 8000,
-      action: { label: '打开设置', onClick: () => settings.show('general') } })
+    notify.warning(t('instances.appNotFound', { app: missing }), { id: 'installation-missing',
+      description: t('instances.findAppHelp'), duration: 8000,
+      action: { label: t('instances.openSettings'), onClick: () => settings.show('general') } })
     return () => notify.dismiss('installation-missing')
-  }, [missing, settings])
+  }, [missing, settings, t])
 
   const roots = new Set(manager.profiles.map(profile => profile.root.toLowerCase()))
   const rows = manager.profiles.map(profile => ({ profile, href: '#/instances/' + encodeURIComponent(profile.id),
-    metrics: manager.metrics(profile.id), controls: instanceControlState(manager, profile.id), status: instanceStatus(manager, profile.id) }))
+    metrics: manager.metrics(profile.id), controls: instanceControlState(manager, profile.id), status: instanceStatus(manager, profile.id, t) }))
   return <>
     <InstancesPage rows={rows} candidates={manager.candidates.filter(item => !roots.has(item.root.toLowerCase()))}
       loading={manager.loading} canRefresh={desktop && !manager.loading} canCreate={desktop && !!manager.config}

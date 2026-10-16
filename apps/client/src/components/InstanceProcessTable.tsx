@@ -4,20 +4,25 @@ import { IconButton } from '@astryxdesign/core/IconButton'
 import { Table, proportional, type TableColumn } from '@astryxdesign/core/Table'
 import { formatBytes, formatRate, type IoSampling, type ProcessInfo } from '@multi-awe/shared'
 import { visibleProcessRows } from '@/lib/processes'
+import { useTranslate, type Translate } from '@/i18n'
 
 type Row = ReturnType<typeof visibleProcessRows>[number]
 
-export function samplingHint(sampling?: IoSampling) {
-  return sampling?.message || '首次采样正在建立基线，请稍候。'
+export function samplingHint(t: Translate, sampling?: IoSampling) {
+  return sampling?.message || t('process.baseline')
 }
 
-function rate(value: number | null, description: string, sampling?: IoSampling) {
-  if (value != null) return <span title={description + formatRate(value)}>{formatRate(value)}</span>
-  const text = sampling?.state === 'permissionRequired' ? '需权限' : sampling?.state === 'error' ? '不可用' : '采样中'
-  return <span title={samplingHint(sampling)}>{text}</span>
+function rate(t: Translate, value: number | null, kind: 'disk' | 'network', sampling?: IoSampling) {
+  if (value != null) {
+    const display = formatRate(value)
+    return <span title={t(`process.${kind}Rate`, { rate: display })}>{display}</span>
+  }
+  const text = sampling?.state === 'permissionRequired' ? t('process.permissionRequired') : sampling?.state === 'error' ? t('process.unavailable') : t('process.sampling')
+  return <span title={samplingHint(t, sampling)}>{text}</span>
 }
 
 export default function InstanceProcessTable({ processes, sampling }: { processes: ProcessInfo[]; sampling?: IoSampling }) {
+  const t = useTranslate()
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set())
   const allRows = visibleProcessRows(processes)
   const parents = new Set(allRows.map(({ process }) => process.parentPid))
@@ -40,12 +45,12 @@ export default function InstanceProcessTable({ processes, sampling }: { processe
 
   const columns: TableColumn<Row>[] = [
     {
-      key: 'name', header: '名称', width: proportional(3, { minWidth: 192 }),
+      key: 'name', header: t('process.name'), width: proportional(3, { minWidth: 192 }),
       renderCell: ({ process, depth }) => (
         <div className="flex min-w-0 items-center gap-1" style={{ paddingInlineStart: depth * 16 }}>
           {parents.has(process.pid) ? (
             <IconButton
-              label={collapsed.has(process.pid) ? '展开子进程' : '折叠子进程'}
+              label={collapsed.has(process.pid) ? t('process.expandChildren') : t('process.collapseChildren')}
               aria-expanded={!collapsed.has(process.pid)}
               variant="ghost" size="sm"
               icon={<Icon icon={collapsed.has(process.pid) ? 'chevronRight' : 'chevronDown'} />}
@@ -61,20 +66,20 @@ export default function InstanceProcessTable({ processes, sampling }: { processe
       key: 'cpu', header: 'CPU', width: proportional(1.5, { minWidth: 96 }),
       renderCell: ({ process }) => process.cpu == null ? '—' : process.cpu.toFixed(1) + '%',
     },
-    { key: 'memory', header: '内存', width: proportional(1.5, { minWidth: 96 }), renderCell: ({ process }) => formatBytes(process.memory) },
+    { key: 'memory', header: t('process.memory'), width: proportional(1.5, { minWidth: 96 }), renderCell: ({ process }) => formatBytes(process.memory) },
     {
-      key: 'disk', header: <span title="进程实际磁盘读取与写入的合计速率">磁盘</span>,
-      width: proportional(1.5, { minWidth: 96 }), renderCell: ({ process }) => rate(process.disk, '读取＋写入：', sampling),
+      key: 'disk', header: <span title={t('process.diskHelp')}>{t('process.disk')}</span>,
+      width: proportional(1.5, { minWidth: 96 }), renderCell: ({ process }) => rate(t, process.disk, 'disk', sampling),
     },
     {
-      key: 'network', header: <span title="进程 TCP/UDP（IPv4/IPv6）发送与接收的合计速率">网络</span>,
-      width: proportional(1.5, { minWidth: 96 }), renderCell: ({ process }) => rate(process.network, '发送＋接收：', sampling),
+      key: 'network', header: <span title={t('process.networkHelp')}>{t('process.network')}</span>,
+      width: proportional(1.5, { minWidth: 96 }), renderCell: ({ process }) => rate(t, process.network, 'network', sampling),
     },
   ]
 
   return (
-    <Table aria-label="实例进程" className="tabular-nums" density="compact" data={rows} columns={columns}
+    <Table aria-label={t('process.instanceProcesses')} className="tabular-nums" density="compact" data={rows} columns={columns}
       idKey={({ process }) => process.pid + ':' + process.createdAt}
-      emptyState={<p className="p-3 text-sm">暂无已识别进程</p>} />
+      emptyState={<p className="p-3 text-sm">{t('process.noProcesses')}</p>} />
   )
 }

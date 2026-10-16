@@ -40,7 +40,10 @@ function installDesktop(options) {
   }))
   const config = {
     version: 1, revision: 1, profiles: options.profiles ?? initialProfiles,
-    settings: { defaultRoot: 'C:/fixture', defaultProxy: proxy, closeBehavior: 'tray', theme: options.theme ?? 'auto' },
+    settings: {
+      defaultRoot: 'C:/fixture', defaultProxy: proxy, closeBehavior: 'tray', theme: options.theme ?? 'auto',
+      ...(options.locale ? { locale: options.locale } : {}),
+    },
   }
   const snapshot = () => ({
     configRevision: config.revision, sampledAt: '2026-01-01T12:00:00Z', logicalProcessors: 4,

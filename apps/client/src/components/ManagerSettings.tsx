@@ -4,22 +4,27 @@ import { useForm } from '@tanstack/react-form'
 import { invoke } from '@tauri-apps/api/core'
 import { RefreshCw } from 'lucide-react'
 import { appLabels, ProfileAppSchema, SettingsSchema, type Settings } from '@multi-awe/shared'
+import * as v from 'valibot'
 import { Button } from '@astryxdesign/core/Button'
 import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { fieldError } from '@/lib/field-error'
 import { useManagerStore } from '@/stores/manager'
+import { usePreferencesStore } from '@/stores/preferences'
 import { chooseDirectory } from '@/services/native'
 import DirectoryField from './DirectoryField'
 import ProxyFields from './ProxyFields'
 import SettingsRow from './SettingsRow'
+import { useTranslate } from '@/i18n'
 
 export default function ManagerSettings({ settings }: { settings: Settings }) {
+  const t = useTranslate()
+  const { locale } = usePreferencesStore()
   const manager = useManagerStore()
   const [error, setError] = useState('')
   const form = useForm({
     defaultValues: settings,
-    validators: { onSubmit: SettingsSchema },
+    validators: { onSubmit: v.config(SettingsSchema, { lang: locale }) },
     onSubmit: async ({ value }) => {
       setError('')
       try { await manager.saveSettings(value, 'caller') }
@@ -36,33 +41,33 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
 
   return (
     <form className="grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); void form.handleSubmit() }}>
-      <SettingsRow title="窗口行为">
+      <SettingsRow title={t('settings.windowBehavior')}>
         <form.Field name="closeBehavior">{field => (
-          <Field label="关闭窗口时" isGroupLabel inputID="close-behavior"
-            description="退出管理器后，运行中的独立实例仍可通过托盘打开。点击 MultiAWE 图标可恢复已隐藏的窗口。">
-            <SegmentedControl id="close-behavior" label="关闭窗口时" value={field.state.value}
+          <Field label={t('settings.onClose')} isGroupLabel inputID="close-behavior"
+            description={t('settings.onCloseHelp')}>
+            <SegmentedControl id="close-behavior" label={t('settings.onClose')} value={field.state.value}
               onChange={value => { if (value === 'tray' || value === 'exit') field.handleChange(value) }}>
-              <SegmentedControlItem value="tray" label="隐藏到托盘" />
-              <SegmentedControlItem value="exit" label="退出管理器" />
+              <SegmentedControlItem value="tray" label={t('settings.hideToTray')} />
+              <SegmentedControlItem value="exit" label={t('settings.quit')} />
             </SegmentedControl>
           </Field>
         )}</form.Field>
       </SettingsRow>
-      <SettingsRow title="数据">
+      <SettingsRow title={t('settings.data')}>
         <form.Field name="defaultRoot">{field => (
-          <DirectoryField id="default-root" label="默认资料根目录" value={field.state.value}
-            description="此目录用于存放新建实例的资料，也决定助手的默认目录。"
+          <DirectoryField id="default-root" label={t('settings.defaultRoot')} value={field.state.value}
+            description={t('settings.defaultRootHelp')}
             status={fieldError(field.state.meta.errors)} onChange={field.handleChange}
-            browseLabel="选择默认资料目录" onBrowse={browse} />
+            browseLabel={t('settings.browseDefaultRoot')} onBrowse={browse} />
         )}</form.Field>
       </SettingsRow>
-      <SettingsRow title="网络代理">
+      <SettingsRow title={t('settings.proxy')}>
         <form.Field name="defaultProxy">{field => (
-          <ProxyFields id="default-proxy" label="默认代理模式" value={field.state.value} status={fieldError(field.state.meta.errors)}
+          <ProxyFields id="default-proxy" label={t('settings.defaultProxy')} value={field.state.value} status={fieldError(field.state.meta.errors)}
             onChange={field.handleChange} />
         )}</form.Field>
       </SettingsRow>
-      <SettingsRow title="本机环境">
+      <SettingsRow title={t('settings.environment')}>
         <div className="grid gap-3">
           <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
             {ProfileAppSchema.options.map(app => {
@@ -70,24 +75,24 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
               return <div key={app} className="contents">
                 <dt>{appLabels[app]}</dt>
                 <dd className="min-w-0">
-                  {installation ? (installation.version === 'unknown' ? '版本未知' : installation.version) : '未检测到'}
+                  {installation ? (installation.version === 'unknown' ? t('settings.unknownVersion') : installation.version) : t('settings.notDetected')}
                   {installation && <p className="select-text break-all text-xs text-muted-foreground">{installation.path}</p>}
                 </dd>
               </div>
             })}
-            <dt>管理器数据</dt><dd className="select-text break-all">{manager.dataDir}</dd>
+            <dt>{t('settings.managerData')}</dt><dd className="select-text break-all">{manager.dataDir}</dd>
           </dl>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" label="重新检测" icon={<RefreshCw size={14} />} isDisabled={manager.loading} onClick={() => manager.load()} />
-            <Button size="sm" label="打开配置目录" onClick={() => manager.openFolder('data')} />
-            <Button size="sm" label="打开日志" onClick={() => manager.openFolder('logs')} />
-            <Button size="sm" variant="ghost" label="退出管理器" onClick={() => invoke('exit_manager')} />
+            <Button size="sm" label={t('settings.redetect')} icon={<RefreshCw size={14} />} isDisabled={manager.loading} onClick={() => manager.load()} />
+            <Button size="sm" label={t('settings.openConfig')} onClick={() => manager.openFolder('data')} />
+            <Button size="sm" label={t('settings.openLogs')} onClick={() => manager.openFolder('logs')} />
+            <Button size="sm" variant="ghost" label={t('settings.quit')} onClick={() => invoke('exit_manager')} />
           </div>
         </div>
       </SettingsRow>
-      {error && <Banner role="alert" status="error" title="操作未完成" description={error} />}
+      {error && <Banner role="alert" status="error" title={t('common.operationFailed')} description={error} />}
       <div className="flex justify-end">
-        <Button size="sm" type="submit" variant="primary" label={manager.busy.settings ? '保存中…' : '保存设置'} isDisabled={!!manager.busy.settings} />
+        <Button size="sm" type="submit" variant="primary" label={manager.busy.settings ? t('common.saving') : t('settings.save')} isDisabled={!!manager.busy.settings} />
       </div>
     </form>
   )

@@ -5,6 +5,7 @@ import { notify } from '@/services/notifications'
 import { useManagerStore } from '@/stores/manager'
 import { suggestProfileName } from '@/lib/profile-name'
 import ProfileEditorForm from './ProfileEditorForm'
+import { useTranslate } from '@/i18n'
 
 export interface EditorOptions {
   profile?: Profile
@@ -18,6 +19,7 @@ export default function ProfileEditor({ profile, app = 'chatgpt', source, initia
   close: () => void
   imported?: (id: string) => void
 }) {
+  const t = useTranslate()
   const manager = useManagerStore()
   // Monitoring can update the profile while this draft is open.
   const [defaults] = useState<ProfileInput>(() => profile ? { ...profile, proxy: { ...profile.proxy } } : {
@@ -29,7 +31,7 @@ export default function ProfileEditor({ profile, app = 'chatgpt', source, initia
 
   async function save(value: ProfileInput, launch: boolean) {
     const result = await manager.saveProfile(value, profile?.id, 'caller')
-    if (!result) throw new Error(manager.error || '保存未完成，请重试。')
+    if (!result) throw new Error(manager.error || t('profile.saveFailed'))
     if (launch) await manager.action(result.id, 'start')
     close()
   }
@@ -38,8 +40,8 @@ export default function ProfileEditor({ profile, app = 'chatgpt', source, initia
     const result = await native<{ config: Config; profile: Profile }>(request)
     manager.config = parseConfig(result.config)
     if (launch && !(await manager.action(result.profile.id, 'start'))) {
-      notify.warning('实例已导入，启动请求失败', { id: 'manager-error', description: manager.error, duration: 8000 })
-    } else notify.success('实例已导入')
+      notify.warning(t('profile.importedStartFailed'), { id: 'manager-error', description: manager.error, duration: 8000 })
+    } else notify.success(t('profile.imported'))
     void manager.refreshLogs().catch(() => {})
     void manager.refresh()
     imported?.(result.profile.id)
