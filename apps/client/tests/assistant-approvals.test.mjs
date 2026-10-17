@@ -32,7 +32,7 @@ async function invoke(command, { request, secret, legacySnapshot, snapshot, revi
   requests.push(request)
   if (request.action === 'snapshot') return { configRevision: manager.config.revision, profiles: [] }
   if (request.action === 'logs') return []
-  if (request.action === 'stop') return { message: '实例已停止。' }
+  if (request.action === 'stop') return { message: '实例已停止。', messageKey: 'native.instanceStopped' }
   if (request.action === 'shortcut' && !request.replace) throw { code: 'SHORTCUT_EXISTS', message: '快捷方式已存在。' }
   return { message: '完成' }
 }

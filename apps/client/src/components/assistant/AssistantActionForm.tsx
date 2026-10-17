@@ -10,6 +10,7 @@ import { TextArea } from '@astryxdesign/core/TextArea'
 import { ArrowDown, ArrowUp, FolderOpen } from 'lucide-react'
 import type { AssistantField, AssistantPlan, AssistantValue } from '@/services/assistant-actions'
 import { chooseDirectory, native } from '@/services/native'
+import { useTranslate } from '@/i18n'
 
 type Values = Record<string, AssistantValue>
 
@@ -39,6 +40,7 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
   onSubmit: (values: Values) => void
   onCancel: () => void
 }) {
+  const t = useTranslate()
   const formId = useId()
   const [values, setValues] = useState<Values>(() => {
     const defaults = { ...plan.values }
@@ -54,7 +56,7 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
   function validation(field: AssistantField) {
     const value = values[field.name]
     if (field.required && (typeof value === 'string' ? !value.trim() : Array.isArray(value) && !value.length))
-      return '请填写或选择' + field.label + '。'
+      return t('assistantTool.requiredField', { label: field.label })
   }
   async function browse(field: AssistantField) {
     if (pickerActive.current || busy) return
@@ -66,7 +68,7 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
         await native<string | null>({ action: 'chooseMigrationFile', save: field.kind === 'saveFile' })
       if (path) setValue(field.name, path)
     } catch (reason) {
-      setPickerError(reason instanceof Error ? reason.message : '无法打开系统选择器。')
+      setPickerError(reason instanceof Error ? reason.message : t('assistantAction.pickerFailed'))
     } finally {
       pickerActive.current = false
       setPicking(false)
@@ -106,8 +108,8 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
             return <li key={id}><div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate">{label}</span>
               <div className="flex gap-1">
-                <IconButton size="sm" label={'上移 ' + label} icon={<ArrowUp size={14} />} isDisabled={busy || !index} onClick={() => move(index - 1)} />
-                <IconButton size="sm" label={'下移 ' + label} icon={<ArrowDown size={14} />} isDisabled={busy || index === ids.length - 1} onClick={() => move(index + 1)} />
+                <IconButton size="sm" label={t('assistantAction.moveUp', { name: label })} icon={<ArrowUp size={14} />} isDisabled={busy || !index} onClick={() => move(index - 1)} />
+                <IconButton size="sm" label={t('assistantAction.moveDown', { name: label })} icon={<ArrowDown size={14} />} isDisabled={busy || index === ids.length - 1} onClick={() => move(index + 1)} />
               </div>
             </div></li>
           })}</ol>
@@ -119,15 +121,15 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
         if (field.kind === 'directory' || field.kind === 'openFile' || field.kind === 'saveFile')
           return <div key={field.name} className="flex items-end gap-2">
             <TextInput {...props} value={text} onChange={update} />
-            <IconButton label={'选择' + field.label} icon={<FolderOpen size={16} />} isDisabled={busy || picking} onClick={() => void browse(field)} />
+            <IconButton label={t('assistantAction.chooseField', { label: field.label })} icon={<FolderOpen size={16} />} isDisabled={busy || picking} onClick={() => void browse(field)} />
           </div>
         return <TextInput key={field.name} {...props} type={field.kind === 'password' ? 'password' : 'text'} value={text} onChange={update} />
       })}
       {plan.details && <p className="text-sm whitespace-pre-wrap break-words text-muted-foreground">{plan.details}</p>}
       {(error || pickerError) && <p role="alert" className="text-sm text-destructive">{error || pickerError}</p>}
       <div className="flex justify-end gap-2">
-        <Button label="取消" size="sm" isDisabled={busy || picking} onClick={onCancel} />
-        <Button label={busy ? '执行中…' : plan.submitLabel} size="sm" type="submit" variant="primary" isLoading={busy} isDisabled={busy || picking} />
+        <Button label={t('common.cancel')} size="sm" isDisabled={busy || picking} onClick={onCancel} />
+        <Button label={busy ? t('assistantAction.executing') : plan.submitLabel} size="sm" type="submit" variant="primary" isLoading={busy} isDisabled={busy || picking} />
       </div>
     </form>
   </Card>

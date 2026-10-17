@@ -3,6 +3,7 @@ import { isLocalComputerInput, questionSchema, type AssistantQuestion, type Loca
 import type { AssistantToolOutput } from './assistant-actions'
 import type { AssistantAttachment } from './assistant-attachments'
 import * as v from 'valibot'
+import { translate as t } from '../i18n/index.ts'
 
 export type Effort = 'default' | 'low' | 'medium' | 'high' | 'enabled'
 export type PermissionMode = 'manual' | 'auto' | 'full'
@@ -65,7 +66,7 @@ const toolOutput = v.object({
 })
 export function parseLocalOutput(value: unknown): AssistantToolOutput {
   const parsed = v.safeParse(toolOutput, value)
-  if (!parsed.success) throw new Error('助手服务未返回有效的本机操作结果。')
+  if (!parsed.success) throw new Error(t('assistant.invalidLocalResult'))
   return parsed.output
 }
 const localRequest = v.object({
@@ -110,7 +111,7 @@ function legacyMessages(value: unknown): Message[] {
       if (part?.type !== 'tool-multiAwe' && !(part?.type === 'dynamic-tool' && part.toolName === 'multiAwe')) continue
       if (typeof part.toolCallId !== 'string') continue
       const output = part.output && typeof part.output.message === 'string' && ['ok', 'pending', 'error', 'cancelled'].includes(part.output.status)
-        ? part.output : { status: 'cancelled', message: '旧对话中的操作已结束。' }
+        ? part.output : { status: 'cancelled', message: t('assistant.oldActionEnded') }
       parts.push({ type: 'tool', toolCallId: part.toolCallId, output })
     }
     if (parts.length) messages.push({ id: item.id || crypto.randomUUID(), role: item.role, parts })
@@ -176,7 +177,7 @@ export function readConversation(): Conversation {
 export function deserializeConversation(snapshot: string): Conversation {
   const saved: unknown = JSON.parse(snapshot)
   if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !('sessionId' in saved) || !v.is(uuid, saved.sessionId)) {
-    throw new Error('本机保存的助手会话格式无效。')
+    throw new Error(t('assistant.invalidSavedConversation'))
   }
   return restoreConversation(saved as Record<string, unknown>)
 }
@@ -275,7 +276,7 @@ export type TurnEvent =
 export class GenerationError extends Error {}
 
 export async function* turnEvents(response: Response): AsyncGenerator<TurnEvent> {
-  if (!response.body) throw new Error('助手服务没有返回消息流。')
+  if (!response.body) throw new Error(t('assistant.missingStream'))
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
@@ -288,7 +289,7 @@ export async function* turnEvents(response: Response): AsyncGenerator<TurnEvent>
       for (const line of lines) {
         if (!line.trim()) continue
         const event = JSON.parse(line)
-        if (event.type === 'error') throw new GenerationError(event.message || '助手未能完成回复。')
+        if (event.type === 'error') throw new GenerationError(event.message || t('assistant.responseFailed'))
         if (event.type === 'done') { yield { type: 'done' }; return }
         if (event.type === 'text' && typeof event.text === 'string') {
           yield { type: event.type, text: event.text }
@@ -300,9 +301,9 @@ export async function* turnEvents(response: Response): AsyncGenerator<TurnEvent>
           yield { type: 'local-result', toolCallId: event.toolCallId, output: parseLocalOutput(event.output),
             input: isLocalComputerInput(event.input) ? event.input : undefined }
         } else if (event.type === 'tool' && typeof event.toolCallId === 'string' && event.input) yield event
-        else throw new Error('助手服务返回了未知的消息。')
+        else throw new Error(t('assistant.unknownMessage'))
       }
-      if (done) throw new Error('消息流已中断，可以重试本次回复。')
+      if (done) throw new Error(t('assistant.streamInterrupted'))
     }
   } finally {
     await reader.cancel().catch(() => {})

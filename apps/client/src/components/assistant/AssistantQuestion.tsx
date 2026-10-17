@@ -3,6 +3,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { Card } from '@astryxdesign/core/Card'
 import type { AssistantQuestion } from '@multi-awe/shared/assistant-local'
+import { useTranslate } from '@/i18n'
 
 export default function AssistantQuestionForm({ question, busy, onSubmit, onCancel }: {
   question: AssistantQuestion
@@ -10,6 +11,7 @@ export default function AssistantQuestionForm({ question, busy, onSubmit, onCanc
   onSubmit: (values: { answer: string | string[] }) => void
   onCancel: () => void
 }) {
+  const t = useTranslate()
   const [answer, setAnswer] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const multi = question.selectionMode === 'multi_select'
@@ -25,11 +27,11 @@ export default function AssistantQuestionForm({ question, busy, onSubmit, onCanc
           <span className="flex flex-col items-start whitespace-normal text-start">{option.label}
             {option.description && <span className="text-xs font-normal">{option.description}</span>}</span>
         </Button>) :
-        <TextArea label="你的回答" isLabelHidden placeholder="输入你的回答" value={answer} onChange={setAnswer} isDisabled={busy} />}
+        <TextArea label={t('assistant.yourAnswer')} isLabelHidden placeholder={t('assistant.answerPlaceholder')} value={answer} onChange={setAnswer} isDisabled={busy} />}
     </fieldset>
     <div className="flex justify-end gap-2">
-      <Button label="跳过" size="sm" isDisabled={busy} onClick={onCancel} />
-      <Button label="提交回答" size="sm" variant="primary" type="submit" isDisabled={busy || !value?.length} />
+      <Button label={t('assistant.skipQuestion')} size="sm" isDisabled={busy} onClick={onCancel} />
+      <Button label={t('assistant.submitAnswer')} size="sm" variant="primary" type="submit" isDisabled={busy || !value?.length} />
     </div>
   </form></Card>
 }
