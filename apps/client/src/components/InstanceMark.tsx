@@ -1,10 +1,9 @@
 import { Antigravity, Claude, OpenAI } from '@lobehub/icons'
 import type { Profile } from '@multi-awe/shared'
-import ChatGptSourceMark from './ChatGptSourceMark.mjs'
 
 const marks = { chatgpt: OpenAI, antigravity: Antigravity, claude: Claude }
 const sourceMarks = {
-  chatgpt: <ChatGptSourceMark size="100%" />,
+  chatgpt: <OpenAI size="100%" />,
   antigravity: <Antigravity.Color size="100%" />,
   claude: <Claude.Color size="100%" />,
 }
