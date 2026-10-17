@@ -34,7 +34,6 @@ import ProcessTable from '@/components/ProcessTable.vue'
 import IoSamplingStatus from '@/components/IoSamplingStatus.vue'
 import { useManagerStore } from '@/stores/manager'
 import { native, NativeError } from '@/services/native'
-import { visibleProcessRows } from '@/lib/processes'
 
 const manager = useManagerStore()
 const route = useRoute()
@@ -44,7 +43,6 @@ const runtime = computed(() => (profile.value ? manager.runtime(profile.value.id
 const processes = computed(
   () => manager.snapshot?.processes.filter((p) => p.profileId === profile.value?.id) ?? [],
 )
-const visibleProcessCount = computed(() => visibleProcessRows(processes.value).length)
 const metrics = computed(() => manager.metrics(profile.value?.id))
 const logs = computed(() => manager.logs.filter((log) => log.profileId === profile.value?.id))
 const editing = ref(false)
@@ -205,12 +203,9 @@ async function remove() {
         <h2
           id="profile-processes-heading"
           class="flex min-w-0 items-center gap-2 text-sm font-medium"
-          title="仅显示主进程和直属子进程；资源汇总包含全部应用进程。"
+          title="展示全部应用进程，可展开或折叠子进程；资源汇总包含全部应用进程。"
         >
           进程
-          <Badge variant="secondary" class="tabular-nums" :aria-label="`${visibleProcessCount} 个进程`">
-            {{ visibleProcessCount }}
-          </Badge>
         </h2>
         <div class="flex min-w-0 flex-col gap-2">
           <dl aria-label="资源状态" class="grid min-w-0 grid-cols-3 items-start text-right text-xs tabular-nums">
