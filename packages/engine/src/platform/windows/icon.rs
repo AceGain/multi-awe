@@ -120,6 +120,7 @@ pub(super) fn refresh_legacy_icons(data: &Path) -> Result<()> {
     const LEGACY_SHA256: &str = "56b60f54c33d204eb6c0bfea1283fc3e82c0d3966d428fe98176a2335d2fe57c";
     const MONO_CHATGPT: &str = "321b13a236c9da2d739d6ff4714181d8d31c2dee587457434e1c39acdbcba51f";
     const GREEN_CHATGPT: &str = "211d44b5641870aa7eb70dcd785b562fe94ba66c645e9b6b1514d81e357b929f";
+    const PADDED_CHATGPT: &str = "74f8efb5121e7d475f7aaba106b5e813b0ab8f9875b5e141f1e6480587cf622b";
     const MONO_ANTIGRAVITY: &str =
         "840b955f9a1682ccfdc23e06427d359e4b59e7dc765228c67f844e66cc0232d1";
     let assets = data.join("assets");
@@ -130,22 +131,23 @@ pub(super) fn refresh_legacy_icons(data: &Path) -> Result<()> {
     )?;
     let flat = |app: &str, hash: &str| assets.join(format!("lobe-{app}-{}-brand.ico", &hash[..16]));
     let chatgpt = template(CHATGPT, true)?;
-    // 1.7.4 could already have updated the pixels at the old monochrome path.
+    // Successive releases could have updated the pixels at the original path.
     refresh_cached_shortcut(
         &flat(CHATGPT, MONO_CHATGPT),
-        &[MONO_CHATGPT, GREEN_CHATGPT],
+        &[MONO_CHATGPT, GREEN_CHATGPT, PADDED_CHATGPT],
         chatgpt,
     )?;
-    let green = flat(CHATGPT, GREEN_CHATGPT);
-    refresh_cached_shortcut(&green, &[GREEN_CHATGPT], chatgpt)?;
     // A pin created from an official source window can reference our ICO while
     // keeping the vendor's launch command and shortcut properties.
-    let group = crate::identity::source_taskbar_id("ChatGPT");
-    refresh_cached_shortcut(
-        &shell_path(&green, &shell_prefix(&group)),
-        &[GREEN_CHATGPT],
-        chatgpt,
-    )?;
+    let group = shell_prefix(&crate::identity::source_taskbar_id("ChatGPT"));
+    for (name_hash, allowed) in [
+        (GREEN_CHATGPT, &[GREEN_CHATGPT, PADDED_CHATGPT][..]),
+        (PADDED_CHATGPT, &[PADDED_CHATGPT][..]),
+    ] {
+        let path = flat(CHATGPT, name_hash);
+        refresh_cached_shortcut(&path, allowed, chatgpt)?;
+        refresh_cached_shortcut(&shell_path(&path, &group), allowed, chatgpt)?;
+    }
     refresh_cached_shortcut(
         &flat(ANTIGRAVITY, MONO_ANTIGRAVITY),
         &[MONO_ANTIGRAVITY],
