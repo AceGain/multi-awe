@@ -10,6 +10,7 @@ pub mod profiles;
 pub mod proxy;
 pub mod runtime;
 pub mod storage;
+mod upgrade;
 use error::{Error, Result};
 use models::*;
 use serde::{Deserialize, Serialize};

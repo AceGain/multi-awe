@@ -594,6 +594,115 @@ fn imported_subdirectories_must_be_distinct() {
 }
 
 #[test]
+fn installer_releases_and_restores_only_matching_appearance_helpers() {
+    use std::os::windows::io::AsRawHandle;
+
+    let temp = tempfile::tempdir().unwrap();
+    let setup_executable = host();
+    let copy = |name: &str| {
+        let file = temp.path().join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::copy(&setup_executable, &file).unwrap();
+        file
+    };
+    let old = copy("old install/multi-awe.exe");
+    let new = copy("new install/multi-awe.exe");
+    let different_install = copy("unrelated install/multi-awe.exe");
+    let fixture = copy("codex.exe");
+    let data = temp.path().join("manager data");
+    let unrelated_data = temp.path().join("other data");
+    for dir in [&data, &unrelated_data] {
+        std::fs::create_dir(dir).unwrap();
+    }
+
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            for p in process::scan().unwrap_or_default() {
+                if paths::overlap(&self.0, PathBuf::from(&p.executable).as_path()) {
+                    let _ = process::terminate(p.pid, &p.created_at);
+                }
+            }
+        }
+    }
+    let _cleanup = Cleanup(temp.path().to_owned());
+    let mut app = launcher::hidden(&fixture).spawn().unwrap();
+    let created = unsafe { process::created_at(process::ticks(app.as_raw_handle()).unwrap().0) };
+    let launch = |exe, dir, id: &str| {
+        launcher::appearance(exe, dir, id, app.id(), &created).unwrap();
+    };
+    let find_helper = |exe: &std::path::Path, id: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            if let Some(p) = process::scan().unwrap().into_iter().find(|p| {
+                paths::same(&p.executable, &exe.to_string_lossy())
+                    && multi_awe_engine::parse_windows_args(&p.command)
+                        .windows(2)
+                        .any(|pair| pair == ["--profile", id])
+            }) {
+                return p;
+            }
+            assert!(std::time::Instant::now() < deadline, "helper did not start");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let uid = || uuid::Uuid::new_v4().to_string();
+    let unrelated_path_id = uid();
+    let unrelated_data_id = uid();
+    launch(&different_install, &data, &unrelated_path_id);
+    launch(&old, &unrelated_data, &unrelated_data_id);
+    let unrelated = [
+        find_helper(&different_install, &unrelated_path_id),
+        find_helper(&old, &unrelated_data_id),
+    ];
+    for completed in [true, false] {
+        let id = uid();
+        launch(&old, &data, &id);
+        let original = find_helper(&old, &id);
+        let mut installer = launcher::hidden(&fixture).spawn().unwrap();
+        let mut worker = launcher::hidden(&setup_executable)
+            .arg("--appearance-upgrade-worker")
+            .args([&data, &old, &new])
+            .arg(installer.id().to_string())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = [0];
+        std::io::Read::read_exact(worker.stdout.as_mut().unwrap(), &mut ready).unwrap();
+        assert_eq!(ready, [1]);
+        assert!(!multi_awe_engine::profiles::alive(
+            original.pid,
+            &original.created_at
+        ));
+        for p in &unrelated {
+            assert!(multi_awe_engine::profiles::alive(p.pid, &p.created_at));
+        }
+        let restored = if completed {
+            assert!(
+                launcher::hidden(&setup_executable)
+                    .arg("--appearance-upgrade-finish")
+                    .arg(&data)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let restored = find_helper(&new, &id);
+            installer.kill().unwrap();
+            restored
+        } else {
+            installer.kill().unwrap();
+            find_helper(&old, &id)
+        };
+        installer.wait().unwrap();
+        assert!(worker.wait().unwrap().success());
+        assert_ne!(restored.created_at, original.created_at);
+        assert!(multi_awe_engine::profiles::alive(app.id(), &created));
+        process::terminate(restored.pid, &restored.created_at).unwrap();
+    }
+    assert!(app.try_wait().unwrap().is_none());
+}
+
+#[test]
 fn owned_appearance_helper_recovers_without_restarting_the_instance() {
     let temp = tempfile::tempdir().unwrap();
     let fixtures = temp.path().join("appearance-fixtures");
