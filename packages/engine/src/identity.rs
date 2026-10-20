@@ -17,6 +17,7 @@ pub(crate) fn taskbar_id(profile: &crate::models::Profile) -> String {
     if profile.source == "default"
         && let Some(brand) = source_brand(&profile.app)
     {
+        // Keep source shortcut identities across upgrades. Native windows use their own AppID.
         return source_taskbar_id(brand);
     }
     format!("{TASKBAR_ID_PREFIX}.{}", profile.id)

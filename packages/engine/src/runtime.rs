@@ -121,11 +121,11 @@ fn observed_window_mains(
     installations: &HashMap<&str, Installation>,
     records: &HashMap<String, RuntimeRecord>,
 ) -> Vec<ObservedMain> {
-    let mut sources = Vec::new();
+    let mut targets = Vec::new();
     for profile in profiles {
         // Independents started by the manager already have their own appearance helper.
-        if profile.source != "default"
-            && records.get(&profile.id).is_some_and(|r| r.appearance_owned)
+        if profile.source == "default"
+            || records.get(&profile.id).is_some_and(|r| r.appearance_owned)
         {
             continue;
         }
@@ -141,14 +141,14 @@ fn observed_window_mains(
                 && paths::same(&p.executable, &installed.path)
                 && matches_main(p, profile, Some(installed))
         }) {
-            sources.push(ObservedMain {
+            targets.push(ObservedMain {
                 pid: main.pid,
                 creation_ticks: main.creation_ticks,
                 profile: profile.clone(),
             });
         }
     }
-    sources
+    targets
 }
 
 /// Read the active profiles represented in the system tray.
@@ -160,14 +160,15 @@ pub fn tray_profiles(storage: &Storage) -> Result<Vec<Profile>> {
         .collect())
 }
 
-/// Read registered profiles, their main processes, and all ChatGPT source PIDs.
+/// Read independent profiles, their main processes, and all ChatGPT source PIDs.
 ///
 /// The companion uses these IDs to reconcile native and per-instance icons.
 /// ChatGPT shares one native registration across all processes, so an
 /// unregistered source must also be detectable when isolated profiles run.
 pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
     let config = storage.read()?;
-    let profiles = config.profiles;
+    let mut profiles = config.profiles;
+    profiles.retain(|profile| profile.source != "default");
     let processes = process::scan_named(&[
         installation::CHATGPT_EXE,
         installation::ANTIGRAVITY_EXE,
@@ -194,11 +195,7 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
                 .map(|main| (profile, main.pid))
         })
         .collect();
-    let isolated_pids = profiles
-        .iter()
-        .filter(|(profile, _)| profile.source != "default")
-        .map(|(_, pid)| *pid)
-        .collect::<HashSet<_>>();
+    let isolated_pids = profiles.iter().map(|(_, pid)| *pid).collect::<HashSet<_>>();
     let source_pids = installations
         .get(CHATGPT)
         .map(|installation| {
@@ -226,8 +223,7 @@ fn tray_matches_main(
     record: &RuntimeRecord,
 ) -> bool {
     matches_main(main, profile, installed)
-        || (profile.source != "default"
-            && main.command.is_empty()
+        || (main.command.is_empty()
             && is_app_main(main, &profile.app)
             && record.identities.iter().any(|identity| {
                 identity.role == "main"
@@ -612,8 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn tray_detects_background_source_and_independent_profiles_without_assigning_an_unknown_source()
-    {
+    fn tray_detects_background_independent_profiles_from_arguments_or_saved_ownership() {
         for (app, executable) in [
             (CHATGPT, "ChatGPT.exe"),
             (ANTIGRAVITY, "Antigravity.exe"),
@@ -642,19 +637,7 @@ mod tests {
                 }],
                 ..Default::default()
             };
-            assert!(tray_matches_main(
-                &main,
-                &profile,
-                Some(&installed),
-                &record
-            ));
             main.command.clear();
-            assert!(!tray_matches_main(
-                &main,
-                &profile,
-                Some(&installed),
-                &record
-            ));
             for source in ["managed", "imported"] {
                 profile.source = source.into();
                 assert!(tray_matches_main(
@@ -670,7 +653,7 @@ mod tests {
                     Some(&installed),
                     &record
                 ));
-                profile.source = "default".into();
+                main.command = executable.into();
                 assert!(!tray_matches_main(
                     &main,
                     &profile,
@@ -713,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn taskbar_sources_require_a_registered_visible_official_main_on_each_scan() {
+    fn taskbar_changes_only_verified_independent_windows_without_an_appearance_helper() {
         for app in PROFILE_APPS {
             let name = installation::executable_name(app);
             let path = format!(r"C:\Programs\Desktop\{name}");
@@ -723,11 +706,11 @@ mod tests {
                 family: String::new(),
             };
             let installations = HashMap::from([(app, installed)]);
-            let profile: Profile = serde_json::from_value(serde_json::json!({
+            let mut profile: Profile = serde_json::from_value(serde_json::json!({
                 "id": "source", "createdAt": "", "app": app, "name": "Source", "note": "",
                 "source": "default", "color": "#000000", "root": "", "proxy": {"mode": "system", "url": ""}
             })).unwrap();
-            let main = ProcessInfo {
+            let mut main = ProcessInfo {
                 name: name.into(),
                 command: format!("\"{path}\""),
                 executable: path,
@@ -737,6 +720,23 @@ mod tests {
                 creation_ticks: 10,
                 ..process()
             };
+            assert!(matches_main(&main, &profile, installations.get(app)));
+            assert!(
+                observed_window_mains(
+                    std::slice::from_ref(&profile),
+                    std::slice::from_ref(&main),
+                    &installations,
+                    &HashMap::new()
+                )
+                .is_empty()
+            );
+            profile.source = "imported".into();
+            profile.root = r"C:\Profiles\Work".into();
+            main.command = format!(
+                r#"{} "--user-data-dir={}""#,
+                main.name,
+                isolated_user_data(&profile).display()
+            );
             let targets = |main: &ProcessInfo| {
                 observed_window_mains(
                     std::slice::from_ref(&profile),
@@ -766,11 +766,7 @@ mod tests {
                     ..main.clone()
                 },
                 ProcessInfo {
-                    command: format!(r"{name} /USER-DATA-DIR C:\Other"),
-                    ..main.clone()
-                },
-                ProcessInfo {
-                    command: format!("{name} --TYPE=renderer"),
+                    command: format!("{} --TYPE=renderer", main.command),
                     ..main.clone()
                 },
                 ProcessInfo {
@@ -791,37 +787,8 @@ mod tests {
                     "{app} accepted an unrelated window"
                 );
             }
-            let independent = Profile {
-                input: ProfileInput {
-                    source: "managed".into(),
-                    root: r"C:\Profiles\Work".into(),
-                    ..profile.input.clone()
-                },
-                ..profile
-            };
-            let profiles = [independent];
-            assert!(
-                observed_window_mains(
-                    &profiles,
-                    std::slice::from_ref(&main),
-                    &installations,
-                    &HashMap::new()
-                )
-                .is_empty()
-            );
-            let external = ProcessInfo {
-                command: format!(
-                    r#"{} "--user-data-dir={}""#,
-                    main.name,
-                    isolated_user_data(&profiles[0]).display()
-                ),
-                ..main
-            };
-            let processes = [external];
-            assert_eq!(
-                observed_window_mains(&profiles, &processes, &installations, &HashMap::new()).len(),
-                1
-            );
+            let profiles = [profile];
+            let processes = [main];
             let records = HashMap::from([(
                 profiles[0].id.clone(),
                 RuntimeRecord {

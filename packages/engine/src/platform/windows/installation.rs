@@ -73,17 +73,39 @@ pub(super) fn was_claude_image(icon: &Path, current: Option<&Installation>) -> b
                     .is_some_and(|root| same(root, &Path::new(&local).join("AnthropicClaude")))
             });
     }
-    if !directory.eq_ignore_ascii_case("app") {
-        return false;
-    }
-    let Some(package) = parent.parent() else {
+    was_packaged_file(icon, current, CLAUDE_FAMILY, Path::new("app/Claude.exe"))
+}
+
+pub(super) fn was_chatgpt_image(icon: &Path, current: Option<&Installation>) -> bool {
+    was_packaged_file(icon, current, FAMILY, Path::new("app/ChatGPT.exe"))
+        || was_packaged_file(
+            icon,
+            current,
+            FAMILY,
+            &Path::new("app").join(super::icon::CHATGPT_ICON_PATH),
+        )
+}
+
+fn was_packaged_file(
+    icon: &Path,
+    current: Option<&Installation>,
+    expected_family: &str,
+    relative: &Path,
+) -> bool {
+    let Some(package) = icon.ancestors().nth(relative.components().count()) else {
         return false;
     };
+    let same = |left: &Path, right: &Path| {
+        super::paths::same(&left.to_string_lossy(), &right.to_string_lossy())
+    };
+    if !same(icon, &package.join(relative)) {
+        return false;
+    }
     let Some(root) = package.parent() else {
         return false;
     };
     let registered_root = current
-        .filter(|installed| installed.family == CLAUDE_FAMILY)
+        .filter(|installed| installed.family == expected_family)
         .and_then(|installed| Path::new(&installed.path).ancestors().nth(3));
     let standard_root =
         std::env::var_os("ProgramFiles").map(|dir| Path::new(&dir).join("WindowsApps"));
@@ -102,7 +124,7 @@ pub(super) fn was_claude_image(icon: &Path, current: Option<&Installation>) -> b
     unsafe {
         PackageFamilyNameFromFullName(wide(full_name).as_ptr(), &mut length, family.as_mut_ptr())
             == 0
-            && string(family.as_ptr()).eq_ignore_ascii_case(CLAUDE_FAMILY)
+            && string(family.as_ptr()).eq_ignore_ascii_case(expected_family)
     }
 }
 

@@ -4,7 +4,6 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import AntigravityColor from '@lobehub/icons/es/Antigravity/components/Color'
 import Antigravity from '@lobehub/icons/es/Antigravity/components/Mono'
 import ClaudeColor from '@lobehub/icons/es/Claude/components/Color'
 import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono'
@@ -19,9 +18,7 @@ const sizes = [16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 128, 256]
 const neutral = '#767676'
 const brands = [
   { name: 'chatgpt', mark: OpenAI, color: neutral },
-  { name: 'chatgpt-source', mark: OpenAI, color: '#000' },
   { name: 'antigravity', mark: Antigravity, color: neutral },
-  { name: 'antigravity-source', mark: AntigravityColor },
   { name: 'claude', mark: ClaudeColor },
 ]
 

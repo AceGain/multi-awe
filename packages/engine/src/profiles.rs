@@ -113,11 +113,11 @@ pub fn save(
         } else {
             storage::check_app_root(&resolved, &profile.app, true)?;
         }
-    }
-    if existing.is_none() {
-        icon::for_shell(&engine.storage.data, &profile)?;
-    } else if profile.source != "default" {
-        icon::ensure(&engine.storage.data, &profile)?;
+        if existing.is_none() {
+            icon::for_shell(&engine.storage.data, &profile)?;
+        } else {
+            icon::ensure(&engine.storage.data, &profile)?;
+        }
     }
     if let Some(index) = config.profiles.iter().position(|p| p.id == profile.id) {
         config.profiles[index] = profile.clone();
@@ -125,7 +125,8 @@ pub fn save(
         config.profiles.push(profile.clone());
     }
     engine.storage.save(config)?;
-    if existing.is_some_and(|old| old.color != profile.color)
+    if profile.source != "default"
+        && existing.is_some_and(|old| old.color != profile.color)
         && let Err(error) = crate::platform::windows::shortcut::refresh_icons(
             &engine.storage.data,
             &engine.executable,

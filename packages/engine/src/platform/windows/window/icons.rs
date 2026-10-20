@@ -1,64 +1,16 @@
 use super::*;
 use crate::platform::windows::process;
 use windows_sys::Win32::{
-    Storage::Packaging::Appx::GetApplicationUserModelId,
     System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
     UI::WindowsAndMessaging::{
         SM_CXICON, SM_CXSMICON, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, WM_GETICON, WM_SETICON,
     },
 };
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetSystemWindowsDirectoryW(buffer: *mut u16, size: u32) -> u32;
-}
-
-struct SourceGroup {
+struct WindowGroup {
     id: String,
     name: String,
     launch: String,
-    keep_native_command: bool,
-}
-
-impl SourceGroup {
-    fn new(image: &Path, package_id: Option<&str>) -> Option<Self> {
-        let name = image.file_stem()?.to_str()?;
-        // These are the three desktop images accepted by the runtime classifier.
-        let name = crate::identity::source_brand(name)?;
-        if !image.is_absolute() {
-            return None;
-        }
-        let launch = if let Some(id) = package_id {
-            let mut dir = [0u16; 32768];
-            let length =
-                unsafe { GetSystemWindowsDirectoryW(dir.as_mut_ptr(), dir.len() as u32) } as usize;
-            if length == 0 || length >= dir.len() {
-                return None;
-            }
-            let explorer =
-                PathBuf::from(String::from_utf16(&dir[..length]).ok()?).join("explorer.exe");
-            format!(r#""{}" "shell:AppsFolder\{}""#, explorer.display(), id)
-        } else {
-            format!(r#""{}""#, image.display())
-        };
-        Some(Self {
-            id: crate::identity::source_taskbar_id(name),
-            name: name.to_owned(),
-            launch,
-            keep_native_command: package_id.is_none(),
-        })
-    }
-
-    fn for_process(process: &OwnedHandle) -> Option<Self> {
-        let image = unsafe { process::image_path(process.0) }?;
-        let mut id = [0u16; 256];
-        let mut len = id.len() as u32;
-        let package_id =
-            (unsafe { GetApplicationUserModelId(process.0, &mut len, id.as_mut_ptr()) } == 0)
-                .then(|| unsafe { string(id.as_ptr()) })
-                .filter(|id| !id.is_empty());
-        Self::new(Path::new(&image), package_id.as_deref())
-    }
 }
 
 fn verified_process(pid: u32, created: u64) -> Option<OwnedHandle> {
@@ -87,7 +39,7 @@ fn icon_message(hwnd: Handle, msg: u32, slot: usize, icon: usize) -> Result<usiz
                 &mut value,
             ) != 0
         },
-        "源实例窗口未响应图标请求。",
+        "实例窗口未响应图标请求。",
     )?;
     Ok(value)
 }
@@ -127,7 +79,7 @@ impl ChangedProperty {
 }
 
 #[derive(Default)]
-struct SourceWindow {
+struct IconWindow {
     owner: (u32, u64),
     // Original and supplied handles; originals remain owned by the app.
     icons: [Option<(usize, usize)>; 2],
@@ -138,13 +90,13 @@ struct SourceWindow {
     refresh: bool,
 }
 
-impl SourceWindow {
+impl IconWindow {
     fn apply(
         &mut self,
         hwnd: Handle,
         path: &Path,
         icons: &mut IconCache,
-        group: &SourceGroup,
+        group: &WindowGroup,
     ) -> Result<()> {
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
         for (slot, metric) in [SM_CXSMICON, SM_CXICON].into_iter().enumerate() {
@@ -161,9 +113,7 @@ impl SourceWindow {
             }
         }
         let store = unsafe { property_store(hwnd)? };
-        self.refresh |= self
-            .command
-            .set(&store, 2, &group.launch, group.keep_native_command)?;
+        self.refresh |= self.command.set(&store, 2, &group.launch, false)?;
         self.refresh |= self.resource.set(
             &store,
             3,
@@ -171,9 +121,7 @@ impl SourceWindow {
             false,
         )?;
         self.refresh |= self.name.set(&store, 4, &group.name, true)?;
-        // A pre-existing official pin keeps its old icon. Publishing a distinct
-        // group after the relaunch fields gives the running source its own full
-        // taskbar icon. SetValue applies immediately to this window property store.
+        // SetValue notifies the taskbar after the icon and relaunch fields are set.
         if !self.app_id.set(&store, 5, &group.id, false)? && self.refresh {
             unsafe {
                 set_app_id(&store, 5, &group.id)?;
@@ -207,13 +155,13 @@ impl SourceWindow {
 }
 
 #[derive(Default)]
-pub struct SourceIcons {
+pub(crate) struct WindowIcons {
     icons: IconCache,
-    windows: HashMap<usize, SourceWindow>,
-    groups: HashMap<(u32, u64), Option<SourceGroup>>,
+    windows: HashMap<usize, IconWindow>,
+    groups: HashMap<(u32, u64), WindowGroup>,
 }
 
-impl SourceIcons {
+impl WindowIcons {
     /// Externally started independent profiles get only their taskbar identity and icon.
     /// Relaunching their button must reopen the same registered profile.
     pub(crate) fn use_profile_group(
@@ -223,18 +171,17 @@ impl SourceIcons {
         profile: &Profile,
         manager: &Path,
     ) {
-        let group = SourceGroup {
+        let group = WindowGroup {
             id: crate::identity::taskbar_id(profile),
             launch: format!(r#""{}" --profile {}"#, manager.display(), profile.id),
             name: profile.name.clone(),
-            keep_native_command: false,
         };
-        self.groups.insert((pid, created), Some(group));
+        self.groups.insert((pid, created), group);
     }
 
-    /// Synchronize the icons of verified source processes (PID, creation ticks, ICO).
+    /// Synchronize the icons of verified independent processes (PID, creation ticks, ICO).
     /// An empty target list releases the windows previously managed by this monitor.
-    pub fn reconcile(&mut self, targets: &[(u32, u64, PathBuf)]) -> Result<()> {
+    pub(crate) fn reconcile(&mut self, targets: &[(u32, u64, PathBuf)]) -> Result<()> {
         let _com = Apartment::new()?;
         let mut visible = HashSet::new();
         let mut error = None;
@@ -245,7 +192,10 @@ impl SourceIcons {
         });
         for (pid, ticks, path) in targets {
             let owner = (*pid, *ticks);
-            let Some(process) = verified_process(*pid, *ticks) else {
+            let Some(group) = self.groups.get(&owner) else {
+                continue;
+            };
+            let Some(_process) = verified_process(*pid, *ticks) else {
                 continue;
             };
             for (window, _, _) in windows_for(Some(*pid)) {
@@ -255,18 +205,12 @@ impl SourceIcons {
                 visible.insert(window);
                 let state = self.windows.entry(window).or_default();
                 if state.owner != owner {
-                    *state = SourceWindow {
+                    *state = IconWindow {
                         owner,
                         ..Default::default()
                     };
                 }
-                let group = self
-                    .groups
-                    .entry(owner)
-                    .or_insert_with(|| SourceGroup::for_process(&process));
-                if let Some(group) = group
-                    && let Err(e) = state.apply(window as Handle, path, &mut self.icons, group)
-                {
+                if let Err(e) = state.apply(window as Handle, path, &mut self.icons, group) {
                     error.get_or_insert(e);
                 }
             }
@@ -285,7 +229,7 @@ impl SourceIcons {
     }
 }
 
-impl Drop for SourceIcons {
+impl Drop for WindowIcons {
     fn drop(&mut self) {
         let _ = self.reconcile(&[]);
         // A hung window might still hold one of our handles. Leave those specific
@@ -299,100 +243,34 @@ impl Drop for SourceIcons {
 }
 
 #[cfg(test)]
-#[test]
-fn relaunches_the_original_package_or_verified_desktop_executable() {
-    let image = Path::new(r"C:\Program Files\Vendor\chatgpt.exe");
-    let desktop = SourceGroup::new(image, None).unwrap();
-    assert_eq!(desktop.id, "MultiAWE.Source.ChatGPT");
-    assert_eq!(desktop.launch, r#""C:\Program Files\Vendor\chatgpt.exe""#);
-    let packaged = SourceGroup::new(image, Some("Fixture_cw5n1h2txyewy!App")).unwrap();
-    assert!(!packaged.keep_native_command);
-    assert!(
-        packaged
-            .launch
-            .ends_with(r#"\explorer.exe" "shell:AppsFolder\Fixture_cw5n1h2txyewy!App""#)
-    );
-    assert!(SourceGroup::new(Path::new("chatgpt.exe"), None).is_none());
-}
-
-#[cfg(test)]
-pub(super) fn test_source_window(hwnd: Handle, tool: Handle) {
+pub(super) fn test_independent_window(hwnd: Handle, tool: Handle) {
     let _com = Apartment::new().unwrap();
     let pid = std::process::id();
     let process = OwnedHandle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
     let created = unsafe { process::ticks(process.0) }.unwrap().0;
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/lobe/chatgpt-source.ico");
-    let targets = [(pid, created, path.clone())];
     let old = [0, 1].map(|slot| icon_message(hwnd, WM_GETICON, slot, 0).unwrap());
-    let resource = format!("{},0", path.display());
+    let temp = tempfile::tempdir().unwrap();
+    let mut profile: Profile = serde_json::from_value(serde_json::json!({
+        "id": "e9ac3ff7-e351-473b-aa56-11ffd220228a", "createdAt": "",
+        "name": "Work", "note": "", "app": "chatgpt", "source": "imported",
+        "color": "#bc2940", "root": "C:/Profiles/Work", "proxy": {"mode":"system","url":""}
+    }))
+    .unwrap();
+    let manager = Path::new(r"C:\MultiAWE\multi-awe.exe");
+    let mut state = WindowIcons::default();
+
     unsafe {
         let store = property_store(hwnd).unwrap();
         set_app_id(&store, 2, "native.exe --official").unwrap();
         set_app_id(&store, 3, "native.exe,0").unwrap();
         set_app_id(&store, 4, "Native display name").unwrap();
         set_app_id(&store, 5, "Native.App").unwrap();
-        let mut state = SourceIcons::default();
-        let seed = |state: &mut SourceIcons| {
-            state.groups.insert(
-                (pid, created),
-                SourceGroup::new(Path::new(r"C:\Vendor\ChatGPT.exe"), None),
-            );
-        };
-        state
-            .reconcile(&[(pid, created + 1, path.clone())])
-            .unwrap();
-        assert_eq!(get(&store, 3).unwrap(), "native.exe,0");
-        seed(&mut state);
-        state.reconcile(&targets).unwrap();
-        state.reconcile(&targets).unwrap();
-        assert_eq!(get(&store, 2).unwrap(), "native.exe --official");
-        assert_eq!(get(&store, 3).unwrap(), resource);
-        assert_eq!(get(&store, 4).unwrap(), "Native display name");
-        assert_eq!(get(&store, 5).unwrap(), "MultiAWE.Source.ChatGPT");
-        assert_eq!(title(pid).unwrap(), "Focus fixture");
-        assert_eq!(get(&property_store(tool).unwrap(), 3).unwrap(), "");
-        for (slot, original) in old.iter().enumerate() {
-            assert_ne!(icon_message(hwnd, WM_GETICON, slot, 0).unwrap(), *original);
-        }
-        state.reconcile(&[]).unwrap();
-        assert_eq!(get(&store, 3).unwrap(), "native.exe,0");
-        assert_eq!(get(&store, 5).unwrap(), "Native.App");
-        for (slot, original) in old.iter().enumerate() {
-            assert_eq!(icon_message(hwnd, WM_GETICON, slot, 0).unwrap(), *original);
-        }
-        // Keep app-side changes on release; restore an originally absent ID.
-        set_property(&store, 5, None).unwrap();
-        seed(&mut state);
-        state.reconcile(&targets).unwrap();
-        assert_eq!(get(&store, 5).unwrap(), "MultiAWE.Source.ChatGPT");
-        set_app_id(&store, 3, "native-update.ico,0").unwrap();
-        drop(state);
-        assert_eq!(get(&store, 3).unwrap(), "native-update.ico,0");
-        assert_eq!(get(&store, 5).unwrap(), "");
 
-        for id in 2..=5 {
-            set_property(&store, id, None).unwrap();
-        }
-        let mut state = SourceIcons::default();
-        seed(&mut state);
-        state.reconcile(&targets).unwrap();
-        assert_eq!(get(&store, 2).unwrap(), r#""C:\Vendor\ChatGPT.exe""#);
-        assert_eq!(get(&store, 4).unwrap(), "ChatGPT");
-        assert_eq!(get(&store, 5).unwrap(), "MultiAWE.Source.ChatGPT");
-        assert_eq!(get(&store, 3).unwrap(), resource);
-        state.reconcile(&[]).unwrap();
-        for id in 2..=5 {
-            assert_eq!(get(&store, id).unwrap(), "");
-        }
+        let path = crate::platform::windows::icon::ensure(temp.path(), &profile).unwrap();
+        state.use_profile_group(pid, created + 1, &profile, manager);
+        state.reconcile(&[(pid, created + 1, path)]).unwrap();
+        assert_eq!(get(&store, 3).unwrap(), "native.exe,0");
 
-        let temp = tempfile::tempdir().unwrap();
-        let mut profile: Profile = serde_json::from_value(serde_json::json!({
-            "id": "e9ac3ff7-e351-473b-aa56-11ffd220228a", "createdAt": "",
-            "name": "Work", "note": "", "app": "chatgpt", "source": "imported",
-            "color": "#bc2940", "root": "C:/Profiles/Work", "proxy": {"mode":"system","url":""}
-        }))
-        .unwrap();
-        let manager = Path::new(r"C:\MultiAWE\multi-awe.exe");
         for color in ["#bc2940", "#2940bc"] {
             profile.color = color.to_owned();
             let path = crate::platform::windows::icon::ensure(temp.path(), &profile).unwrap();
@@ -408,7 +286,21 @@ pub(super) fn test_source_window(hwnd: Handle, tool: Handle) {
                 format!(r#""{}" --profile {}"#, manager.display(), profile.id)
             );
         }
+        assert_eq!(title(pid).unwrap(), "Focus fixture");
+        assert_eq!(get(&property_store(tool).unwrap(), 3).unwrap(), "");
+        for (slot, original) in old.iter().enumerate() {
+            assert_ne!(icon_message(hwnd, WM_GETICON, slot, 0).unwrap(), *original);
+        }
+
+        // Preserve an application's update while releasing our window changes.
+        set_app_id(&store, 3, "native-update.ico,0").unwrap();
         state.reconcile(&[]).unwrap();
-        assert_eq!(get(&store, 5).unwrap(), "");
+        assert_eq!(get(&store, 2).unwrap(), "native.exe --official");
+        assert_eq!(get(&store, 3).unwrap(), "native-update.ico,0");
+        assert_eq!(get(&store, 4).unwrap(), "Native display name");
+        assert_eq!(get(&store, 5).unwrap(), "Native.App");
+        for (slot, original) in old.iter().enumerate() {
+            assert_eq!(icon_message(hwnd, WM_GETICON, slot, 0).unwrap(), *original);
+        }
     }
 }

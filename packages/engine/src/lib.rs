@@ -134,7 +134,7 @@ pub struct Engine {
     monitor: Mutex<
         Option<(
             std::thread::ThreadId,
-            platform::windows::window::SourceIcons,
+            platform::windows::window::WindowIcons,
         )>,
     >,
 }
@@ -209,28 +209,26 @@ impl Engine {
         *monitor = Some((worker.thread().id(), Default::default()));
     }
 
-    fn refresh_monitor(&self, icons: &mut platform::windows::window::SourceIcons) -> Result<()> {
-        let mut sources = Vec::new();
-        self.refresh_with_window_icons(Some(&mut sources))?;
+    fn refresh_monitor(&self, icons: &mut platform::windows::window::WindowIcons) -> Result<()> {
+        let mut windows = Vec::new();
+        self.refresh_with_window_icons(Some(&mut windows))?;
         // Window messages and potential timeouts must not hold the engine or
         // storage lock. Only the long-lived manager monitor owns these icons.
         let mut targets = Vec::new();
         let mut first_error = None;
-        for source in sources {
-            if !platform::windows::process::same_user(source.pid).unwrap_or(false) {
+        for window in windows {
+            if !platform::windows::process::same_user(window.pid).unwrap_or(false) {
                 continue;
             }
-            match platform::windows::icon::ensure(&self.storage.data, &source.profile) {
+            match platform::windows::icon::ensure(&self.storage.data, &window.profile) {
                 Ok(path) => {
-                    if source.profile.source != "default" {
-                        icons.use_profile_group(
-                            source.pid,
-                            source.creation_ticks,
-                            &source.profile,
-                            &self.executable,
-                        );
-                    }
-                    targets.push((source.pid, source.creation_ticks, path));
+                    icons.use_profile_group(
+                        window.pid,
+                        window.creation_ticks,
+                        &window.profile,
+                        &self.executable,
+                    );
+                    targets.push((window.pid, window.creation_ticks, path));
                 }
                 Err(error) => {
                     first_error.get_or_insert(error);
@@ -255,7 +253,7 @@ impl Engine {
 
     fn refresh_with_window_icons(
         &self,
-        sources: Option<&mut Vec<runtime::ObservedMain>>,
+        windows: Option<&mut Vec<runtime::ObservedMain>>,
     ) -> Result<Snapshot> {
         let _gate = self
             .gate
@@ -263,7 +261,7 @@ impl Engine {
             .map_err(|_| Error::new("引擎状态不可用。"))?;
         let _lock = self.storage.lock()?;
         let config = self.storage.read()?;
-        self.sample_with_window_icons(&config, sources)
+        self.sample_with_window_icons(&config, windows)
     }
     fn sample(&self, config: &Config) -> Result<Snapshot> {
         self.sample_with_window_icons(config, None)
@@ -271,7 +269,7 @@ impl Engine {
     fn sample_with_window_icons(
         &self,
         config: &Config,
-        sources: Option<&mut Vec<runtime::ObservedMain>>,
+        windows: Option<&mut Vec<runtime::ObservedMain>>,
     ) -> Result<Snapshot> {
         let previous = self
             .snapshot
@@ -285,7 +283,7 @@ impl Engine {
             previous.as_ref(),
             &self.io,
             &self.appearance,
-            sources,
+            windows,
         )?;
         *self.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(snapshot.clone());
         if let Some(listener) = self
@@ -496,7 +494,7 @@ impl Engine {
             Request::ApplyAppearance { id } => profiles::appearance(self, &config, id),
             Request::Shortcut { id, name, replace } => {
                 let profile = profiles::get(&config, id)?;
-                let icon = platform::windows::icon::for_shell(&self.storage.data, profile)?;
+                let icon = platform::windows::shortcut::profile_icon(&self.storage.data, profile)?;
                 let target = platform::windows::shortcut::desktop()?.join(format!("{name}.lnk"));
                 platform::windows::shortcut::create_for_profile(
                     &target,
