@@ -194,6 +194,14 @@ fn app_processes<'a>(snapshot: &'a Snapshot, id: &'a str) -> impl Iterator<Item 
         .iter()
         .filter(|p| p.profile_id.as_deref() == Some(id) && p.role != "helper")
 }
+pub(crate) fn require_stopped_for_export(engine: &Engine, config: &Config, id: &str) -> Result<()> {
+    let (snapshot, runtime) = state(engine, config, id)?;
+    require(
+        ["stopped", "error"].contains(&runtime.state.as_str())
+            && app_processes(&snapshot, id).next().is_none(),
+        "请先停止实例，再导出登录状态和实例资料。",
+    )
+}
 fn request_close(snapshot: &Snapshot, id: &str) -> bool {
     app_processes(snapshot, id)
         .filter(|p| p.role == "main" && alive(p.pid, &p.created_at))

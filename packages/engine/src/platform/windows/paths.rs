@@ -46,31 +46,35 @@ fn validate_local_path(path: &Path) -> Result<()> {
     // Check the raw spelling before Path::components can discard '.' segments and
     // before Win32 trims dots/spaces or interprets device names and alternate streams.
     for part in text.split('\\').skip(1).filter(|part| !part.is_empty()) {
-        let stem = part
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end()
-            .to_uppercase();
-        let device = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
-            || ["COM", "LPT"].iter().any(|prefix| {
-                stem.strip_prefix(prefix).is_some_and(|number| {
-                    matches!(
-                        number,
-                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                    )
-                })
-            });
         require(
-            !part.ends_with(['.', ' '])
-                && !part
-                    .chars()
-                    .any(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
-                && !device,
+            valid_child_name(part),
             "资料位置不能含相对路径段、末尾点或空格、设备名或特殊字符。",
         )?;
     }
     Ok(())
+}
+pub(crate) fn valid_child_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_uppercase();
+    let device = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|number| {
+                matches!(
+                    number,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        });
+    !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '/' | '\\')
+        })
+        && !device
 }
 pub fn overlap(a: &Path, b: &Path) -> bool {
     let a = a

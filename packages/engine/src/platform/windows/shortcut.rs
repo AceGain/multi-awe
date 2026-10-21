@@ -183,7 +183,7 @@ pub fn choose_migration_file(save: bool) -> Result<Option<String>> {
             name: *const u16,
             pattern: *const u16,
         }
-        let name = wide("MultiAWE 登录迁移包");
+        let name = wide("MultiAWE 实例迁移包");
         let pattern = wide("*.mawemig");
         let filter = Filter {
             name: name.as_ptr(),
@@ -200,14 +200,14 @@ pub fn choose_migration_file(save: bool) -> Result<Option<String>> {
         set_text(
             17,
             if save {
-                "导出登录状态（请选择新文件名）"
+                "导出实例（请选择新文件名）"
             } else {
-                "选择登录迁移包"
+                "选择实例迁移包"
             },
         )?;
         set_text(22, "mawemig")?;
         if save {
-            set_text(15, "ChatGPT-login.mawemig")?;
+            set_text(15, "ChatGPT-instance.mawemig")?;
         }
         let show: unsafe extern "system" fn(*mut *mut usize, Handle) -> i32 = dialog.method(3);
         let result = show(dialog.0, std::ptr::null_mut());

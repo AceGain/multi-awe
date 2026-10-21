@@ -28,7 +28,7 @@ import { Field, FieldLabel, FieldGroup } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@/components/ui/empty'
 import ProfileEditor from '@/components/ProfileEditor.vue'
-import LoginMigrationDialog from '@/components/LoginMigrationDialog.vue'
+import InstanceExportDialog from '@/components/InstanceExportDialog.vue'
 import InstanceActions from '@/components/InstanceActions.vue'
 import ProcessTable from '@/components/ProcessTable.vue'
 import IoSamplingStatus from '@/components/IoSamplingStatus.vue'
@@ -46,7 +46,7 @@ const processes = computed(
 const metrics = computed(() => manager.metrics(profile.value?.id))
 const logs = computed(() => manager.logs.filter((log) => log.profileId === profile.value?.id))
 const editing = ref(false)
-const exportingLogin = ref(false)
+const exporting = ref(false)
 const removing = ref(false)
 const shortcut = ref(false)
 const shortcutName = ref('')
@@ -180,8 +180,8 @@ async function remove() {
             <LinkIcon data-icon="inline-start" />
             桌面快捷方式
           </Button>
-          <Button v-if="profile.app === 'chatgpt' && profile.source !== 'default'" variant="outline" size="sm" @click="exportingLogin = true">
-            <DownloadIcon data-icon="inline-start" />导出登录状态
+          <Button v-if="profile.app === 'chatgpt' && profile.source !== 'default'" variant="outline" size="sm" @click="exporting = true">
+            <DownloadIcon data-icon="inline-start" />导出实例
           </Button>
           <Button
             variant="ghost"
@@ -246,7 +246,7 @@ async function remove() {
       </div>
     </section>
     <ProfileEditor v-if="editing" :key="profile.id" :profile="profile" @close="editing = false" />
-    <LoginMigrationDialog v-if="exportingLogin" :key="profile.id" :profile="profile" @close="exportingLogin = false" />
+    <InstanceExportDialog v-if="exporting" :key="profile.id" :profile="profile" @close="exporting = false" />
     <AlertDialog :open="removing" @update:open="(value) => (removing = value)">
       <AlertDialogContent>
         <AlertDialogHeader>
