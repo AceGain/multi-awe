@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { BoxesIcon, ChevronRightIcon, SearchIcon, SettingsIcon } from '@lucide/vue'
+import { BoxesIcon, SearchIcon, SettingsIcon } from '@lucide/vue'
 import InstanceStatus from '@/components/InstanceStatus.vue'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   CommandDialog,
   CommandEmpty,
@@ -18,7 +17,6 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuBadge,
@@ -34,11 +32,8 @@ import { useManagerStore } from '@/stores/manager'
 const route = useRoute()
 const router = useRouter()
 const manager = useManagerStore()
-const { isMobile, state, setOpenMobile } = useSidebar()
+const { setOpenMobile } = useSidebar()
 const commandOpen = ref(false)
-const groupOpen = ref<Record<string, boolean>>({})
-const isIconSidebar = computed(() => !isMobile.value && state.value === 'collapsed')
-// Keep empty application groups out of navigation.
 const profileGroups = computed(() =>
   [{ id: 'chatgpt', label: 'ChatGPT' }, { id: 'opencode', label: 'OpenCode' }]
     .map((group) => ({ ...group, profiles: manager.profiles.filter((p) => p.app === group.id) })).filter(
@@ -134,53 +129,29 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
-      <Collapsible
-        v-for="group in profileGroups"
-        :key="group.id"
-        :title="group.label"
-        class="group/collapsible shrink-0"
-        :open="isIconSidebar || groupOpen[group.id] !== false"
-        :disabled="isIconSidebar"
-        @update:open="groupOpen[group.id] = $event"
-      >
-        <SidebarGroup>
-          <SidebarGroupLabel
-            as-child
-            class="group/label text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          >
-            <CollapsibleTrigger class="w-full" :tabindex="isIconSidebar ? -1 : 0">
-              <span>{{ group.label }}</span>
-              <ChevronRightIcon
-                class="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90"
-              />
-            </CollapsibleTrigger>
-          </SidebarGroupLabel>
-          <CollapsibleContent>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                <SidebarMenuItem v-for="profile in group.profiles" :key="profile.id">
-                  <SidebarMenuButton
-                    as-child
-                    :is-active="route.params.id === profile.id"
-                    :tooltip="profile.name"
-                  >
-                    <RouterLink :to="`/instances/${profile.id}`" @click="navigate">
-                      <ProfileIcon :app="profile.app"
-                        size="sm"
-                        :color="profile.source === 'default' ? undefined : profile.color"
-                      />
-                      <span class="pr-12">{{ profile.name }}</span>
-                    </RouterLink>
-                  </SidebarMenuButton>
-                  <SidebarMenuBadge
-                    ><InstanceStatus :profile-id="profile.id" /></SidebarMenuBadge
-                  >
-                </SidebarMenuItem>
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </CollapsibleContent>
-        </SidebarGroup>
-      </Collapsible>
+      <SidebarGroup v-else-if="manager.profiles.length" class="pt-0">
+        <SidebarGroupContent>
+          <SidebarMenu aria-label="实例列表">
+            <SidebarMenuItem v-for="profile in manager.profiles" :key="profile.id">
+              <SidebarMenuButton
+                as-child
+                :is-active="route.params.id === profile.id"
+                :tooltip="profile.name"
+              >
+                <RouterLink :to="`/instances/${profile.id}`" @click="navigate">
+                  <ProfileIcon
+                    :app="profile.app"
+                    size="sm"
+                    :color="profile.source === 'default' ? undefined : profile.color"
+                  />
+                  <span class="pr-12">{{ profile.name }}</span>
+                </RouterLink>
+              </SidebarMenuButton>
+              <SidebarMenuBadge><InstanceStatus :profile-id="profile.id" /></SidebarMenuBadge>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
     </SidebarContent>
     <SidebarFooter>
       <SidebarMenu>

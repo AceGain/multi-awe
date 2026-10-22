@@ -46,6 +46,8 @@ pub enum Request {
     },
     #[serde(rename = "removeProfile")]
     RemoveProfile { id: String },
+    #[serde(rename = "reorderProfiles")]
+    ReorderProfiles { ids: Vec<String> },
     #[serde(rename = "saveSettings")]
     SaveSettings { settings: Settings },
     #[serde(rename = "start")]
@@ -207,6 +209,7 @@ impl Engine {
                 | Request::Snapshot
                 | Request::ChooseDirectory
                 | Request::ChooseMigrationFile { .. }
+                | Request::ReorderProfiles { .. }
                 | Request::CheckProxy { .. }
         ) {
             let action = serde_json::to_value(&request).unwrap_or_default();
@@ -321,6 +324,13 @@ impl Engine {
                     "请先停止实例，再移除管理记录。",
                 )?;
                 config.profiles.retain(|p| p.id != *id);
+                self.storage.save(&mut config)?;
+                Ok(json!(config))
+            }
+            Request::ReorderProfiles { ids } => {
+                if !profiles::reorder(&mut config, ids)? {
+                    return Ok(json!(config));
+                }
                 self.storage.save(&mut config)?;
                 Ok(json!(config))
             }

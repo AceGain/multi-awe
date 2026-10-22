@@ -30,7 +30,7 @@ const listeners: UnlistenFn[] = []
 let ready = false
 const queued: string[][] = []
 watch(
-  () => JSON.stringify(manager.profiles.map(({ id, name, color, app }) => [
+  () => JSON.stringify(manager.config?.profiles.map(({ id, name, color, app }) => [
     id, name, color, app, manager.runtime(id)?.mainPid != null,
   ])),
   () => {
