@@ -18,6 +18,18 @@ pub(crate) struct AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    {
+        use multi_awe_engine::{identity::APP_IDENTIFIER, platform::windows::ffi::wide};
+        use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+        // Instance links can also target this executable under their own IDs.
+        let id = wide(APP_IDENTIFIER);
+        let result = unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+        if result < 0 {
+            log::warn!("Could not set the manager's taskbar identity: {result:#x}");
+        }
+    }
     tauri::Builder::default()
         .manage(assistant::AssistantServer::default())
         .on_menu_event(tray::on_menu_event)
