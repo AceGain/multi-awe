@@ -44,6 +44,7 @@ pub fn run() {
             commands::exit_manager,
             commands::set_monitor_visible,
             assistant::assistant_endpoint,
+            assistant::assistant_provider_request,
             assistant::assistant_workspace_settings,
             assistant::assistant_workspace_save,
             assistant_state::assistant_conversation_load,

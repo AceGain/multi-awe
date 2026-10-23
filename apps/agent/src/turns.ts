@@ -606,7 +606,7 @@ async function executeTurn(record: Conversation, turn: Turn, run: TurnStream, in
           const output: ToolOutput = call?.receipt?.status === 'cancelled' ? { ...call.receipt, approval: entry.approval } : {
             status: cancelled ? 'cancelled' : failed ? 'error' : 'ok',
             message: cancelled ? entry.approval?.reason ?? '本机操作已取消。' : exit?.timedOut ? '命令执行超时。'
-              : exit ? '命令退出码 ' + exit.exitCode : missingSearchKey ? '请在「设置 → AI 供应商」填写 Tavily 搜索 API 密钥。'
+              : exit ? '命令退出码 ' + exit.exitCode : missingSearchKey ? '请在「设置 → 助手 → 网页搜索」填写 Tavily API 密钥。'
               : failed ? '工具执行失败。' : '工具已完成。',
             data: event.result, approval: entry.approval,
           }

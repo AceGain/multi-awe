@@ -17,8 +17,6 @@ type Props = {
   apiKey: string
   modelId: string
   defaultAddress?: string
-  previousConnection: boolean
-  autoFetch: boolean
   disabled: boolean
   error?: string
   onChange: (model: string) => void
@@ -37,8 +35,7 @@ function catalogInputError(provider: string, baseUrl?: string, defaultAddress?: 
   } catch { return t('model.endpointInvalid') }
 }
 
-export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, modelId, defaultAddress,
-  previousConnection, autoFetch, disabled, error, onChange }: Props) {
+export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, modelId, defaultAddress, disabled, error, onChange }: Props) {
   const t = useTranslate()
   const assistant = useAssistantStore()
   const id = useId()
@@ -48,9 +45,7 @@ export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, m
   const [choosing, setChoosing] = useState(false)
   const [manual, setManual] = useState(false)
   const request = useRef<AbortController | null>(null)
-  const openOnSuccess = useRef(false)
   const profileId = assistant.savedProfile?.id
-  const configured = assistant.model?.configured
   const inputError = catalogInputError(provider, baseUrl, defaultAddress)
   const label = models.find(item => item.id === modelId)?.label ?? modelId
   const source = useMemo(() => createCommandSource(models.map(entry => ({ ...entry, label: entry.label ?? entry.id })),
@@ -65,21 +60,15 @@ export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, m
     return () => {
       request.current?.abort()
       request.current = null
-      openOnSuccess.current = false
     }
   }, [provider, baseUrl, api, apiKey, profileId])
 
-  async function fetchModels(open: boolean) {
-    if (disabled) return
-    if (request.current) {
-      if (open) openOnSuccess.current = true
-      return
-    }
+  async function fetchModels() {
+    if (disabled || request.current) return
     function fail(message: string) {
       setCatalogError(message)
-      if (openOnSuccess.current) notify.error(t('model.listFailedTitle'), { description: message })
+      notify.error(t('model.listFailedTitle'), { description: message })
     }
-    openOnSuccess.current = open
     if (inputError) { fail(inputError); return }
     const controller = new AbortController()
     request.current = controller
@@ -90,7 +79,7 @@ export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, m
       if (controller.signal.aborted) return
       setModels(result)
       if (!result.length) fail(t('model.noReturnedModels'))
-      else if (openOnSuccess.current) { setManual(false); setChoosing(true) }
+      else { setManual(false); setChoosing(true) }
     } catch (cause) {
       if (controller.signal.aborted) return
       setModels([])
@@ -98,18 +87,10 @@ export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, m
     } finally {
       if (request.current === controller) {
         request.current = null
-        openOnSuccess.current = false
         setLoading(false)
       }
     }
   }
-
-  useEffect(() => {
-    if (!autoFetch || disabled || inputError || loading || models.length || catalogError ||
-      !(previousConnection || baseUrl || apiKey || configured)) return
-    const timer = setTimeout(() => { void fetchModels(false) }, 150)
-    return () => clearTimeout(timer)
-  }, [autoFetch, disabled, inputError, loading, models.length, catalogError, previousConnection, configured, provider, baseUrl, apiKey, api, profileId])
 
   const modelInput = (
     <TextInput id={id} label={t('assistant.defaultModel')} isLabelHidden value={modelId} {...{ maxLength: 240 }}
@@ -128,7 +109,7 @@ export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, m
           {!!models.length && <Button variant="ghost" label={manual ? t('model.useList') : t('model.manualInput')} isDisabled={disabled} onClick={() => setManual(!manual)} />}
           <Button label={loading ? t('model.fetching') : models.length ? t('model.refresh') : t('model.fetch')} aria-busy={loading}
             icon={loading ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-            isDisabled={disabled} onClick={() => fetchModels(true)} />
+            isDisabled={disabled} onClick={fetchModels} />
         </div>
       </Field>
       {catalogError ? <p className="mt-1 text-sm text-muted-foreground" role="status">{catalogError}</p> : models.length ?

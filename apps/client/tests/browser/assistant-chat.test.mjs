@@ -54,7 +54,7 @@ function installAssistant({ approval, failConnection, actionForm } = {}) {
       if (cmd === 'assistant_conversation_load') return { revision: 0, snapshot: JSON.stringify(session) }
       if (cmd === 'assistant_conversation_save') return args.revision + 1
       if (cmd === 'assistant_profiles_list') return { profiles: [], activeProfileId: null }
-      if (cmd === 'assistant_tavily_key') return null
+      if (cmd === 'assistant_tavily_key') return { key: null, configured: false }
       return invoke(cmd, args)
     }
     return internals

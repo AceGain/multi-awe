@@ -1,6 +1,6 @@
 // Adapted from the Astryx settings-dialog template, © Meta Platforms, Inc. and affiliates.
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Bot, ChevronRight, Clock, Folder, FolderOpen, Globe, Languages, Monitor, Network, Paintbrush, PanelTopClose, Search } from 'lucide-react'
+import { Bot, ChevronRight, Clock, Folder, FolderOpen, Globe, Languages, Monitor, Network, Paintbrush, PanelTopClose, Plug, Search } from 'lucide-react'
 import { Icon } from '@astryxdesign/core/Icon'
 import { ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
@@ -20,7 +20,8 @@ const settings = [
   { id: 'environment', panel: 'general', label: 'settings.environment', icon: Monitor, description: 'settings.searchEnvironment' },
   { id: 'maintenance', panel: 'maintenance', label: 'settings.maintenance', icon: Clock, description: 'settings.searchMaintenance' },
   { id: 'workspace', panel: 'agent', label: 'settings.workspace', icon: Folder, description: 'settings.searchWorkspace' },
-  { id: 'provider', panel: 'agent', label: 'settings.providers', icon: Bot, description: 'settings.searchProviders' },
+  { id: 'provider', panel: 'agent', label: 'settings.provider', icon: Plug, description: 'settings.searchProvider' },
+  { id: 'model', panel: 'agent', label: 'settings.model', icon: Bot, description: 'settings.searchModel' },
   { id: 'web', panel: 'agent', label: 'settings.webSearch', icon: Globe, description: 'settings.searchWeb' },
 ] satisfies { id: string; panel: SettingsSection; label: MessageKey; icon: typeof Search; description: MessageKey }[]
 

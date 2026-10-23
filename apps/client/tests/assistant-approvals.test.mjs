@@ -25,7 +25,7 @@ async function invoke(command, { request, secret, legacySnapshot, snapshot, revi
   }
   if (command === 'assistant_tavily_key') {
     if (secret !== undefined) tavilySecret = secret || null
-    return tavilySecret
+    return { key: tavilySecret, configured: !!tavilySecret }
   }
   if (command === 'assistant_endpoint') return { url: 'http://127.0.0.1:11223', token: 'test-only' }
   assert.equal(command, 'engine_request')
