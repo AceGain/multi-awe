@@ -351,19 +351,26 @@ fn app_processes<'a>(snapshot: &'a Snapshot, id: &'a str) -> impl Iterator<Item 
         .iter()
         .filter(|p| p.profile_id.as_deref() == Some(id) && p.role != "helper")
 }
-pub(crate) fn require_stopped_for_export(engine: &Engine, config: &Config, id: &str) -> Result<()> {
+pub(crate) fn require_stopped_for_migration(
+    engine: &Engine,
+    config: &Config,
+    id: &str,
+    running_error: Error,
+) -> Result<()> {
     let profile = get(config, id)?;
     let (snapshot, runtime) = state(engine, config, id)?;
     let unclassified_source_running = profile.source == "default"
         && snapshot.processes.iter().any(|process| {
             process.profile_id.is_none() && process.name.eq_ignore_ascii_case("ChatGPT.exe")
         });
-    require(
-        ["stopped", "error"].contains(&runtime.state.as_str())
-            && app_processes(&snapshot, id).next().is_none()
-            && !unclassified_source_running,
-        "请先停止实例，再导出登录状态和实例资料。",
-    )
+    if ["stopped", "error"].contains(&runtime.state.as_str())
+        && app_processes(&snapshot, id).next().is_none()
+        && !unclassified_source_running
+    {
+        Ok(())
+    } else {
+        Err(running_error)
+    }
 }
 fn request_close(snapshot: &Snapshot, id: &str) -> bool {
     app_processes(snapshot, id)

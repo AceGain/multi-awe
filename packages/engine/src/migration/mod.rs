@@ -1,6 +1,7 @@
 //! Password-protected instance migration, including legacy MAWEB01 login snapshots.
 mod archive;
 mod encrypted;
+mod update;
 mod windows;
 use crate::{
     Engine,
@@ -18,6 +19,7 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
+pub(crate) use update::update_login;
 use zeroize::Zeroizing;
 
 const MAGIC: &[u8] = b"MAWEB01\n";
@@ -30,6 +32,8 @@ const MAX_AUTH_SIZE: usize = 1024 * 1024;
 const AGE_HEADER: &[u8] = b"age-encryption.org/v1\n";
 const LOGIN_CONFIG: &[u8] = b"cli_auth_credentials_store = \"keyring\"\n";
 const FILE_LOGIN_CONFIG: &[u8] = b"cli_auth_credentials_store = \"file\"\n";
+const FILE_AUTH: &str = "auth.json";
+const KEYRING_AUTH: &str = "secrets/codex_auth.age";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -410,6 +414,62 @@ fn validate_file_auth(auth: &[u8]) -> Result<()> {
     )
 }
 
+fn read_login_config(home: &ExportDirectory) -> Result<Zeroizing<Vec<u8>>> {
+    let relative = Path::new("config.toml");
+    let mut bytes = Zeroizing::new(Vec::new());
+    match fs::symlink_metadata(home.path.join(relative)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(bytes),
+        Err(error) => return Err(error.into()),
+        Ok(_) => (),
+    }
+    home.open(relative)?
+        .take((MAX_SIZE + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    require(bytes.len() <= MAX_SIZE, "实例登录配置超过大小限制。")?;
+    Ok(bytes)
+}
+
+fn read_login(
+    home: &ExportDirectory,
+    file_login: bool,
+    scope: ExportScope,
+    exported: &str,
+) -> Result<(StoredLogin, Option<[u32; 2]>)> {
+    if file_login {
+        let relative = Path::new(FILE_AUTH);
+        require(
+            home.path.join(relative).try_exists()?,
+            "未找到登录文件，请先登录此实例。",
+        )?;
+        let mut auth = Zeroizing::new(Vec::new());
+        home.open(relative)?
+            .take((MAX_AUTH_SIZE + 1) as u64)
+            .read_to_end(&mut auth)?;
+        validate_file_auth(&auth)?;
+        return Ok((StoredLogin::File(auth, scope), None));
+    }
+    let home_name = home.canonical.to_string_lossy();
+    let target = target_from_canonical(&home_name);
+    let secret = windows::read(&target)?.ok_or_else(|| {
+        Error::new("未找到对应的加密登录密钥。请确认该实例已登录且使用兼容版本。")
+    })?;
+    let age = read_small(home.open(Path::new(KEYRING_AUTH))?)?;
+    require(
+        age.len() <= MAX_AGE_SIZE && age.starts_with(AGE_HEADER),
+        "实例登录文件格式不受支持。",
+    )?;
+    Ok((
+        StoredLogin::Keyring(Payload {
+            home: home_name.into_owned(),
+            target,
+            exported: exported.to_owned(),
+            blob: secret.blob,
+            age,
+        }),
+        Some(secret.written),
+    ))
+}
+
 pub fn export(
     profile: &Profile,
     file: &Path,
@@ -482,21 +542,7 @@ fn export_from(
         )?;
     }
 
-    let config_path = Path::new("config.toml");
-    let read_config = || -> Result<Zeroizing<Vec<u8>>> {
-        let mut bytes = Zeroizing::new(Vec::new());
-        match fs::symlink_metadata(home.path.join(config_path)) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(bytes),
-            Err(error) => return Err(error.into()),
-            Ok(_) => (),
-        }
-        home.open(config_path)?
-            .take((MAX_SIZE + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        require(bytes.len() <= MAX_SIZE, "实例登录配置超过大小限制。")?;
-        Ok(bytes)
-    };
-    let config_bytes = read_config()?;
+    let config_bytes = read_login_config(&home)?;
     let config = parse_auth_config(&config_bytes)?;
     let file_login = config
         .cli_auth_credentials_store
@@ -504,42 +550,7 @@ fn export_from(
         .is_none_or(|mode| mode == "file");
     validate_login_config(&config, file_login)?;
     let exported = now();
-    let home_name = home.canonical.to_string_lossy();
-    let target = target_from_canonical(&home_name);
-    let read_login = || -> Result<(StoredLogin, Option<[u32; 2]>)> {
-        if file_login {
-            let relative = Path::new("auth.json");
-            require(
-                home.path.join(relative).try_exists()?,
-                "未找到登录文件，请先登录此实例。",
-            )?;
-            let mut auth = Zeroizing::new(Vec::new());
-            home.open(relative)?
-                .take((MAX_AUTH_SIZE + 1) as u64)
-                .read_to_end(&mut auth)?;
-            validate_file_auth(&auth)?;
-            return Ok((StoredLogin::File(auth, scope), None));
-        }
-        let secret = windows::read(&target)?.ok_or_else(|| {
-            Error::new("未找到对应的加密登录密钥。请确认该实例已登录且使用兼容版本。")
-        })?;
-        let age = read_small(home.open(Path::new("secrets/codex_auth.age"))?)?;
-        require(
-            age.len() <= MAX_AGE_SIZE && age.starts_with(AGE_HEADER),
-            "实例登录文件格式不受支持。",
-        )?;
-        Ok((
-            StoredLogin::Keyring(Payload {
-                home: home_name.to_string(),
-                target: target.clone(),
-                exported: exported.clone(),
-                blob: secret.blob,
-                age,
-            }),
-            Some(secret.written),
-        ))
-    };
-    let (login, credential_written) = read_login()?;
+    let (login, credential_written) = read_login(&home, file_login, scope, &exported)?;
     password.bytes()?;
     let mut output = windows::create_package(file)?;
     let result = (|| -> Result<()> {
@@ -570,11 +581,11 @@ fn export_from(
                 encrypted.finish()?;
             }
         }
-        let (current_login, current_written) = read_login()?;
+        let (current_login, current_written) = read_login(&home, file_login, scope, &exported)?;
         require(
             current_written == credential_written
                 && current_login == login
-                && read_config()? == config_bytes,
+                && read_login_config(&home)? == config_bytes,
             "导出期间登录资料发生变化，请重试。",
         )?;
         output.sync_all()?;
@@ -592,14 +603,17 @@ fn export_from(
     Ok(serde_json::json!({"path":file,"message":message}))
 }
 
-pub fn import(
-    engine: &Engine,
-    config: &mut Config,
+type InstanceArchive = (
+    encrypted::Reader<File>,
+    archive::Metadata,
+    Zeroizing<Vec<u8>>,
+);
+
+fn read_package(
     file: &Path,
-    destination: &ImportDestination,
     password: &Password,
     scope: ImportScope,
-) -> Result<serde_json::Value> {
+) -> Result<(StoredLogin, Option<InstanceArchive>)> {
     // Deny concurrent writers while authenticating and replaying the same package handle.
     let mut file = OpenOptions::new()
         .read(true)
@@ -608,7 +622,7 @@ pub fn import(
         .map_err(|error| Error::new(format!("无法打开迁移包 {}：{error}", file.display())))?;
     let mut magic = [0; 8];
     file.read_exact(&mut magic)?;
-    let (login, instance) = if magic == encrypted::MAGIC {
+    if magic == encrypted::MAGIC {
         let mut encrypted = encrypted::Reader::new(file, password)?;
         let header = archive::read_header(&mut encrypted)?;
         // Verify every block before creating the destination or touching the credential store.
@@ -628,15 +642,26 @@ pub fn import(
             )?;
             encrypted.rewind()?;
             archive::read_header(&mut encrypted)?;
-            (login, Some((encrypted, metadata, config)))
+            Ok((login, Some((encrypted, metadata, config))))
         } else {
-            (login, None)
+            Ok((login, None))
         }
     } else {
         let mut package = magic.to_vec();
         read_limited(file, &mut package)?;
-        (StoredLogin::Keyring(open(&package, password)?), None)
-    };
+        Ok((StoredLogin::Keyring(open(&package, password)?), None))
+    }
+}
+
+pub fn import(
+    engine: &Engine,
+    config: &mut Config,
+    file: &Path,
+    destination: &ImportDestination,
+    password: &Password,
+    scope: ImportScope,
+) -> Result<serde_json::Value> {
+    let (login, instance) = read_package(file, password, scope)?;
     let id = uuid::Uuid::new_v4().to_string();
     let (note, color) = instance
         .as_ref()

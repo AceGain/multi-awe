@@ -7,13 +7,14 @@ import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Icon } from '@astryxdesign/core/Icon'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { Download, FolderOpen, Link, Pencil, RefreshCw, ShieldCheck, Trash } from 'lucide-react'
+import { Download, FolderOpen, KeyRound, Link, Pencil, RefreshCw, ShieldCheck, Trash } from 'lucide-react'
 import {
   appLabels, formatBytes, formatUptime,
   type IoSampling, type LogEntry, type ProcessInfo, type Profile, type ProfileRuntime,
 } from '@multi-awe/shared'
 import InstanceProcessTable, { samplingHint } from '@/components/InstanceProcessTable'
 import InstanceExportDialog, { type ExportScope } from '@/components/InstanceExportDialog'
+import InstanceLoginUpdateDialog from '@/components/InstanceLoginUpdateDialog'
 import { notify } from '@/services/notifications'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useTranslate } from '@/i18n'
@@ -27,8 +28,10 @@ export type DetailProps = {
   processes: ProcessInfo[]
   logs: LogEntry[]
   canRemove: boolean
+  canUpdateLogin: boolean
   openEditor: () => void
   onExported: (scope: ExportScope) => void
+  onLoginUpdated: () => void
   openFolder: (id: string) => void
   createShortcut: (id: string, name: string, replace: boolean) => Promise<{ kind: 'created' } | { kind: 'exists' | 'error'; message: string }>
   remove: (id: string) => Promise<void>
@@ -116,7 +119,7 @@ function SamplingStatus({ sampling, retry }: { sampling?: IoSampling; retry: () 
 export default function InstanceDetailPage(props: DetailProps) {
   const t = useTranslate()
   const { locale } = usePreferencesStore()
-  const [dialog, setDialog] = useState<'shortcut' | 'remove' | 'export' | null>(null)
+  const [dialog, setDialog] = useState<'shortcut' | 'remove' | 'export' | 'updateLogin' | null>(null)
   const [shortcutBusy, setShortcutBusy] = useState(false)
   const { profile, runtime, sampledAt, metrics, sampling, processes, logs } = props
   if (!profile) return (
@@ -155,7 +158,12 @@ export default function InstanceDetailPage(props: DetailProps) {
             <Button size="sm" label={t('sidebar.edit')} icon={<Pencil size={16} />} onClick={props.openEditor} />
             <Button size="sm" label={t('instances.openData')} icon={<FolderOpen size={16} />} onClick={() => props.openFolder(profile.id)} />
             <Button size="sm" label={t('instances.desktopShortcut')} icon={<Link size={16} />} onClick={() => setDialog('shortcut')} />
-            {profile.app === 'chatgpt' && <Button size="sm" label={t('instances.export')} icon={<Download size={16} />} onClick={() => setDialog('export')} />}
+            {profile.app === 'chatgpt' && <>
+              <Button size="sm" label={t('instances.export')} icon={<Download size={16} />} onClick={() => setDialog('export')} />
+              <Button size="sm" label={t('migration.updateLogin')} icon={<KeyRound size={16} />}
+                isDisabled={!props.canUpdateLogin} tooltip={!props.canUpdateLogin ? t('migration.stopToUpdateLogin') : undefined}
+                onClick={() => setDialog('updateLogin')} />
+            </>}
             <Button size="sm" variant="ghost" label={t('instances.removeManagement')} icon={<Trash size={16} />} isDisabled={!props.canRemove} onClick={() => setDialog('remove')} />
           </div>
           <p className="text-xs text-(--color-text-secondary)">{t('instances.removeHint')}</p>
@@ -191,6 +199,8 @@ export default function InstanceDetailPage(props: DetailProps) {
       {dialog === 'shortcut' && <ShortcutDialog profile={profile} createShortcut={props.createShortcut}
         busy={shortcutBusy} onBusyChange={setShortcutBusy} close={() => setDialog(null)} />}
       {dialog === 'export' && <InstanceExportDialog profile={profile} onExported={props.onExported} close={() => setDialog(null)} />}
+      {dialog === 'updateLogin' && <InstanceLoginUpdateDialog profile={profile} canUpdate={props.canUpdateLogin}
+        onUpdated={props.onLoginUpdated} close={() => setDialog(null)} />}
       <AlertDialog isOpen={dialog === 'remove'} onOpenChange={open => { if (!open) setDialog(null) }}
         title={t('instances.removeConfirmation', { name: profile.name })} description={t('instances.removeHelp')}
         cancelLabel={t('common.cancel')} actionLabel={t('instances.remove')} onAction={() => { setDialog(null); if (props.canRemove) void props.remove(profile.id) }} />

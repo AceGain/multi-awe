@@ -15,8 +15,11 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
+const CRED_PERSIST_SESSION: u32 = 1;
+const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
+
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Credential {
     flags: u32,
     kind: u32,
@@ -88,7 +91,37 @@ pub(super) struct Secret {
     pub blob: Zeroizing<Vec<u8>>,
     pub written: [u32; 2],
 }
-pub(super) fn read(target: &str) -> Result<Option<Secret>> {
+
+struct CredentialGuard(*mut Credential);
+
+impl Drop for CredentialGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let value = &mut *self.0;
+            if !value.blob.is_null() && value.size <= 2560 {
+                std::slice::from_raw_parts_mut(value.blob, value.size as usize).zeroize();
+            }
+            CredFree(self.0.cast());
+        }
+    }
+}
+
+impl CredentialGuard {
+    fn value(&self) -> &Credential {
+        unsafe { &*self.0 }
+    }
+
+    fn blob(&self) -> Result<&[u8]> {
+        let value = self.value();
+        require(
+            !value.blob.is_null() && (1..=2560).contains(&value.size),
+            "实例凭据格式不受支持。",
+        )?;
+        Ok(unsafe { std::slice::from_raw_parts(value.blob, value.size as usize) })
+    }
+}
+
+fn credential(target: &str) -> Result<Option<CredentialGuard>> {
     unsafe {
         let mut native = ptr::null_mut();
         if CredReadW(wide(target).as_ptr(), 1, 0, &mut native) == 0 {
@@ -97,33 +130,54 @@ pub(super) fn read(target: &str) -> Result<Option<Secret>> {
             }
             return Err(failed("无法读取实例凭据"));
         }
-        struct Guard(*mut Credential);
-        impl Drop for Guard {
-            fn drop(&mut self) {
-                unsafe {
-                    let value = &mut *self.0;
-                    if !value.blob.is_null() && value.size <= 2560 {
-                        std::slice::from_raw_parts_mut(value.blob, value.size as usize).zeroize();
-                    }
-                    CredFree(self.0.cast());
-                }
-            }
-        }
-        let guard = Guard(native);
-        let value = &*guard.0;
-        require(
-            !value.blob.is_null() && (1..=2560).contains(&value.size),
-            "实例凭据格式不受支持。",
-        )?;
-        Ok(Some(Secret {
-            blob: Zeroizing::new(
-                std::slice::from_raw_parts(value.blob, value.size as usize).to_vec(),
-            ),
-            written: value.written,
-        }))
+        Ok(Some(CredentialGuard(native)))
     }
 }
+
+pub(super) fn read(target: &str) -> Result<Option<Secret>> {
+    let Some(current) = credential(target)? else {
+        return Ok(None);
+    };
+    Ok(Some(Secret {
+        blob: Zeroizing::new(current.blob()?.to_vec()),
+        written: current.value().written,
+    }))
+}
+
+pub(super) fn replace_matching(
+    target: &str,
+    previous_blob: &[u8],
+    previous_written: [u32; 2],
+    blob: &[u8],
+) -> Result<()> {
+    let changed = || {
+        Error::new("校验期间实例凭据发生变化，请重新尝试。")
+            .with_message_key("migration.loginChanged")
+    };
+    let current = credential(target)?.ok_or_else(changed)?;
+    if current.value().written != previous_written || current.blob()? != previous_blob {
+        return Err(changed());
+    }
+    let replacement = Credential {
+        size: blob.len() as u32,
+        blob: blob.as_ptr().cast_mut(),
+        ..*current.value()
+    };
+    if unsafe { CredWriteW(&replacement, 0) } == 0 {
+        return Err(failed("无法更新实例凭据"));
+    }
+    Ok(())
+}
+
 pub(super) fn write_new(target: &str, blob: &[u8]) -> Result<()> {
+    create_credential(target, blob, CRED_PERSIST_LOCAL_MACHINE)
+}
+
+pub(super) fn write_temporary(target: &str, blob: &[u8]) -> Result<()> {
+    create_credential(target, blob, CRED_PERSIST_SESSION)
+}
+
+fn create_credential(target: &str, blob: &[u8], persist: u32) -> Result<()> {
     require(
         read(target)?.is_none(),
         "目标路径已有凭据，请使用其他新目录。",
@@ -137,7 +191,7 @@ pub(super) fn write_new(target: &str, blob: &[u8]) -> Result<()> {
         comment: comment.as_ptr().cast_mut(),
         size: blob.len() as u32,
         blob: blob.as_ptr().cast_mut(),
-        persist: 2,
+        persist,
         user: user.as_ptr().cast_mut(),
         ..Default::default()
     };
