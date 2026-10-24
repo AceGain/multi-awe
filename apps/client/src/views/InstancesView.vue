@@ -162,7 +162,7 @@ onUnmounted(() => toast.dismiss('installation-missing'))
       role="list"
       aria-label="实例"
       :aria-busy="manager.busy.reorderProfiles || undefined"
-      class="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-3"
+      class="grid min-w-0 grid-cols-1 gap-3 @min-[90rem]/workspace:grid-cols-2"
     >
       <InstanceCard
         v-for="profile in cardOrder"
