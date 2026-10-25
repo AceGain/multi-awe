@@ -6,8 +6,8 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout, Stdio},
+    path::Path,
+    process::{Child, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -22,45 +22,24 @@ pub(super) fn request_refresh(
     codex_home: &Path,
     proxy: Option<&str>,
 ) -> Result<Outcome> {
-    let Some(cli) = account_cli(installation) else {
+    let resources = Path::new(&installation.path)
+        .parent()
+        .ok_or_else(|| Error::new("ChatGPT 安装路径无效。"))?
+        .join("resources");
+    let cli = resources.join("codex.exe");
+    if installation.family != FAMILY || !cli.is_file() {
         return Ok((
             MaintenanceStatus::Unsupported,
             "当前 ChatGPT 安装未提供本地账号服务，请更新桌面应用。".into(),
         ));
-    };
-    request_account(&cli, codex_home, proxy, run_protocol)
-}
-
-fn account_cli(installation: &Installation) -> Option<PathBuf> {
-    let cli = Path::new(&installation.path)
-        .parent()?
-        .join("resources/codex.exe");
-    (installation.family == FAMILY && cli.is_file()).then_some(cli)
-}
-
-pub(crate) fn read_account_id(installation: &Installation, codex_home: &Path) -> Result<String> {
-    let cli = account_cli(installation).ok_or_else(|| {
-        Error::new("当前 ChatGPT 安装未提供本地账号服务，请更新桌面应用。")
-            .with_message_key("migration.loginAccountServiceUnavailable")
-    })?;
-    // Account identity comes from the local copy. Prevent proxy-aware background
-    // requests from reusing the imported session while inspecting it.
-    request_account(&cli, codex_home, Some("http://127.0.0.1:0"), read_account)
-}
-
-fn request_account<T: Send + 'static>(
-    cli: &Path,
-    codex_home: &Path,
-    proxy: Option<&str>,
-    protocol: impl FnOnce(ChildStdin, BufReader<ChildStdout>) -> Result<T> + Send + 'static,
-) -> Result<T> {
+    }
     if !codex_home.is_absolute() || !codex_home.is_dir() {
         return Err(Error::new("ChatGPT 资料目录不可用，请检查实例的资料位置。"));
     }
-    let mut command = launcher::hidden(cli);
+    let mut command = launcher::hidden(&cli);
     command
         .arg("app-server")
-        .current_dir(cli.parent().expect("account service resources"))
+        .current_dir(resources)
         .env("CODEX_HOME", codex_home)
         .env_remove("OPENAI_API_KEY")
         .env_remove("CODEX_API_KEY")
@@ -95,7 +74,7 @@ fn request_account<T: Send + 'static>(
     let worker = thread::Builder::new()
         .name("chatgpt-account-rpc".into())
         .spawn(move || {
-            let result = protocol(input, BufReader::new(output));
+            let result = run_protocol(input, BufReader::new(output));
             let _ = send.send(result);
         });
     let result = match worker {
@@ -275,46 +254,18 @@ fn run_protocol(input: impl Write, output: impl BufRead) -> Result<Outcome> {
     }
 }
 
-fn read_account(input: impl Write, output: impl BufRead) -> Result<String> {
-    let mut rpc = Protocol::initialize(input, output)?;
-    let unknown_account = || {
-        Error::new("无法确认 ChatGPT 账号身份。请更新 ChatGPT，或在原实例登录后重新导出凭证。")
-            .with_message_key("migration.loginIdentityUnavailable")
-    };
-    let status = rpc
-        .request(
-            "getAuthStatus",
-            json!({"includeToken":false,"refreshToken":false}),
-        )?
-        .ok_or_else(unknown_account)?;
-    if status["authMethod"] != "chatgpt" {
-        return Err(unknown_account());
-    }
-    let account = rpc
-        .request("account/read", json!({"refreshToken":false}))?
-        .ok_or_else(unknown_account)?;
-    account["userId"]
-        .as_str()
-        .filter(|id| !id.trim().is_empty() && account["account"]["type"] == "chatgpt")
-        .map(str::to_owned)
-        .ok_or_else(unknown_account)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn simulate<T>(
-        replies: &[Value],
-        operation: impl FnOnce(&mut Vec<u8>, &[u8]) -> Result<T>,
-    ) -> (Result<T>, Vec<Value>) {
+    fn simulate(replies: &[Value]) -> (Result<Outcome>, Vec<Value>) {
         let mut stream = Vec::new();
         for reply in replies {
             serde_json::to_writer(&mut stream, reply).unwrap();
             stream.push(b'\n');
         }
         let mut input = Vec::new();
-        let result = operation(&mut input, stream.as_slice());
+        let result = run_protocol(&mut input, stream.as_slice());
         let requests = serde_json::Deserializer::from_slice(&input)
             .into_iter()
             .collect::<serde_json::Result<_>>()
@@ -331,7 +282,7 @@ mod tests {
             json!({"id":3,"result":{"account":{"type":"chatgpt","email":"private@example.test"}}}),
             json!({"id":4,"result":{"rateLimits":{"limitId":"sensitive-plan"}}}),
         ];
-        let (result, requests) = simulate(&replies, |input, output| run_protocol(input, output));
+        let (result, requests) = simulate(&replies);
         let (status, message) = result.unwrap();
         assert_eq!(status, MaintenanceStatus::Verified);
         assert!(!message.contains("private") && !message.contains("sensitive-plan"));
@@ -346,33 +297,25 @@ mod tests {
         assert_eq!(requests[4]["method"], "account/rateLimits/read");
         replies[4] = json!({"id":4,"error":{"code":-32601,"message":"unknown method"}});
         assert_eq!(
-            simulate(&replies, |input, output| run_protocol(input, output))
-                .0
-                .unwrap()
-                .0,
+            simulate(&replies).0.unwrap().0,
             MaintenanceStatus::Requested
         );
         replies[4] = json!({"id":4,"error":{"code":-32603,"message":"sensitive-network-details"}});
-        let error = simulate(&replies, |input, output| run_protocol(input, output))
-            .0
-            .unwrap_err();
+        let error = simulate(&replies).0.unwrap_err();
         assert!(!error.message.contains("sensitive-network-details"));
         replies[3] = json!({"id":3,"result":{"account":null,"requiresOpenaiAuth":true}});
-        let (result, requests) = simulate(&replies, |input, output| run_protocol(input, output));
+        let (result, requests) = simulate(&replies);
         assert_eq!(result.unwrap().0, MaintenanceStatus::NeedsLogin);
         assert_eq!(requests.last().unwrap()["method"], "account/read");
     }
 
     #[test]
     fn distinguishes_signed_out_and_external_auth_without_requesting_refresh() {
-        let (result, requests) = simulate(
-            &[
-                json!({"id":1,"result":{}}),
-                json!({"id":2,"result":{"authMethod":null,"requiresOpenaiAuth":true}}),
-                json!({"id":3,"result":{"account":null}}),
-            ],
-            |input, output| run_protocol(input, output),
-        );
+        let (result, requests) = simulate(&[
+            json!({"id":1,"result":{}}),
+            json!({"id":2,"result":{"authMethod":null,"requiresOpenaiAuth":true}}),
+            json!({"id":3,"result":{"account":null}}),
+        ]);
         assert_eq!(result.unwrap().0, MaintenanceStatus::NeedsLogin);
         assert_eq!(requests.last().unwrap()["params"]["refreshToken"], false);
         for mode in [
@@ -381,46 +324,13 @@ mod tests {
             "personalAccessToken",
             "headers",
         ] {
-            let (result, requests) = simulate(
-                &[
-                    json!({"id":1,"result":{}}),
-                    json!({"id":2,"result":{"authMethod":mode,"requiresOpenaiAuth":true}}),
-                ],
-                |input, output| run_protocol(input, output),
-            );
+            let (result, requests) = simulate(&[
+                json!({"id":1,"result":{}}),
+                json!({"id":2,"result":{"authMethod":mode,"requiresOpenaiAuth":true}}),
+            ]);
             assert_eq!(result.unwrap().0, MaintenanceStatus::Unsupported);
             assert_eq!(requests.len(), 3);
         }
-    }
-
-    #[test]
-    fn verifies_identity_locally_and_requires_the_chatgpt_user_id() {
-        let mut replies = [
-            json!({"id":1,"result":{}}),
-            json!({"id":2,"result":{"authMethod":"chatgpt"}}),
-            json!({"id":3,"result":{"account":{"type":"chatgpt"},"userId":"fixture-user"}}),
-        ];
-        let (result, requests) = simulate(&replies, |input, output| read_account(input, output));
-        assert_eq!(result.unwrap(), "fixture-user");
-        assert_eq!(requests.len(), 4);
-        assert_eq!(
-            requests[2]["params"],
-            json!({"includeToken":false,"refreshToken":false})
-        );
-        assert_eq!(
-            requests[3],
-            json!({"id":3,"method":"account/read","params":{"refreshToken":false}})
-        );
-
-        replies[2] =
-            json!({"id":3,"result":{"account":{"type":"chatgpt","email":"test@example.test"}}});
-        let error = simulate(&replies, |input, output| read_account(input, output))
-            .0
-            .unwrap_err();
-        assert_eq!(
-            error.message_key,
-            Some("migration.loginIdentityUnavailable")
-        );
     }
 
     #[test]
@@ -437,10 +347,5 @@ mod tests {
         let result =
             request_refresh(&installation, home.path(), Some("http://127.0.0.1:9")).unwrap();
         assert_eq!(result.0, MaintenanceStatus::NeedsLogin);
-        let error = read_account_id(&installation, home.path()).unwrap_err();
-        assert_eq!(
-            error.message_key,
-            Some("migration.loginIdentityUnavailable")
-        );
     }
 }

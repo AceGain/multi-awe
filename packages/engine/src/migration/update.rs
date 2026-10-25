@@ -1,13 +1,12 @@
 use super::{
     ExportDirectory, ExportScope, FILE_AUTH, ImportScope, KEYRING_AUTH, Password, StoredLogin, fs,
-    ignore_missing, parse_auth_config, read_login, read_login_config, read_package,
-    target_for_home, validate_login_config, windows,
+    parse_auth_config, read_login, read_login_config, read_package, validate_login_config, windows,
 };
 use crate::{
     Engine,
     error::{Error, Result},
     models::CHATGPT,
-    platform::windows::{installation, paths},
+    platform::windows::paths,
     profiles, session_maintenance, storage,
 };
 use std::{
@@ -22,36 +21,23 @@ pub(crate) fn update_login(
     path: &Path,
     password: &Password,
 ) -> Result<()> {
-    let installed = installation::for_app(CHATGPT).ok_or_else(|| {
-        Error::new("未检测到可用于核对账号的 ChatGPT 桌面应用。")
-            .with_message_key("migration.loginAccountServiceUnavailable")
-    })?;
-    update_from_package(engine, id, path, password, |directory| {
-        session_maintenance::chatgpt::read_account_id(&installed, directory)
-    })
-}
-
-fn update_from_package(
-    engine: &Engine,
-    id: &str,
-    path: &Path,
-    password: &Password,
-    read_account: impl Fn(&Path) -> Result<String>,
-) -> Result<()> {
     let (incoming, _) = read_package(path, password, ImportScope::Login)?;
     let file_login = matches!(incoming, StoredLogin::File(..));
+    let incoming_account = incoming.chatgpt_user_id().ok_or_else(|| {
+        Error::new("无法从迁移包的登录资料读取 ChatGPT 用户 ID。请从同一账号重新导出。")
+            .with_message_key("migration.packageLoginIdentityUnavailable")
+    })?;
     let original = with_stopped_home(engine, id, |home| LoginSnapshot::read(home, file_login))?;
-
-    let scratch = engine.storage.data.join("runtime");
-    let previous_account = account_id(&scratch, &original.login, &read_account)?;
-    let incoming_account = account_id(&scratch, &incoming, &read_account)?;
+    let previous_account = original.login.chatgpt_user_id().ok_or_else(|| {
+        Error::new("无法从原实例的登录资料读取 ChatGPT 用户 ID。")
+            .with_message_key("migration.loginIdentityUnavailable")
+    })?;
     if previous_account != incoming_account {
         return Err(Error::new("迁移包中的 ChatGPT 账号与原实例不同。")
             .with_message_key("migration.loginAccountMismatch"));
     }
 
-    // Account inspection only reads private copies and can run while other
-    // instances are in use. Recheck the destination under the engine lock.
+    // Check that the target still holds the login we compared before replacing it.
     with_stopped_home(engine, id, |home| {
         if LoginSnapshot::read(home, file_login)? != original {
             return Err(Error::new("校验期间实例登录资料已变化，请重试。")
@@ -138,34 +124,6 @@ impl Drop for PrivateDirectory {
     }
 }
 
-fn account_id(
-    scratch: &Path,
-    login: &StoredLogin,
-    read_account: &impl Fn(&Path) -> Result<String>,
-) -> Result<String> {
-    let directory = PrivateDirectory::create(scratch)?;
-    let home = &directory.0;
-    fs::write(home.join("config.toml"), login.minimal_config())?;
-    let account = match login {
-        StoredLogin::File(bytes, _) => {
-            fs::write(home.join(FILE_AUTH), bytes)?;
-            read_account(home)
-        }
-        StoredLogin::Keyring(payload) => {
-            fs::create_dir(home.join("secrets"))?;
-            fs::write(home.join(KEYRING_AUTH), &payload.age)?;
-            let target = target_for_home(home)?;
-            windows::write_temporary(&target, &payload.blob)?;
-            let account = read_account(home);
-            windows::delete_matching(&target, &payload.blob)?;
-            account
-        }
-    };
-    windows::no_links(home)?;
-    ignore_missing(fs::remove_dir_all(home))?;
-    account
-}
-
 fn replace_login(
     home: &ExportDirectory,
     original: &LoginSnapshot,
@@ -224,7 +182,10 @@ fn replace_login(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migration::{Payload, target_for_home};
     use crate::models::{Profile, ProfileInput, ProxyConfig, now};
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use serde_json::json;
     use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt, sync::Arc};
 
     fn target(base: &Path) -> (Arc<Engine>, Profile) {
@@ -253,6 +214,22 @@ mod tests {
         (engine, profile)
     }
 
+    fn file_login(user: &str, expires: u64) -> Vec<u8> {
+        let claims = json!({
+            "https://api.openai.com/auth": { "chatgpt_user_id": user },
+            "exp": expires
+        });
+        let payload = URL_SAFE_NO_PAD.encode(claims.to_string().as_bytes());
+        serde_json::to_vec(&json!({
+            "auth_mode": "chatgpt",
+            "tokens": {
+                "id_token": format!("fixture.{payload}.fixture"),
+                "account_id": "shared-workspace"
+            }
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn verifies_the_account_then_updates_only_login_from_a_full_package() {
         let base = tempfile::tempdir().unwrap();
@@ -263,17 +240,18 @@ mod tests {
         let home = root.join("codex-home");
         let auth = home.join(FILE_AUTH);
         let instance_settings = b"cli_auth_credentials_store = \"file\"\nmodel = \"keep-model\"\n";
-        let old_auth = br#"{"tokens":{"fixture":"old"}}"#;
-        let new_auth = br#"{"tokens":{"fixture":"new"}}"#;
+        let other_auth = file_login("other-user", 1);
+        let old_auth = file_login("original-user", 1);
+        let new_auth = file_login("original-user", 4_000_000_000);
         fs::write(home.join("config.toml"), instance_settings).unwrap();
-        fs::write(&auth, old_auth).unwrap();
+        fs::write(&auth, &other_auth).unwrap();
         fs::write(root.join("desktop-data/existing"), "keep").unwrap();
 
         let source = base.path().join("source");
         storage::initialize_root(&source, false).unwrap();
         let mut source_profile = profile.clone();
         source_profile.root = source.to_string_lossy().into_owned();
-        fs::write(source.join("codex-home").join(FILE_AUTH), new_auth).unwrap();
+        fs::write(source.join("codex-home").join(FILE_AUTH), &new_auth).unwrap();
         fs::write(source.join("desktop-data/existing"), "discard").unwrap();
         let package = base.path().join("full.mawemig");
         let password = Password(Zeroizing::new("synthetic-password".into()));
@@ -287,24 +265,21 @@ mod tests {
         )
         .unwrap();
 
-        let error = update_from_package(&engine, &profile.id, &package, &password, |scratch| {
-            assert!(!scratch.join("desktop-data").exists());
-            let bytes = fs::read(scratch.join(FILE_AUTH))?;
-            Ok(if bytes == old_auth {
-                "original-user"
-            } else {
-                "other-user"
-            }
-            .into())
-        })
-        .unwrap_err();
+        let error = update_login(&engine, &profile.id, &package, &password).unwrap_err();
         assert_eq!(error.message_key, Some("migration.loginAccountMismatch"));
-        assert_eq!(fs::read(&auth).unwrap(), old_auth);
+        assert_eq!(fs::read(&auth).unwrap(), other_auth);
 
-        update_from_package(&engine, &profile.id, &package, &password, |_| {
-            Ok("original-user".into())
-        })
-        .unwrap();
+        let unidentified = br#"{"tokens":{"account_id":"shared-workspace"}}"#;
+        fs::write(&auth, unidentified).unwrap();
+        let error = update_login(&engine, &profile.id, &package, &password).unwrap_err();
+        assert_eq!(
+            error.message_key,
+            Some("migration.loginIdentityUnavailable")
+        );
+        assert_eq!(fs::read(&auth).unwrap(), unidentified);
+
+        fs::write(&auth, &old_auth).unwrap();
+        update_login(&engine, &profile.id, &package, &password).unwrap();
         assert_eq!(fs::read(&auth).unwrap(), new_auth);
         assert_eq!(
             fs::read(home.join("config.toml")).unwrap(),
@@ -340,25 +315,28 @@ mod tests {
         let _cleanup = RemoveTestCredential(target.clone());
         let home = ExportDirectory::new(root).unwrap();
         let previous = LoginSnapshot::read(&home, false).unwrap();
-        let password = Password(Zeroizing::new("synthetic-password-1234567890".into()));
-        let updated = StoredLogin::Keyring(
-            super::super::open(
-                include_bytes!("../../tests/fixtures/login-v1.mawemig"),
-                &password,
-            )
-            .unwrap(),
-        );
-        let scratch = base.path().join("scratch");
-        assert_eq!(
-            account_id(&scratch, &updated, &|replica| {
-                assert!(replica.join(KEYRING_AUTH).is_file());
-                assert!(windows::read(&target_for_home(replica)?)?.is_some());
-                Ok("fixture-user".into())
-            })
-            .unwrap(),
-            "fixture-user"
-        );
-        assert!(fs::read_dir(&scratch).unwrap().next().is_none());
+        let passphrase = "keyring-test-fixture";
+        let mut recipient = age::scrypt::Recipient::new(passphrase.into());
+        recipient.set_work_factor(1);
+        let store = json!({
+            "version": 1,
+            "secrets": {
+                "global/CODEX_AUTH": String::from_utf8(file_login("fixture-user", 1)).unwrap()
+            }
+        });
+        let updated = StoredLogin::Keyring(Payload {
+            home: String::new(),
+            target: String::new(),
+            exported: String::new(),
+            age: age::encrypt(&recipient, store.to_string().as_bytes()).unwrap(),
+            blob: Zeroizing::new(
+                passphrase
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect(),
+            ),
+        });
+        assert_eq!(updated.chatgpt_user_id().as_deref(), Some("fixture-user"));
         let lock = OpenOptions::new()
             .read(true)
             .share_mode(1)

@@ -1,6 +1,6 @@
 mod activity;
 mod antigravity;
-pub(crate) mod chatgpt;
+mod chatgpt;
 #[cfg(test)]
 mod tests;
 

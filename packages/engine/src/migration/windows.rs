@@ -15,7 +15,6 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-const CRED_PERSIST_SESSION: u32 = 1;
 const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
 
 #[repr(C)]
@@ -170,14 +169,6 @@ pub(super) fn replace_matching(
 }
 
 pub(super) fn write_new(target: &str, blob: &[u8]) -> Result<()> {
-    create_credential(target, blob, CRED_PERSIST_LOCAL_MACHINE)
-}
-
-pub(super) fn write_temporary(target: &str, blob: &[u8]) -> Result<()> {
-    create_credential(target, blob, CRED_PERSIST_SESSION)
-}
-
-fn create_credential(target: &str, blob: &[u8], persist: u32) -> Result<()> {
     require(
         read(target)?.is_none(),
         "目标路径已有凭据，请使用其他新目录。",
@@ -191,7 +182,7 @@ fn create_credential(target: &str, blob: &[u8], persist: u32) -> Result<()> {
         comment: comment.as_ptr().cast_mut(),
         size: blob.len() as u32,
         blob: blob.as_ptr().cast_mut(),
-        persist,
+        persist: CRED_PERSIST_LOCAL_MACHINE,
         user: user.as_ptr().cast_mut(),
         ..Default::default()
     };
