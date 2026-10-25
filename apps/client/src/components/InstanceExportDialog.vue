@@ -23,7 +23,7 @@ const error = ref('')
 const required = ({ value }: { value: string }) => value.trim() ? undefined : '请填写此项。'
 const validatePassword = ({ value }: { value: string }) => {
   const length = [...value].length
-  return length >= 16 && length <= 1024 ? undefined : '迁移包密码须为 16 到 1024 个字符。'
+  return length >= 6 && length <= 1024 ? undefined : '迁移包密码须为 6 到 1024 个字符。'
 }
 const form = useForm({
   defaultValues: { scope: 'login' as ExportScope, path: '', password: '', confirm: '' },
@@ -139,7 +139,7 @@ async function browseFile() {
                 :aria-invalid="field.state.meta.errors.length > 0"
                 @update:model-value="(value: unknown) => field.handleChange(String(value))"
               />
-              <FieldDescription>设置至少 16 个字符的密码，导入时需要使用。</FieldDescription>
+              <FieldDescription>设置至少 6 个字符的密码，导入时需要使用。</FieldDescription>
               <FieldError :errors="field.state.meta.errors" />
             </Field>
           </form.Field>

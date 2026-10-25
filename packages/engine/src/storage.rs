@@ -226,6 +226,7 @@ fn validate_root_at(
         let roaming = PathBuf::from(roaming);
         reserved_paths.push(roaming.join("ai.opencode.desktop"));
         reserved_paths.push(roaming.join("ChatGPT"));
+        reserved_paths.push(roaming.join("Codex"));
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         reserved_paths.push(

@@ -23,7 +23,7 @@ while (manager.profiles.some((profile) => profile.name === `ChatGPT 导入 ${suf
 const required = ({ value }: { value: string }) => value.trim() ? undefined : '请填写此项。'
 const validatePassword = ({ value }: { value: string }) => {
   const length = [...value].length
-  return length >= 16 && length <= 1024 ? undefined : '迁移包密码须为 16 到 1024 个字符。'
+  return length >= 6 && length <= 1024 ? undefined : '迁移包密码须为 6 到 1024 个字符。'
 }
 const form = useForm({
   defaultValues: { scope: 'package' as ImportScope, path: '', root: '', name: `ChatGPT 导入 ${suffix}`, password: '' },
