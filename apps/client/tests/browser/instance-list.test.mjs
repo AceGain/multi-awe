@@ -54,7 +54,7 @@ test('排序保存失败时恢复原顺序，并可重新排序', async t => {
   await list.locator(`:scope > [data-profile-id="${b}"]:first-child`).waitFor()
   assert.equal(await list.getAttribute('aria-busy'), 'true')
   await page.keyboard.press('Control+k')
-  const palette = page.getByRole('dialog', { name: '搜索实例或命令' })
+  const palette = page.getByRole('dialog', { name: '搜索', exact: true })
   const options = palette.getByRole('option', { name: /^测试 [AB]$/ })
   await options.first().waitFor()
   assert.deepEqual(await options.allTextContents(), ['测试 B', '测试 A'])
