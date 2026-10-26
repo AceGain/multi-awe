@@ -8,6 +8,11 @@ const sourceMarks = {
   claude: <Claude.Color size="100%" />,
 }
 
+export function AppMark({ app }: { app: Profile['app'] }) {
+  const Mark = marks[app]
+  return <Mark size={17} aria-hidden="true" />
+}
+
 export default function InstanceMark({ profile, className }: { profile: Profile; className: string }) {
   const Mark = marks[profile.app]
   return <span aria-hidden="true" className={`inline-flex ${className}`}>

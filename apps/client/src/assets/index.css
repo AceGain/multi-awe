@@ -28,15 +28,6 @@
   & > :not(:last-child) { border-color: var(--color-border); }
 }
 
-.sidebar-rail {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-  width: 4px;
-  cursor: ew-resize;
-}
-.sidebar-rail:hover { background: var(--color-border); }
-
 /* The instance list toolbar only needs room for its short title and three actions. */
 @container workspace (width < 26rem) {
   .workspace-action {
