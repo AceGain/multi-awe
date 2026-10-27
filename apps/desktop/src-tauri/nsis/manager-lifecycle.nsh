@@ -4,7 +4,21 @@ Var MultiAweTarget
 Var MultiAwePowerShell
 Var MultiAweStopResult
 Var MultiAweStopDetail
-Var MultiAweShowStatus
+Var MultiAweConsent
+
+!ifdef MULTIAWE_PACKAGE_INSTALLER
+  Var MultiAweShowStatus
+  !include "${__FILEDIR__}\install-strings.nsh"
+  !define MULTIAWE_PROBE "$(maStopProbe)"
+  !define MULTIAWE_CLOSE "$(maStopClose)"
+  !define MULTIAWE_CONSENT "$(maStopPrompt)"
+  !define MULTIAWE_CLOSE_FAILED "$(maStopFailed)"
+!else
+  !define MULTIAWE_PROBE "Checking the installation directory..."
+  !define MULTIAWE_CLOSE "Closing MultiAWE and its background services..."
+  !define MULTIAWE_CONSENT "Close MultiAWE to continue?"
+  !define MULTIAWE_CLOSE_FAILED "Exit MultiAWE and retry."
+!endif
 
 ; An executable mapped by Windows cannot be opened for writing. OPEN_EXISTING
 ; never creates a missing file and we close the handle without writing to it.
@@ -19,19 +33,21 @@ Var MultiAweShowStatus
   ${EndIf}
 !macroend
 
-; When a legacy uninstall is selected, the hook runs in a page callback.
-; Banner owns a UI thread and paints the status while PowerShell is busy.
-; Use both Modern UI labels to keep each line within the fixed banner width.
-!macro MultiAweRunStopScript LINE1 LINE2 TIMEOUT FLAGS
-  ${If} $MultiAweShowStatus == 1
-    Banner::show /NOUNLOAD /set 76 "${LINE1}" /set 1030 "${LINE2}" "MultiAWE"
-  ${EndIf}
+!macro MultiAweRunStopScript DETAIL TIMEOUT FLAGS
+  DetailPrint "${DETAIL}"
+  !ifdef MULTIAWE_PACKAGE_INSTALLER
+    ${If} $MultiAweShowStatus = 1
+      Banner::show /NOUNLOAD /set 76 "MultiAWE" /set 1030 "$(maWaitForManager)" "MultiAWE"
+    ${EndIf}
+  !endif
   nsExec::ExecToStack /TIMEOUT=${TIMEOUT} '"$MultiAwePowerShell" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-installed-manager.ps1" -InstallDir "$MultiAweTarget\." ${FLAGS}'
   Pop $MultiAweStopResult
   Pop $MultiAweStopDetail
-  ${If} $MultiAweShowStatus == 1
-    Banner::destroy
-  ${EndIf}
+  !ifdef MULTIAWE_PACKAGE_INSTALLER
+    ${If} $MultiAweShowStatus = 1
+      Banner::destroy
+    ${EndIf}
+  !endif
 !macroend
 
 ; Generate separate entry points because NSIS compiles the uninstaller separately.
@@ -53,28 +69,30 @@ Function ${PREFIX}MultiAweReleaseDirectory
   IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 probe
   StrCpy $MultiAwePowerShell "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
   probe:
-    !insertmacro MultiAweRunStopScript "正在检查哪些进程" "占用此安装目录…" 15000 "-CheckOnly"
+    !insertmacro MultiAweRunStopScript "${MULTIAWE_PROBE}" 15000 "-CheckOnly"
     StrCmp $MultiAweStopResult "0" done
     StrCmp $MultiAweStopResult "10" 0 failed
+    StrCmp $MultiAweConsent "1" close
     IfSilent close
     ${GetOptions} $CMDLINE "/P" $MultiAweStopResult
     IfErrors 0 close
-    MessageBox MB_OKCANCEL|MB_ICONQUESTION "MultiAWE 正在运行。点击“确定”关闭此安装目录的管理器和后台助手，然后继续。已启动的 ChatGPT、Antigravity 和 Claude 实例会保持运行。" IDOK close IDCANCEL cancel
+    MessageBox MB_OKCANCEL|MB_ICONQUESTION "${MULTIAWE_CONSENT}" IDOK close IDCANCEL cancel
   close:
-    !insertmacro MultiAweRunStopScript "正在关闭此安装目录的" "管理器和后台助手…" 30000 ""
+    !insertmacro MultiAweRunStopScript "${MULTIAWE_CLOSE}" 30000 ""
     StrCmp $MultiAweStopResult "0" done
   failed:
     DetailPrint "MultiAWE process check failed ($MultiAweStopResult): $MultiAweTarget $MultiAweStopDetail"
     IfSilent fail
-    ${GetOptions} $CMDLINE "/P" $MultiAweStopResult
-    IfErrors 0 fail
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "无法确认 MultiAWE 已退出。请在托盘中选择“退出管理器”。如果管理器以管理员身份运行，请先退出该管理器，再点“重试”。$\r$\n$\r$\n$MultiAweStopDetail" IDRETRY probe IDCANCEL cancel
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${MULTIAWE_CLOSE_FAILED}$\r$\n$\r$\n$MultiAweStopDetail" IDRETRY probe IDCANCEL cancel
   fail:
     SetErrorLevel 2
-    Quit
+    Abort
   cancel:
+    !ifdef MULTIAWE_PACKAGE_INSTALLER
+      StrCpy $MultiAweShowStatus 0
+    !endif
     SetErrorLevel 1
-    Quit
+    Abort
   done:
     ClearErrors
 FunctionEnd
@@ -82,16 +100,6 @@ FunctionEnd
 
 !insertmacro MultiAweStopFunction ""
 !insertmacro MultiAweStopFunction "un."
-
-!macro NSIS_HOOK_PREVIOUSUNINSTALL
-  ; /D can change the new target. The old uninstaller uses its registered one.
-  ReadRegStr $MultiAweTarget SHCTX "${MANUPRODUCTKEY}" ""
-  ${If} $PassiveMode != 1
-    StrCpy $MultiAweShowStatus 1
-  ${EndIf}
-  Call MultiAweReleaseDirectory
-  StrCpy $MultiAweShowStatus 0
-!macroend
 
 !macro NSIS_HOOK_PREINSTALL
   StrCpy $MultiAweTarget "$INSTDIR"
@@ -102,3 +110,7 @@ FunctionEnd
   StrCpy $MultiAweTarget "$INSTDIR"
   Call un.MultiAweReleaseDirectory
 !macroend
+
+!ifdef MULTIAWE_PACKAGE_INSTALLER
+  !include "${__FILEDIR__}\install-flow.nsh"
+!endif
