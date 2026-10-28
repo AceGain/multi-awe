@@ -63,7 +63,19 @@ unsafe extern "system" {
         buffer: *mut u16,
     ) -> i32;
     fn GetPackagePathByFullName(name: *const u16, length: *mut u32, path: *mut u16) -> i32;
+    fn GetPackageFamilyName(process: Handle, length: *mut u32, name: *mut u16) -> i32;
 }
+
+/// The handle must remain valid for the duration of the call.
+pub(crate) unsafe fn is_chatgpt_package(process: Handle) -> bool {
+    let mut name = [0u16; 65];
+    let mut length = name.len() as u32;
+    unsafe {
+        GetPackageFamilyName(process, &mut length, name.as_mut_ptr()) == 0
+            && string(name.as_ptr()).eq_ignore_ascii_case(FAMILY)
+    }
+}
+
 pub fn detect() -> Option<Installation> {
     unsafe {
         let family = wide(FAMILY);

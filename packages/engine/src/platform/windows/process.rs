@@ -4,6 +4,83 @@ use crate::{
     models::ProcessInfo,
 };
 use std::{collections::HashSet, ffi::c_void, mem::size_of};
+use windows_sys::Win32::{
+    Security::{
+        GetLengthSid, GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER,
+        TokenElevation, TokenUser,
+    },
+    System::Threading::{OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
+};
+
+fn query_token(pid: u32) -> Result<OwnedHandle> {
+    unsafe {
+        let process = OwnedHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid));
+        if process.0.is_null() {
+            return Err(os_error("无法检查进程权限"));
+        }
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(process.0, TOKEN_QUERY, &mut token) == 0 {
+            return Err(os_error("无法读取进程令牌"));
+        }
+        Ok(OwnedHandle(token))
+    }
+}
+
+pub fn is_elevated(pid: u32) -> Result<bool> {
+    let token = query_token(pid)?;
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut returned = 0;
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        )
+    } == 0
+    {
+        return Err(os_error("无法确认进程的管理员权限"));
+    }
+    Ok(elevation.TokenIsElevated != 0)
+}
+
+fn user_sid(pid: u32) -> Result<Vec<u8>> {
+    let token = query_token(pid)?;
+    let mut size = 0;
+    unsafe {
+        GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut size);
+        require(
+            size >= size_of::<TOKEN_USER>() as u32,
+            "无法确定进程所属用户。",
+        )?;
+        let mut buffer = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
+        if GetTokenInformation(
+            token.0,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            size,
+            &mut size,
+        ) == 0
+        {
+            return Err(os_error("无法读取进程所属用户"));
+        }
+        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+        let length = GetLengthSid(user.User.Sid) as usize;
+        Ok(std::slice::from_raw_parts(user.User.Sid.cast::<u8>(), length).to_vec())
+    }
+}
+
+pub(crate) fn current_user_sid() -> Result<String> {
+    Ok(user_sid(std::process::id())?
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+pub(crate) fn same_user(pid: u32) -> Result<bool> {
+    Ok(user_sid(pid)? == user_sid(std::process::id())?)
+}
 #[repr(C)]
 struct Entry {
     size: u32,

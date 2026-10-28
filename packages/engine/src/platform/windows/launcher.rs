@@ -2,7 +2,7 @@
 use super::ffi::*;
 use crate::{
     error::{Error, Result},
-    models::Installation,
+    models::{Installation, ProcessInfo},
 };
 use std::{
     ffi::c_void,
@@ -19,6 +19,57 @@ pub fn hidden(exe: &Path) -> Command {
         .stderr(Stdio::null());
     command
 }
+
+pub(crate) fn configure_proxy(command: &mut Command, proxy: Option<&str>) {
+    for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"] {
+        command.env_remove(key);
+    }
+    if let Some(proxy) = proxy {
+        command.arg(format!("--proxy-server={proxy}"));
+        for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+            command.env(key, proxy);
+        }
+        command.env("NO_PROXY", "localhost,127.0.0.1,::1");
+    } else {
+        command.arg("--no-proxy-server");
+    }
+}
+
+pub(crate) fn run_chatgpt_admin(exe: &Path, data: &Path, id: &str, action: &str) -> Result<()> {
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+
+    let _apartment = Apartment::new()?;
+    let verb = wide("runas");
+    let executable = wide(exe);
+    let user = super::process::current_user_sid()?;
+    let data = data.display().to_string();
+    let quoted_end = "\\".repeat(data.chars().rev().take_while(|&c| c == '\\').count());
+    let parameters = wide(format!(
+        "--chatgpt-admin {action} --data-dir \"{data}{quoted_end}\" --profile {id} --user {user}"
+    ));
+    let mut execute = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: verb.as_ptr(),
+        lpFile: executable.as_ptr(),
+        lpParameters: parameters.as_ptr(),
+        nShow: 0,
+        ..Default::default()
+    };
+    if unsafe { ShellExecuteExW(&mut execute) } == 0 {
+        let error = std::io::Error::last_os_error();
+        return Err(Error::new(if error.raw_os_error() == Some(1223) {
+            "已取消 ChatGPT 的管理员授权。".into()
+        } else {
+            format!("无法以管理员身份运行 ChatGPT 助手：{error}")
+        }));
+    }
+    let handle = OwnedHandle(execute.hProcess);
+    crate::error::require(!handle.0.is_null(), "未能启动 ChatGPT 管理员助手。")
+}
+
 struct Module(Handle);
 impl Drop for Module {
     fn drop(&mut self) {
@@ -28,6 +79,45 @@ impl Drop for Module {
     }
 }
 pub fn packaged(installation: &Installation, exe: &Path, data: &Path, id: &str) -> Result<()> {
+    packaged_helper(
+        installation,
+        exe,
+        &format!(
+            "--package-launch --data-dir \"{}\" --profile {id}",
+            data.display()
+        ),
+    )
+}
+
+pub(crate) fn reopen(
+    installation: &Installation,
+    exe: &Path,
+    data: &Path,
+    id: &str,
+    target: &ProcessInfo,
+) -> Result<()> {
+    let pid = target.pid.to_string();
+    let created = &target.created_at;
+    if installation.family == "ai.opencode.desktop" {
+        hidden(exe)
+            .args(["--package-reopen", "--data-dir"])
+            .arg(data)
+            .args(["--profile", id, "--pid", &pid, "--created", created])
+            .spawn()?;
+        Ok(())
+    } else {
+        packaged_helper(
+            installation,
+            exe,
+            &format!(
+                "--package-reopen --data-dir \"{}\" --profile {id} --pid {pid} --created {created}",
+                data.display()
+            ),
+        )
+    }
+}
+
+fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> Result<()> {
     let _apartment = Apartment::new()?;
     unsafe {
         let class = Guid::new(
@@ -88,11 +178,7 @@ pub fn packaged(installation: &Installation, exe: &Path, data: &Path, id: &str) 
         ) -> i32 = activator.method(4);
         let aumid = wide(format!("{}!App", installation.family));
         let program = wide(exe);
-        let args = wide(format!(
-            "--package-launch --data-dir \"{}\" --profile {}",
-            data.display(),
-            id
-        ));
+        let args = wide(arguments);
         let mut process = std::ptr::null_mut();
         hr(activate(
             activator.0,
