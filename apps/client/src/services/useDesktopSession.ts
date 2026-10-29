@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type EventCallback, type UnlistenFn } from '@tauri-apps/api/event'
 import type { Snapshot } from '@multi-awe/shared'
 import { getManagerStore } from '@/stores/manager'
+import { getUpdateStore, type UpdateStatus } from '@/stores/updates'
 import { desktop, nativeMessage, type NativeMessage } from './native'
 import { translate as t } from '@/i18n'
 
@@ -49,7 +50,11 @@ export function useDesktopSession() {
           register<string[]>('launch-request', e => void launch(e.payload).catch(manager.report)),
           register('hidden-to-tray', () => { hiddenToTray = true; visibility() }),
           register('manager-visible', () => { hiddenToTray = false; visibility(); void manager.refresh() }),
+          register<UpdateStatus>('desktop-update', e => getUpdateStore().receive(e.payload)),
         ])
+        void invoke<UpdateStatus>('update_status').then(status => {
+          if (!disposed) getUpdateStore().receive(status)
+        }).catch(error => console.warn(error))
       }
       if (disposed) return
       await manager.load()

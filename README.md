@@ -2,6 +2,10 @@
 
 Windows ChatGPT、Antigravity 和 Claude Desktop 多实例管理器。客户端使用 React 19、TypeScript 与 Meta Astryx。Tauri 提供桌面能力，Rust 引擎负责本机业务。
 
+## Windows 安装
+
+运行发布方提供的 Windows x64 EXE，点击「安装」。完成后 MultiAWE 会自动打开。只需安装你要管理的官方桌面应用。已有用户可以运行新版 EXE 原地升级。使用带正式发布配置的版本时，在「设置 → 常规 → 版本与更新」检查更新。[打包、签名和发布](docs/windows-release.md)
+
 已接入实例配置、启动停止、独立代理、窗口标识、桌面快捷方式、进程监控和托盘。功能范围见 [业务设计](docs/business-design-v1.md)，当前架构与迁移说明见 [Rust 重构说明](docs/rust-refactor.md)。
 
 重构的功能核对、修复项、A/B 保留证据及验证边界见 [重构检查记录](docs/refactor-audit.md)。
@@ -55,7 +59,7 @@ pnpm test:windows:live
 
 `pnpm dev` 启动 Tauri 桌面开发窗口，Tauri 会自动启动 Vite。在开发窗口中按 `F12` 打开 WebView2 开发者工具。`pnpm build` 构建助手服务和前端并检查共享包，`pnpm desktop:build` 构建桌面安装包。
 
-升级 Windows EXE 版时，如果管理器正在运行，点击安装器提示中的“确定”，安装器会先关闭该目录下的管理器和后台助手，再继续升级。已打开的应用实例可以继续使用。若旧版卸载器停在 “Failed to kill MultiAWE”，可先取消向导，再运行 1.7.1 或更新的安装包。
+安装器会识别原安装位置。点击「升级」后，安装器先退出 MultiAWE 管理器和占用程序文件的后台助手，再解包升级。已打开的应用实例可以继续使用。卸载入口位于 Windows「已安装的应用」。
 
 ChatGPT 源实例通过 Windows 应用入口启动。独立实例优先使用安装包注册的 Windows 执行别名，并传入独立资料目录和代理设置。执行别名不可用时使用兼容启动路径，直接启动的进程可能无法使用 ChatGPT 内置更新。定位已有窗口无需重新启动实例。普通权限的管理器操作高权限 ChatGPT 时，Windows 可能需要再次授权。
 
