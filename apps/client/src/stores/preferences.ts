@@ -1,9 +1,16 @@
 import { defaultLocale, parsePreferences, type Locale, type Theme } from '@multi-awe/shared'
 import { proxy } from 'valtio/vanilla'
 import { bindStore } from './store.ts'
+import { defaultNavigationShortcuts, readNavigationShortcuts, type NavigationShortcuts } from '../lib/navigation-shortcuts.ts'
 
 const themeStorageKey = 'multi-gpt.theme'
 const localeStorageKey = 'multi-gpt.locale'
+const shortcutStorageKey = 'multi-awe.navigation-shortcuts'
+
+function storedShortcuts() {
+  try { return readNavigationShortcuts(globalThis.window?.localStorage?.getItem(shortcutStorageKey) ?? null) }
+  catch { return { ...defaultNavigationShortcuts } }
+}
 
 function storedTheme(): Theme {
   try {
@@ -22,7 +29,7 @@ function storedLocale(): Locale {
 }
 
 function createPreferencesStore() {
-  const state = proxy({ theme: storedTheme(), locale: storedLocale(), setTheme, setLocale })
+  const state = proxy({ theme: storedTheme(), locale: storedLocale(), shortcuts: storedShortcuts(), setTheme, setLocale, setShortcuts })
   const media = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-color-scheme: dark)') : undefined
 
   function applyTheme() {
@@ -30,6 +37,12 @@ function createPreferencesStore() {
     const dark = state.theme === 'dark' || (state.theme === 'auto' && !!media?.matches)
     document.documentElement.classList.toggle('dark', dark)
     document.documentElement.classList.toggle('light', !dark)
+  }
+
+  function setShortcuts(value: NavigationShortcuts) {
+    state.shortcuts = { ...value }
+    try { globalThis.window?.localStorage?.setItem(shortcutStorageKey, JSON.stringify(value)) }
+    catch { /* The shortcuts still apply in this window. */ }
   }
 
   function setTheme(value: unknown) {
@@ -59,6 +72,7 @@ function createPreferencesStore() {
   media?.addEventListener('change', applyTheme)
   if (typeof window !== 'undefined') {
     window.addEventListener?.('storage', event => {
+      if (event.key === shortcutStorageKey || event.key === null) state.shortcuts = storedShortcuts()
       if (event.key === themeStorageKey || event.key === null) {
         state.theme = storedTheme()
         applyTheme()

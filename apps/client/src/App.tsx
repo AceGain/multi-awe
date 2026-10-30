@@ -6,6 +6,8 @@ import { Button } from '@astryxdesign/core/Button'
 import { invoke } from '@tauri-apps/api/core'
 import { PanelLeft } from 'lucide-react'
 import { useManagerStore } from '@/stores/manager'
+import { usePreferencesStore } from '@/stores/preferences'
+import { navigationActions, shortcutFromEvent } from '@/lib/navigation-shortcuts'
 import { getSettingsDialogStore, useSettingsDialogStore } from '@/stores/settings-dialog'
 import { desktop } from '@/services/native'
 import { useDesktopSession } from '@/services/useDesktopSession'
@@ -29,12 +31,11 @@ function SettingsRoute({ assistant = false }: { assistant?: boolean }) {
   return null
 }
 
-function WorkspaceContent({ collapsed, setCollapsed, search, version, assistant }: {
-  collapsed: boolean; setCollapsed: (value: boolean) => void; search: () => void; version: string; assistant: boolean
+function WorkspaceContent({ collapsed, setCollapsed, version, assistant }: {
+  collapsed: boolean; setCollapsed: (value: boolean) => void; version: string; assistant: boolean
 }) {
   const t = useTranslate()
   const manager = useManagerStore()
-  const settings = useSettingsDialogStore()
   const match = useMatch('/instances/:id')
   const profile = match && manager.profiles.find(p => p.id === match.params.id)
   const title = assistant ? t('assistant.title') : match ? profile?.name ?? t('instances.detail') : t('instances.title')
@@ -46,15 +47,15 @@ function WorkspaceContent({ collapsed, setCollapsed, search, version, assistant 
   }, [isMobile, toggleMobileNav, collapsed, setCollapsed])
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.repeat || e.isComposing) return
       if ((!e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey) return
       const key = e.key.toLowerCase()
       if (key === 'b') { e.preventDefault(); toggle() }
-      if (key === 'k' && !settings.open) { e.preventDefault(); search() }
       if (key === 'a' && !(e.target instanceof HTMLElement && (e.target.matches('input, textarea') || e.target.isContentEditable))) e.preventDefault()
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [toggle, search, settings])
+  }, [toggle])
 
   const showInstances = !desktop || !!manager.config
   const loading = <p className="py-20 text-center text-muted-foreground" role="status">{t('workspace.readingConfig')}</p>
@@ -94,6 +95,7 @@ function WorkspaceContent({ collapsed, setCollapsed, search, version, assistant 
 export default function App() {
   const manager = useManagerStore()
   const settings = useSettingsDialogStore()
+  const { shortcuts } = usePreferencesStore()
   const assistant = !!useMatch('/assistant')
   const navigate = useNavigate()
   const version = useDesktopSession()
@@ -110,6 +112,23 @@ export default function App() {
     document.cookie = 'sidebar_state=' + !value + '; path=/; max-age=604800; SameSite=Lax'
   }, [])
   const search = useCallback(() => { setDrawer(false); setCommand(open => !open) }, [])
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || settings.open || editor) return
+      const combo = shortcutFromEvent(event)
+      const action = navigationActions.find(id => shortcuts[id] === combo)
+      if (!action || (command && action !== 'search')) return
+      if (!drawer && !command && document.querySelector('dialog:modal')) return
+      if (action === 'create' && (!desktop || !manager.config)) return
+      event.preventDefault()
+      setDrawer(false)
+      if (action === 'create') setEditor({})
+      else if (action === 'search') search()
+      else void navigate('/' + action)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [shortcuts, settings, editor, drawer, command, manager, navigate, search])
   const trayProfiles = manager.config && JSON.stringify({
     locale: manager.config.settings.locale,
     profiles: manager.config.profiles.map(p => [p.id, p.name]),
@@ -125,7 +144,7 @@ export default function App() {
       sideNav={<AppSidebar collapsed={!drawer && collapsed} setCollapsed={setCollapsed} closeDrawer={() => setDrawer(false)}
         commandOpen={command} createOpen={!!editor && !editor.id} settingsOpen={settings.open}
         search={search} edit={id => { setDrawer(false); setEditor({ id }) }} />}>
-      <WorkspaceContent collapsed={collapsed} setCollapsed={setCollapsed} search={search} version={version} assistant={assistant} />
+      <WorkspaceContent collapsed={collapsed} setCollapsed={setCollapsed} version={version} assistant={assistant} />
     </AppShell>
     {command && <SearchCommands close={() => setCommand(false)} />}
     {editor && (!editor.id || editingProfile) && <ProfileEditor key={editor.id ?? 'new'} profile={editingProfile}

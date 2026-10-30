@@ -19,6 +19,7 @@ import { desktop } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 import { useSettingsDialogStore, type SettingsSection } from '@/stores/settings-dialog'
 import AppearancePanel from './AppearancePanel'
+import ShortcutsPanel from './ShortcutsPanel'
 import SessionMaintenancePanel from './SessionMaintenancePanel'
 import UpdatePanel from './UpdatePanel'
 import { panels, sectionIds } from './panels'
@@ -113,6 +114,7 @@ export default function SettingsDialog() {
                 {!isNarrow && <VStack aria-hidden="true" width={32} />}
               </HStack>
               {section === 'appearance' && <AppearancePanel />}
+              {section === 'shortcuts' && <ShortcutsPanel />}
               {section === 'general' && <><UpdatePanel /><GeneralPanel /></>}
               {section === 'maintenance' && <SessionMaintenancePanel />}
               {section === 'agent' && <Suspense fallback={<p role="status">{t('settings.loadingAssistant')}</p>}><AssistantSettings /></Suspense>}
