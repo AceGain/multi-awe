@@ -8,7 +8,7 @@ test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async
   await nav.getByRole('link', { name: '测试 A' }).waitFor()
   for (const [role, name, combo] of [
     ['button', '新增实例', 'Ctrl+N'], ['button', '搜索', 'Ctrl+K'],
-    ['link', '助手', 'Ctrl+1'], ['link', '实例', 'Ctrl+2'],
+    ['link', '助手', 'Ctrl+A'], ['link', '实例', 'Ctrl+I'], ['button', '设置', 'Ctrl+,'],
   ]) {
     const item = nav.getByRole(role, { name, exact: true })
     const hint = item.getByText(combo, { exact: true })
@@ -18,6 +18,7 @@ test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async
   }
   const running = nav.locator('.instance-nav-row').filter({ has: page.getByRole('link', { name: '测试 A' }) })
   const stopped = nav.locator('.instance-nav-row').filter({ has: page.getByRole('link', { name: '测试 B' }) })
+  const away = nav.getByRole('link', { name: '实例', exact: true })
   await running.locator('.instance-nav-status').waitFor()
   assert.equal(await stopped.locator('.instance-nav-status').count(), 0)
   for (const row of [running, stopped]) {
@@ -25,7 +26,20 @@ test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async
     assert.equal(await row.locator('.instance-nav-status').isVisible(), false)
     await row.getByRole('button').click()
     await page.getByRole('menuitem', { name: '编辑配置' }).waitFor()
+    await page.mouse.move(900, 40)
+    if (row === running) await row.locator('.instance-nav-status').waitFor()
     await page.keyboard.press('Escape')
+    if (row === running) await row.locator('.instance-nav-status').waitFor({ timeout: 2000 })
+  }
+  for (const [state, label] of [['starting', '启动中'], ['stopping', '停止中'], ['error', '启动失败'], ['unknown', '状态待确认'], ['running', '后台运行']]) {
+    await page.evaluate(state => window.testRuntime({ profiles: [{ id: '11111111-1111-4111-8111-111111111111', state, visible: false }] }), state)
+    await away.hover()
+    const dot = running.getByRole('img', { name: label, exact: true })
+    await dot.waitFor()
+    await running.getByRole('link').click()
+    assert.equal(await dot.isVisible(), false)
+    await away.hover()
+    await dot.waitFor()
   }
 })
 
@@ -33,18 +47,20 @@ test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复�
   const page = await openWorkspace(t)
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
-  async function openShortcuts() {
-    await nav.getByRole('button', { name: '设置', exact: true }).click()
-    await settings.getByRole('button', { name: '快捷键', exact: true }).click()
-  }
-  await openShortcuts()
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
+  await page.keyboard.press('Control+a')
+  await page.waitForURL('**/#/assistant')
+  await page.keyboard.press('Control+i')
+  await page.waitForURL('**/#/instances')
+  await page.keyboard.press('Control+,')
+  await settings.getByRole('button', { name: '快捷键', exact: true }).click()
   const search = settings.getByRole('textbox', { name: '搜索', exact: true })
   await search.press('Control+b')
   await settings.getByRole('alert').waitFor()
   assert.equal(await search.inputValue(), 'Ctrl+K')
   await search.press('Control+n')
   assert.equal(await search.inputValue(), 'Ctrl+K')
-  const bindings = [['新增实例', 'n'], ['搜索', 'k'], ['助手', 'j'], ['实例', 'l']]
+  const bindings = [['新增实例', 'n'], ['搜索', 'k'], ['助手', 'j'], ['实例', 'l'], ['设置', 's']]
   for (const [name, key] of bindings) {
     const input = settings.getByRole('textbox', { name, exact: true })
     await input.press('Alt+Shift+' + key)
@@ -66,12 +82,26 @@ test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复�
   await page.waitForURL('**/#/instances')
   await nav.getByRole('button', { name: '搜索', exact: true }).hover()
   await nav.getByText('Alt+Shift+K', { exact: true }).waitFor()
-  await openShortcuts()
+  await page.keyboard.press('Alt+Shift+s')
+  await settings.getByRole('button', { name: '快捷键', exact: true }).click()
   await settings.getByRole('button', { name: '恢复默认快捷键' }).click()
   assert.equal(await search.inputValue(), 'Ctrl+K')
   await settings.getByRole('button', { name: '关闭设置' }).click()
   await page.keyboard.press('Control+k')
   await page.getByRole('dialog', { name: '搜索', exact: true }).waitFor()
+})
+
+test('旧版快捷键配置保留自定义组合并补上设置入口', async t => {
+  const page = await openWorkspace(t, { initialize: () => {
+    localStorage.setItem('multi-awe.navigation-shortcuts', JSON.stringify({
+      create: 'Control+I', search: 'Alt+K', assistant: 'Control+1', instances: 'Control+2',
+    }))
+  } })
+  const nav = page.getByRole('navigation', { name: '工作空间导航' })
+  for (const [role, name, keys] of [
+    ['button', '新增实例', 'Control+I'], ['button', '搜索', 'Alt+K'], ['link', '助手', 'Control+A'],
+    ['link', '实例', 'Control+2'], ['button', '设置', 'Control+,'],
+  ]) assert.equal(await nav.getByRole(role, { name, exact: true }).getAttribute('aria-keyshortcuts'), keys)
 })
 
 test('助手深链接使用匹配的页面标题、布局和侧栏选中项', async t => {

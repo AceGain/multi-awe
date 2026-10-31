@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Badge } from '@astryxdesign/core/Badge'
 import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import { ContextMenu } from '@astryxdesign/core/ContextMenu'
@@ -58,12 +58,15 @@ type SidebarProps = {
   edit: (id?: string) => void
 }
 
+const statusDots = { running: 'success', starting: 'accent', stopping: 'warning', error: 'error', unknown: 'warning' } as const
+
 function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
   profile: Profile; manager: ReturnType<typeof useManagerStore>; selected: boolean
 } & Pick<SidebarProps, 'closeDrawer' | 'edit'>) {
   const t = useTranslate()
   const navigate = useNavigate()
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [keyboardMenu, setKeyboardMenu] = useState(false)
+  const openedWithPointer = useRef(false)
   const { id, name } = profile
   const status = instanceStatus(manager, id, t)
   const path = '/instances/' + encodeURIComponent(id)
@@ -80,14 +83,22 @@ function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
     { label: t('sidebar.openData'), icon: <FolderOpen size={16} />, isDisabled: !!manager.busy.folder, onClick: () => void manager.openFolder('profile', id) },
   ]
   return <ContextMenu label={menuLabel} items={items}>
-    <div className="instance-nav-row" data-menu-open={menuOpen || undefined}>
+    <div className="instance-nav-row" data-keyboard-menu={keyboardMenu || undefined}
+      onPointerLeave={() => setKeyboardMenu(false)} onPointerDown={() => setKeyboardMenu(false)}>
       <SideNavItem label={name} aria-label={name} aria-description={status.label} href={'#' + path}
         isSelected={selected} onClick={closeDrawer} icon={<InstanceMark profile={profile} className="size-4" />}
         actions={<span className="relative inline-grid place-items-center" onClick={event => event.stopPropagation()}>
-          {status.state === 'running' && <span className="instance-nav-status absolute pointer-events-none">
-            <StatusDot variant="success" label={status.label} />
+          {status.state !== 'stopped' && <span className="instance-nav-status absolute pointer-events-none">
+            <StatusDot variant={statusDots[status.state]} label={status.label} />
           </span>}
-          <span className="instance-nav-menu"><MoreMenu size="sm" label={menuLabel} items={items} onOpenChange={setMenuOpen} /></span>
+          <span className="instance-nav-menu" onFocus={event => {
+            if (!event.currentTarget.contains(event.target)) return
+            setKeyboardMenu(!openedWithPointer.current && event.target.matches(':focus-visible'))
+            openedWithPointer.current = false
+          }}
+            onBlur={() => setKeyboardMenu(false)}>
+            <MoreMenu size="sm" label={menuLabel} items={items} onOpenChange={open => { if (open) openedWithPointer.current = !keyboardMenu }} />
+          </span>
         </span>} />
     </div>
   </ContextMenu>
@@ -120,7 +131,7 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
     resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 420 }}
     footer={<SideNavSection title={t('settings.title')} isHeaderHidden>
-      <SideNavItem label={t('settings.title')} aria-haspopup="dialog" aria-expanded={settingsOpen}
+      <SideNavItem {...shortcutProps('settings')} aria-haspopup="dialog" aria-expanded={settingsOpen}
         isSelected={settingsOpen} icon={<Settings size={17} />} onClick={() => {
           closeDrawer(); getSettingsDialogStore().show()
         }} />

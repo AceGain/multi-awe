@@ -1,7 +1,7 @@
 {
   "shortcuts.title": "快速鍵",
   "shortcuts.description": "選取操作的輸入框，然後按下新的組合鍵。變更會自動儲存。",
-  "shortcuts.invalid": "請用 Ctrl、Alt 或系統鍵搭配字母或數字，可同時按 Shift。",
+  "shortcuts.invalid": "請用 Ctrl、Alt 或系統鍵搭配字母、數字或逗號，可同時按 Shift。",
   "shortcuts.conflict": "此快速鍵已被使用，請選擇其他組合。",
   "shortcuts.reset": "還原預設快速鍵",
   "updates.title": "版本與更新",

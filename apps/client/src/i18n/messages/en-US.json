@@ -1,7 +1,7 @@
 {
   "shortcuts.title": "Keyboard shortcuts",
   "shortcuts.description": "Focus an action’s field, then press a new key combination. Changes are saved automatically.",
-  "shortcuts.invalid": "Combine Ctrl, Alt, or the system key with a letter or number. You can also hold Shift.",
+  "shortcuts.invalid": "Combine Ctrl, Alt, or the system key with a letter, number, or comma. You can also hold Shift.",
   "shortcuts.conflict": "This shortcut is already in use. Choose another combination.",
   "shortcuts.reset": "Restore default shortcuts",
   "updates.title": "Version and updates",

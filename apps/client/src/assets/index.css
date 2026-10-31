@@ -7,11 +7,14 @@
 @custom-variant dark (&:is(.dark *));
 
 .instance-nav-menu { opacity: 0; pointer-events: none; }
-.instance-nav-row:is(:hover, :focus-within, [data-menu-open]) .instance-nav-status { display: none; }
-.instance-nav-row:is(:hover, :focus-within, [data-menu-open]) .instance-nav-menu { opacity: 1; pointer-events: auto; }
+.instance-nav-row[data-keyboard-menu] .instance-nav-status { display: none; }
+.instance-nav-row[data-keyboard-menu] .instance-nav-menu { opacity: 1; pointer-events: auto; }
+@media (hover: hover) {
+  .instance-nav-row:hover .instance-nav-status { display: none; }
+  .instance-nav-row:hover .instance-nav-menu { opacity: 1; pointer-events: auto; }
+}
 @media (hover: none) {
-  .instance-nav-row .instance-nav-menu { opacity: 1; pointer-events: auto; }
-  .instance-nav-row .instance-nav-status { display: none; }
+  .instance-nav-menu { pointer-events: auto; }
 }
 
 @theme inline {
