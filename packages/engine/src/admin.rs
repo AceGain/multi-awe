@@ -6,7 +6,11 @@ use crate::{
     profiles,
     storage::{self, Storage},
 };
-use std::{os::windows::io::AsRawHandle, path::Path, process::Command};
+use std::{
+    os::windows::io::{AsHandle, AsRawHandle},
+    path::Path,
+    process::Command,
+};
 
 pub(crate) fn chatgpt_command(
     installation: &Installation,
@@ -21,11 +25,16 @@ pub(crate) fn chatgpt_command(
                 .parent()
                 .ok_or_else(|| Error::new("ChatGPT 安装路径无效。"))?,
         )
+        // Keep the token the user authorized instead of letting Chromium relaunch unelevated.
+        .arg("--do-not-de-elevate")
         .env_remove("ELECTRON_RUN_AS_NODE")
         .env_remove("NODE_OPTIONS");
     if profile.source == "default" {
         command.env("CODEX_HOME", paths::source_codex_home()?);
-        if let Some(desktop) = paths::source_chatgpt_desktop_override() {
+        // Direct elevation can run outside the MSIX context that redirects AppData.
+        if let Some(desktop) =
+            paths::source_chatgpt_desktop_override().or_else(paths::source_chatgpt_desktop)
+        {
             command.env("CODEX_ELECTRON_USER_DATA_PATH", desktop);
         } else {
             command.env_remove("CODEX_ELECTRON_USER_DATA_PATH");
@@ -98,7 +107,7 @@ fn launch_instance(
             "ChatGPT 使用了其他 Windows 账户。",
         )?;
         require(
-            unsafe { installation::is_chatgpt_package(child.as_raw_handle()) },
+            installation::is_chatgpt_process(child.as_handle(), &installed),
             "无法确认 ChatGPT 的官方应用包身份。",
         )?;
         let created = unsafe { process::ticks(child.as_raw_handle()) }
@@ -170,6 +179,7 @@ mod tests {
         };
         let command = chatgpt_command(&installation, &profile, &run).unwrap();
         assert_eq!(command.get_program(), OsStr::new(&installation.path));
+        assert!(command.get_args().any(|arg| arg == "--do-not-de-elevate"));
         assert!(
             command
                 .get_args()
