@@ -1,8 +1,8 @@
 use crate::{AppState, lifecycle};
 use multi_awe_engine::{
     Request,
-    models::Profile,
-    platform::windows::{icon, installation},
+    models::{Profile, Snapshot},
+    platform::windows::{icon, installation, tray::ChatGptTray},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -21,8 +21,21 @@ use tauri::{
 const MANAGER: &str = "manager-tray";
 const INSTANCE_PREFIX: &str = "profile-tray-";
 
+#[derive(PartialEq)]
+struct TrayDisplay {
+    name: String,
+    color: String,
+    chatgpt: bool,
+}
+
 #[derive(Default)]
-pub(crate) struct InstanceTrays(Mutex<HashMap<String, (String, String)>>);
+struct TrayState {
+    shown: HashMap<String, TrayDisplay>,
+    native_chatgpt: ChatGptTray,
+}
+
+#[derive(Default)]
+pub(crate) struct InstanceTrays(Mutex<TrayState>);
 
 fn manager_menu(app: &AppHandle, profiles: &[Profile]) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
@@ -126,7 +139,10 @@ fn instance_tray_profiles<'a>(
 ) -> Vec<&'a Profile> {
     profiles
         .iter()
-        .filter(|profile| profile.source != "default" && running.contains(profile.id.as_str()))
+        .filter(|profile| {
+            (profile.app == "chatgpt" || profile.source != "default")
+                && running.contains(profile.id.as_str())
+        })
         .collect()
 }
 
@@ -138,7 +154,8 @@ fn sync_instances(
 ) -> tauri::Result<()> {
     let profiles = instance_tray_profiles(profiles, running);
     let state = app.state::<InstanceTrays>();
-    let mut shown = state.0.lock().unwrap_or_else(|error| error.into_inner());
+    let mut state = state.0.lock().unwrap_or_else(|error| error.into_inner());
+    let shown = &mut state.shown;
     shown.retain(|id, _| {
         let keep = profiles.iter().any(|profile| profile.id == *id);
         if !keep {
@@ -148,7 +165,11 @@ fn sync_instances(
     });
     for profile in profiles {
         let id = &profile.id;
-        let display = (profile.name.clone(), profile.color.clone());
+        let display = TrayDisplay {
+            name: profile.name.clone(),
+            color: profile.color.clone(),
+            chatgpt: profile.app == "chatgpt",
+        };
         if shown.get(id) == Some(&display) {
             continue;
         }
@@ -168,7 +189,7 @@ fn sync_instances(
             true,
             None::<&str>,
         )?)?;
-        let tooltip = format!("MultiAWE · {}", profile.name);
+        let tooltip = profile.name.as_str();
         let image = instance_icon(data, profile)
             .or_else(|| app.default_window_icon().cloned().map(Image::to_owned));
         if let Some(tray) = app.tray_by_id(&tray_id) {
@@ -190,6 +211,33 @@ fn sync_instances(
     Ok(())
 }
 
+pub(crate) fn reconcile_native_chatgpt(app: &AppHandle, snapshot: &Snapshot) {
+    let state = app.state::<InstanceTrays>();
+    let mut state = state.0.lock().unwrap_or_else(|error| error.into_inner());
+    let pids = snapshot
+        .profiles
+        .iter()
+        .filter(|profile| {
+            state
+                .shown
+                .get(&profile.id)
+                .is_some_and(|display| display.chatgpt)
+        })
+        .filter_map(|profile| profile.main_pid)
+        .collect();
+    state.native_chatgpt.update(&pids);
+}
+
+pub(crate) fn restore_native_chatgpt(app: &AppHandle) {
+    let state = app.state::<InstanceTrays>();
+    state
+        .0
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .native_chatgpt
+        .restore();
+}
+
 #[tauri::command]
 pub fn set_tray_profiles(app: AppHandle) -> Result<(), String> {
     let engine = &app.state::<AppState>().engine;
@@ -203,6 +251,9 @@ pub fn set_tray_profiles(app: AppHandle) -> Result<(), String> {
         .collect();
     sync_instances(&app, &engine.storage.data, &config.profiles, &running)
         .map_err(|error| error.to_string())?;
+    if let Some(snapshot) = &snapshot {
+        reconcile_native_chatgpt(&app, snapshot);
+    }
     if let Some(tray) = app.tray_by_id(MANAGER) {
         tray.set_menu(Some(
             manager_menu(&app, &config.profiles).map_err(|error| error.to_string())?,
@@ -237,25 +288,31 @@ mod tests {
     }
 
     #[test]
-    fn tray_candidates_skip_source_instances_and_stopped_profiles() {
+    fn each_running_chatgpt_profile_gets_a_tray_icon() {
         let profiles = [
             profile("chatgpt", "default", "chatgpt-source"),
             profile("opencode", "default", "opencode-source"),
-            profile("chatgpt", "managed", "chatgpt-running"),
+            profile("chatgpt", "managed", "chatgpt-a"),
+            profile("chatgpt", "imported", "chatgpt-b"),
             profile("opencode", "imported", "opencode-running"),
-            profile("opencode", "managed", "opencode-stopped"),
         ];
-        let running = HashSet::from([
-            "chatgpt-source",
-            "opencode-source",
-            "chatgpt-running",
-            "opencode-running",
-        ]);
+        for expected in [
+            vec![],
+            vec!["chatgpt-source"],
+            vec!["chatgpt-b"],
+            vec!["chatgpt-a", "chatgpt-b"],
+            vec!["chatgpt-source", "chatgpt-a", "chatgpt-b"],
+        ] {
+            let mut running: HashSet<_> = expected.iter().copied().collect();
+            running.extend(["opencode-source", "opencode-running"]);
 
-        let ids: Vec<_> = instance_tray_profiles(&profiles, &running)
-            .into_iter()
-            .map(|profile| profile.id.as_str())
-            .collect();
-        assert_eq!(ids, ["chatgpt-running", "opencode-running"]);
+            let ids: Vec<_> = instance_tray_profiles(&profiles, &running)
+                .into_iter()
+                .map(|profile| profile.id.as_str())
+                .collect();
+            let mut expected = expected;
+            expected.push("opencode-running");
+            assert_eq!(ids, expected);
+        }
     }
 }
