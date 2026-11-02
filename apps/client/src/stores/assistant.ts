@@ -1,3 +1,4 @@
+import { streamAssistantTurn } from '@/services/assistant-chat'
 import { proxy, subscribe } from 'valtio/vanilla'
 import { subscribeKey } from 'valtio/vanilla/utils'
 import { bindStore } from './store'
@@ -6,7 +7,7 @@ import { desktopApprovalResponseSchema, isAgnesThinkingChat, supportsAssistantRe
 import { isAssistantQuestion, isLocalComputerInput, type AssistantQuestion } from '@multi-awe/shared/assistant-local'
 import {
   deserializeConversation, GenerationError, newConversation, parseLocalOutput, readConversation, readStoredConversation,
-  saveConversation, serializeConversation, turnEvents, turnHistory,
+  saveConversation, serializeConversation, turnHistory,
   type Conversation, type Effort, type LocalDecision, type LocalRequest, type Message, type PendingTurn, type PermissionMode, type TurnEvent, type TurnInput,
 } from '@/services/assistant-conversation'
 import {
@@ -871,20 +872,19 @@ export function createAssistantStore() {
       const responseIndex = state.messages.findIndex(message => message.id === turn.responseId)
       const historyEnd = turn.retryGeneration ? state.messages[responseIndex - 1]?.id : turn.historyEnd
       request.dispatched = true
-      const response = await assistantFetch('/api/assistant/turn', {
+      await streamAssistantTurn(turn.requestId, signal => assistantFetch('/api/assistant/turn', {
         ...jsonPost({ sessionId: conversation.current.sessionId, requestId: turn.requestId, modelId: turn.modelId,
           reasoningEffort: turn.reasoningEffort, permission: turn.permission ?? 'manual', history: turnHistory(state.messages, historyEnd),
           input: turn.retryGeneration ? { type: 'retry' } : turn.input }),
-        signal: controller.signal,
-      })
-      for await (const event of turnEvents(response)) {
+        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+      }), async event => {
         if (event.type === 'text') {
-          if (!event.text) continue
+          if (!event.text) return
           const last = answer.parts.at(-1)
           if (last?.type === 'text') last.text += event.text
           else answer.parts.push(event)
         } else if (event.type === 'reasoning-summary') {
-          if (!event.text) continue
+          if (!event.text) return
           const summary = answer.parts.find(part => part.type === 'reasoning-summary' && part.id === event.id)
           if (summary?.type === 'reasoning-summary') summary.text += event.text
           else answer.parts.push(event)
@@ -898,7 +898,7 @@ export function createAssistantStore() {
           if (tool) throw new Error(t('assistant.multipleActions'))
           tool = event
         }
-      }
+      })
       controller.signal.throwIfAborted()
       // A stopped tool-result stream can still deliver its final receipt.
       if (conversation.current.pending !== turn) {

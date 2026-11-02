@@ -18,6 +18,14 @@
 }
 
 @theme inline {
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-card-foreground: var(--card-foreground);
+  --color-input: var(--input);
   --font-sans: var(--font-family-body);
   --font-heading: var(--font-family-heading);
   --font-mono: var(--font-family-code);
@@ -26,7 +34,7 @@
   --color-card: var(--color-background-card);
   --color-muted: var(--color-background-muted);
   --color-muted-foreground: var(--color-text-secondary);
-  --color-secondary: var(--color-text-secondary);
+  --color-secondary: var(--secondary, var(--color-text-secondary));
   --color-primary: var(--color-text-accent);
   --color-destructive: var(--color-text-error);
   --color-success: var(--color-text-success);

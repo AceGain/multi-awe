@@ -1,12 +1,10 @@
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { useId, useRef, useState } from 'react'
-import { Button } from '@astryxdesign/core/Button'
-import { Card } from '@astryxdesign/core/Card'
-import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
-import { Field } from '@astryxdesign/core/Field'
-import { IconButton } from '@astryxdesign/core/IconButton'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { useListFocus } from '@astryxdesign/core/hooks'
-import { TextInput } from '@astryxdesign/core/TextInput'
-import { TextArea } from '@astryxdesign/core/TextArea'
 import { ArrowDown, ArrowUp, FolderOpen } from 'lucide-react'
 import type { AssistantField, AssistantPlan, AssistantValue } from '@/services/assistant-actions'
 import { chooseDirectory, native } from '@/services/native'
@@ -25,9 +23,9 @@ function OptionField({ field, value, busy, error, onChange }: {
     aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}>
     <legend className="mb-1 text-sm font-medium">{field.label}</legend>
     <div className="flex max-h-44 flex-wrap gap-1 overflow-y-auto">
-      {field.options?.map(option => <Button key={option.value} size="sm" label={option.label} isDisabled={busy}
-        variant={value === option.value ? 'primary' : 'secondary'} aria-pressed={value === option.value}
-        onClick={() => onChange(value === option.value ? '' : option.value)} />)}
+      {field.options?.map(option => <Button key={option.value} size="sm" variant="outline" type="button"
+        className="aria-pressed:bg-muted" disabled={busy} aria-pressed={value === option.value}
+        onClick={() => onChange(value === option.value ? '' : option.value)}>{option.label}</Button>)}
     </div>
     {error && <p id={errorId} className="text-sm text-destructive" role="alert">{error}</p>}
   </fieldset>
@@ -74,7 +72,7 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
       setPicking(false)
     }
   }
-  return <Card maxWidth="36rem" width="100%" aria-busy={busy || picking}>
+  return <Card size="sm" className="w-full max-w-xl px-4" aria-busy={busy || picking}>
     <form className="flex flex-col gap-3" onSubmit={e => {
       e.preventDefault()
       if (busy || pickerActive.current) return
@@ -87,12 +85,10 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
         const value = values[field.name]
         const update = (next: AssistantValue) => setValue(field.name, next)
         const message = attempted ? validation(field) : undefined
-        const props = { id: formId + '-' + field.name, label: field.label, isDisabled: busy, width: '100%',
-          status: message ? { type: 'error' as const, message } : undefined }
+        const id = formId + '-' + field.name
+        const props = { id, disabled: busy, 'aria-invalid': message ? true : undefined, 'aria-describedby': message ? id + '-error' : undefined }
         const text = String(value ?? '')
         const ids = Array.isArray(value) ? value : []
-        if (field.kind === 'checkbox') return <CheckboxInput key={field.name} {...props} value={value === true} onChange={update} />
-        if (field.kind === 'textarea') return <TextArea key={field.name} {...props} value={text} onChange={update} />
         if (field.kind === 'options') return <OptionField key={field.name} {...{ field, value, busy }}
           error={message} onChange={update} />
         if (field.kind === 'order') return <fieldset key={field.name} disabled={busy}>
@@ -108,28 +104,37 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
             return <li key={id}><div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate">{label}</span>
               <div className="flex gap-1">
-                <IconButton size="sm" label={t('assistantAction.moveUp', { name: label })} icon={<ArrowUp size={14} />} isDisabled={busy || !index} onClick={() => move(index - 1)} />
-                <IconButton size="sm" label={t('assistantAction.moveDown', { name: label })} icon={<ArrowDown size={14} />} isDisabled={busy || index === ids.length - 1} onClick={() => move(index + 1)} />
+                <Button size="icon-sm" onClick={() => move(index - 1)} type="button" variant="outline"
+                  aria-label={t('assistantAction.moveUp', { name: label })} disabled={busy || !index}><ArrowUp size={14} /></Button>
+                <Button size="icon-sm" onClick={() => move(index + 1)} type="button" variant="outline"
+                  aria-label={t('assistantAction.moveDown', { name: label })}
+                  disabled={busy || index === ids.length - 1}><ArrowDown size={14} /></Button>
               </div>
             </div></li>
           })}</ol>
           {message && <p className="text-sm text-destructive" role="alert">{message}</p>}
         </fieldset>
-        if (field.kind === 'color') return <Field key={field.name} inputID={props.id} label={field.label}>
-          <input type="color" className="w-14" id={props.id} value={text} disabled={busy} onChange={e => update(e.currentTarget.value)} />
-        </Field>
-        if (field.kind === 'directory' || field.kind === 'openFile' || field.kind === 'saveFile')
-          return <div key={field.name} className="flex items-end gap-2">
-            <TextInput {...props} value={text} onChange={update} />
-            <IconButton label={t('assistantAction.chooseField', { label: field.label })} icon={<FolderOpen size={16} />} isDisabled={busy || picking} onClick={() => void browse(field)} />
+        if (field.kind === 'checkbox') return <label key={id} className="flex items-center gap-2 text-sm">
+          <Checkbox {...props} checked={value === true} onCheckedChange={checked => update(checked === true)} />{field.label}
+        </label>
+        const browseable = field.kind === 'directory' || field.kind === 'openFile' || field.kind === 'saveFile'
+        return <div key={id} className="grid gap-1.5">
+          <label htmlFor={id} className="text-sm font-medium">{field.label}</label>
+          <div className="flex items-center gap-2">
+            {field.kind === 'textarea' ? <Textarea {...props} value={text} onChange={e => update(e.target.value)} /> :
+              <Input {...props} type={field.kind === 'password' || field.kind === 'color' ? field.kind : 'text'}
+                className={field.kind === 'color' ? 'w-14' : undefined} value={text} onChange={e => update(e.target.value)} />}
+            {browseable && <Button type="button" variant="outline" size="icon-sm" onClick={() => void browse(field)}
+              aria-label={t('assistantAction.chooseField', { label: field.label })} disabled={busy || picking}><FolderOpen size={16} /></Button>}
           </div>
-        return <TextInput key={field.name} {...props} type={field.kind === 'password' ? 'password' : 'text'} value={text} onChange={update} />
+          {message && <p id={id + '-error'} className="text-sm text-destructive" role="alert">{message}</p>}
+        </div>
       })}
       {plan.details && <p className="text-sm whitespace-pre-wrap break-words text-muted-foreground">{plan.details}</p>}
       {(error || pickerError) && <p role="alert" className="text-sm text-destructive">{error || pickerError}</p>}
       <div className="flex justify-end gap-2">
-        <Button label={t('common.cancel')} size="sm" isDisabled={busy || picking} onClick={onCancel} />
-        <Button label={busy ? t('assistantAction.executing') : plan.submitLabel} size="sm" type="submit" variant="primary" isLoading={busy} isDisabled={busy || picking} />
+        <Button size="sm" onClick={onCancel} type="button" variant="outline" disabled={busy || picking}>{t('common.cancel')}</Button>
+        <Button size="sm" type="submit" variant="default" disabled={busy || picking} aria-busy={busy}>{busy ? t('assistantAction.executing') : plan.submitLabel}</Button>
       </div>
     </form>
   </Card>

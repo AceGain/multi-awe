@@ -1,5 +1,5 @@
-import { Collapsible } from '@astryxdesign/core/Collapsible'
-import { Check, CircleAlert, Clock, LoaderCircle, X } from 'lucide-react'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Check, ChevronRight, CircleAlert, Clock, LoaderCircle, X } from 'lucide-react'
 import type { AssistantPlan, AssistantToolOutput, AssistantValue } from '@/services/assistant-actions'
 import type { LocalRequest } from '@/services/assistant-conversation'
 import type { AssistantQuestion } from '@multi-awe/shared/assistant-local'
@@ -64,12 +64,12 @@ export default function AssistantActionCard({ plan, busy, revision, error, local
   </p>
   const { output, details } = plan
   const { label, icon: Icon } = statuses[output.status]
-  return <Collapsible defaultIsOpen={false} aria-busy={!!busy} trigger={<span className="flex min-w-0 items-center gap-2 text-sm">
+  return <Collapsible aria-busy={!!busy}><CollapsibleTrigger className="assistant-disclosure group max-w-full"><span className="flex min-w-0 items-center gap-2 text-sm">
     <span className={'inline-flex shrink-0 items-center gap-2 ' + (output.status === 'error' ? 'text-destructive' : '')}><Icon size={16} />{t(label)}</span>
     {local ? <><span className="shrink-0">{operationTitle(local.input, t)}</span><span className="truncate font-mono text-xs">{operationTarget(local.input)}</span></> :
       <span className="truncate">{output.message}</span>}
-  </span>}>
-    <div className="my-1 ms-2 flex min-w-0 flex-col gap-2 border-s ps-4 text-sm select-text">
+  </span><ChevronRight className="size-3.5 shrink-0 group-data-[state=open]:rotate-90" /></CollapsibleTrigger>
+    <CollapsibleContent className="my-1 ms-2 flex min-w-0 flex-col gap-2 border-s ps-4 text-sm select-text">
       <p className="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{output.message}</p>
       {output.approval && <p className="break-words text-muted-foreground">{approvalLabel(t, output.approval)}
         {output.approval.reason !== output.message && ' · ' + output.approval.reason}</p>}
@@ -77,6 +77,6 @@ export default function AssistantActionCard({ plan, busy, revision, error, local
       {local && <AssistantLocalDetails input={local.input} />}
       {output.data != null && (local || !details) && <pre className="max-h-80 overflow-auto bg-muted p-2 text-xs whitespace-pre-wrap break-all">
         {local ? localResult(t, output.data) : JSON.stringify(output.data, null, 2)}</pre>}
-    </div>
+    </CollapsibleContent>
   </Collapsible>
 }

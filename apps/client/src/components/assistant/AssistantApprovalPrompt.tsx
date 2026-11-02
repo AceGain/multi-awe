@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Button } from '@astryxdesign/core/Button'
-import { Card } from '@astryxdesign/core/Card'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { ChevronRight, CornerDownLeft, Hand } from 'lucide-react'
 import type { AssistantPlan, AssistantValue } from '@/services/assistant-actions'
 import type { LocalRequest } from '@/services/assistant-conversation'
@@ -42,7 +42,7 @@ export default function AssistantApprovalPrompt({ requestId, local, plan, error,
     if (e.key === 'Escape' && !receipt) { e.preventDefault(); onDeny(requestId) }
     else if (e.key === 'Enter' && e.target === panel.current) { e.preventDefault(); allow() }
   }}>
-    <Card><div className="flex max-h-[min(65dvh,32rem)] min-h-0 flex-col gap-3">
+    <Card size="sm" className="rounded-[0.75rem] px-4 shadow-md/8"><div className="flex max-h-[min(65dvh,32rem)] min-h-0 flex-col gap-3">
       <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain select-text">
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><Hand size={14} />{categoryFor(t, input)}</div>
         <h3 id={titleId} className="font-semibold break-words">{title}</h3>
@@ -55,11 +55,11 @@ export default function AssistantApprovalPrompt({ requestId, local, plan, error,
       </div>
       <div className="flex flex-wrap justify-end gap-2">
         {(input || plan?.details) && <div className="mr-auto">
-          <Button variant="ghost" size="sm" label={expanded ? t('approval.hideDetails') : t('approval.showDetails')} aria-expanded={expanded} aria-controls={detailsId}
-            icon={<ChevronRight size={14} className={expanded ? 'rotate-90' : ''} />} onClick={() => setExpanded(prev => !prev)} />
+          <Button variant="ghost" size="sm" aria-expanded={expanded} aria-controls={detailsId}
+            onClick={() => setExpanded(prev => !prev)} type="button"><ChevronRight size={14} className={expanded ? 'rotate-90' : ''} />{expanded ? t('approval.hideDetails') : t('approval.showDetails')}</Button>
         </div>}
-        {!receipt && <Button label={t('approval.deny')} size="sm" endContent={<kbd aria-hidden="true">Esc</kbd>} onClick={() => onDeny(requestId)} />}
-        <Button label={receipt ? t('approval.verifyResult') : t('approval.allowOnce')} size="sm" variant="primary" endContent={<CornerDownLeft size={14} />} onClick={allow} />
+        {!receipt && <Button size="sm" onClick={() => onDeny(requestId)} type="button" className="rounded-full px-3" variant="outline">{t('approval.deny')}<kbd aria-hidden="true">Esc</kbd></Button>}
+        <Button size="sm" className="rounded-full px-3" variant="default" onClick={allow} type="button">{receipt ? t('approval.verifyResult') : t('approval.allowOnce')}<CornerDownLeft size={14} /></Button>
       </div>
     </div></Card>
   </section>

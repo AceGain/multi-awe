@@ -1,3 +1,89 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/inter";
+
+.assistant-theme {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.488 0.243 264.376);
+  --primary-foreground: oklch(0.97 0.014 254.604);
+  --secondary: oklch(0.967 0.001 286.375);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --radius: 0;
+  --color-background-body: var(--background);
+  --color-text-primary: var(--foreground);
+  --color-background-card: var(--card);
+  --color-background-muted: var(--muted);
+  --color-text-secondary: var(--muted-foreground);
+  --color-text-accent: var(--primary);
+  --color-text-error: var(--destructive);
+  --color-border: var(--border);
+  --color-border-emphasized: var(--ring);
+  --radius-sm: var(--radius);
+  --radius-md: var(--radius);
+  --radius-xl: var(--radius);
+  --radius-element: var(--radius);
+  --radius-container: var(--radius);
+  --font-family-body: 'Geist Variable', sans-serif;
+  --font-family-heading: 'Inter Variable', sans-serif;
+  font-family: var(--font-family-body);
+}
+
+.dark .assistant-theme {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.424 0.199 265.638);
+  --primary-foreground: oklch(0.97 0.014 254.604);
+  --secondary: oklch(0.274 0.006 286.033);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+}
+
+.assistant-theme .cn-font-heading {
+  font-family: var(--font-family-heading);
+}
+
+section.assistant-theme {
+  color: var(--foreground);
+  background-color: var(--background);
+}
+
+.assistant-disclosure {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 1.75rem;
+  gap: 0.5rem;
+  padding-block: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+
+.assistant-disclosure:hover { color: var(--foreground); }
+.assistant-disclosure:focus-visible { outline: 2px solid var(--ring); }
+
 .message-turn {
   --turn-detail-gap: calc(var(--text-sm) * 0.625);
   /* Reserve the absolute footer's top padding even before it appears. */
@@ -28,4 +114,56 @@
 .assistant-turn > [data-part="activity"] + [data-part="text"],
 .assistant-turn > [data-part="text"] + [data-part="activity"] {
   margin-block-start: calc(var(--text-sm) * 0.75);
+}
+
+.composer-toolbar {
+  --control-padding: 0.375rem;
+  --control-gap: 0.25rem;
+  --control-icon-size: 0.875rem;
+}
+
+.composer-toolbar [data-composer-control] {
+  height: 2rem;
+  gap: var(--control-gap);
+  padding: 0 var(--control-padding);
+  border-color: transparent;
+  border-radius: 0.25rem;
+  background: transparent;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: var(--muted-foreground);
+  box-shadow: none;
+  transition-property: background-color, color;
+}
+
+.composer-toolbar [data-composer-control]:enabled:is(:hover, [aria-expanded="true"]) {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.composer-toolbar [data-composer-control]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.composer-toolbar select[data-composer-control] {
+  field-sizing: content;
+  width: auto;
+  padding-inline-end: calc(var(--control-padding) + var(--control-gap) + var(--control-icon-size));
+  cursor: pointer;
+}
+
+.composer-toolbar [data-composer-control] > svg,
+.composer-toolbar [data-slot="native-select-icon"] {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}
+
+.composer-toolbar [data-slot="native-select-icon"] {
+  inset-inline-end: calc(var(--control-padding) + 1px);
+}
+
+.composer-toolbar select:enabled:hover + [data-slot="native-select-icon"] {
+  color: var(--foreground);
 }
