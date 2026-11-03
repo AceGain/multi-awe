@@ -208,7 +208,8 @@ pub(crate) fn sample(
         .and_then(|v| v["error"].as_str().map(String::from));
         let helper_alive = processes
             .iter()
-            .any(|p| p.profile_id.as_deref() == Some(&profile.id) && p.role == "helper");
+            .any(|p| p.profile_id.as_deref() == Some(&profile.id) && p.role == "helper")
+            || crate::helpers::appearance_alive(&profile.id);
         match appearance.ensure(
             &profile.id,
             main.copied(),

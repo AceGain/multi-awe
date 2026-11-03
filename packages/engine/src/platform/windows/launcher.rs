@@ -21,7 +21,16 @@ pub fn hidden(exe: &Path) -> Command {
 }
 
 pub(crate) fn configure_proxy(command: &mut Command, proxy: Option<&str>) {
-    for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"] {
+    for key in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+    ] {
         command.env_remove(key);
     }
     if let Some(proxy) = proxy {
@@ -185,7 +194,9 @@ fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> 
             aumid.as_ptr(),
             program.as_ptr(),
             args.as_ptr(),
-            16 | 32 | 4 | 8,
+            // Keep the helper package-aware while allowing ChatGPT to break away
+            // and honor its own user-data directory and single-instance lock.
+            16 | 32 | 2 | 8,
             0,
             &mut process,
         ))?;
