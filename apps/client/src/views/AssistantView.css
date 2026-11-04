@@ -142,12 +142,19 @@ section.assistant-theme {
   color: var(--foreground);
 }
 
-.composer-toolbar [data-composer-control]:focus-visible {
+.composer-toolbar button[data-composer-control]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
 
+.composer-toolbar select[data-composer-control]:focus-visible {
+  outline: none;
+  background: var(--muted);
+  color: var(--foreground);
+}
+
 .composer-toolbar select[data-composer-control] {
+  border: 0;
   field-sizing: content;
   width: auto;
   padding-inline-end: calc(var(--control-padding) + var(--control-gap) + var(--control-icon-size));

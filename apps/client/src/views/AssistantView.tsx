@@ -231,7 +231,7 @@ export default function AssistantView() {
               title={t('assistant.jumpToLatest')}><ArrowDown size={16} /></Button>
           </div>}
           <div className="pointer-events-auto">{approval ? <AssistantApprovalPrompt key={approval.id} requestId={approval.id} {...approval}
-            onAllow={assistant.submit} onDeny={assistant.cancel} /> : <AssistantComposer onSend={send} />}</div>
+            onAllow={assistant.submit} onDeny={assistant.cancel} /> : <AssistantComposer key={assistant.conversation.current.sessionId} onSend={send} />}</div>
         </div>}
       </div>
     </div>

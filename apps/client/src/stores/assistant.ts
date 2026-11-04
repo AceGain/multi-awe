@@ -580,13 +580,9 @@ export function createAssistantStore() {
   function selectModel(id: string) {
     const next = id.trim()
     if (!next || next === state.activeModelId || state.busy || conversation.current.pending) return
-    const previousModel = state.activeModelId
     conversation.current.modelId = next
     conversation.current.providerKey = connectionKey()
     if (state.reasoningMode === 'none' || (conversation.current.effort && conversation.current.effort !== state.activeEffort)) conversation.current.effort = 'default'
-    if (state.messages.length) {
-      state.modelChange = { previousModel, model: next }
-    }
   }
 
   function selectEffort(effort: Effort) {
