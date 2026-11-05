@@ -50,14 +50,17 @@ test('关闭再打开快捷方式弹窗会保留正在创建的状态', async t 
   assert.equal(await page.evaluate(() => window.testRequests.filter(r => r.action === 'shortcut').length), 1)
 })
 
-test('详情展示全部应用进程和采样状态，折叠子进程后仍汇总其用量', async t => {
+test('进程树默认展示两级，可逐级展开，折叠和刷新后仍汇总全部用量', async t => {
   const main = {
     pid: 450, parentPid: 1, role: 'main', profileId: id, name: 'ChatGPT.exe',
     createdAt: '2026-01-20T15:00:00Z', visible: true, cpuSeconds: 10, cpu: 5, memory: 1048576, disk: null, network: 0,
   }
   const child = { ...main, pid: 451, parentPid: 450, role: 'child', name: '子进程.exe', cpu: 1.5, disk: 1024 }
+  const grandchild = { ...child, pid: 453, parentPid: child.pid, name: '三级进程.exe', cpu: 2 }
+  const leaf = { ...child, pid: 454, parentPid: grandchild.pid, name: '四级进程.exe', cpu: 1 }
+  const processes = [main, child, grandchild, leaf]
   const helper = { ...main, pid: 452, parentPid: 450, role: 'helper', name: '辅助进程.exe' }
-  const page = await openWorkspace(t, { path, processes: [main, child, helper], sampling: { state: 'permissionRequired', message: '磁盘采样等待授权' } })
+  const page = await openWorkspace(t, { path, processes: [...processes, helper], sampling: { state: 'permissionRequired', message: '磁盘采样等待授权' } })
   const table = page.getByRole('table', { name: '实例进程' })
   await table.getByText(child.name, { exact: true }).waitFor()
   assert.equal(await table.getByText(helper.name).count(), 0)
@@ -66,12 +69,23 @@ test('详情展示全部应用进程和采样状态，折叠子进程后仍汇�
   await table.getByText('1.0 KB/s', { exact: true }).waitFor()
   await page.getByText('采样需权限', { exact: true }).waitFor()
   const total = page.locator('dl[aria-label="资源状态"]')
-  assert.match(await total.innerText(), /6\.5%/)
-  await table.getByRole('button', { name: '折叠子进程' }).press('Enter')
+  assert.match(await total.innerText(), /9\.5%/)
+  const row = process => table.getByRole('row').filter({ has: page.getByText(process.name, { exact: true }) })
+  assert.equal(await row(grandchild).count(), 0)
+  await row(child).getByRole('button', { name: '展开子进程' }).press('Enter')
+  await row(grandchild).waitFor()
+  assert.equal(await row(leaf).count(), 0)
+  await row(grandchild).getByRole('button', { name: '展开子进程' }).click()
+  await row(leaf).waitFor()
+  await row(main).getByRole('button', { name: '折叠子进程' }).press('Enter')
   await table.getByText(child.name).waitFor({ state: 'hidden' })
-  assert.match(await total.innerText(), /6\.5%/)
+  assert.match(await total.innerText(), /9\.5%/)
   await table.getByRole('button', { name: '展开子进程' }).press('Enter')
-  await table.getByText(child.name).waitFor()
+  await row(leaf).waitFor()
+  const replacement = { ...child, createdAt: '2026-01-20T15:05:00Z' }
+  await page.evaluate(processes => window.testRuntime({ processes }), [main, replacement, grandchild, leaf])
+  await row(child).getByRole('button', { name: '展开子进程' }).waitFor()
+  assert.equal(await row(grandchild).count(), 0)
   await page.getByRole('button', { name: '授权磁盘和网络采样' }).click()
   await page.getByText('采样需权限', { exact: true }).waitFor({ state: 'hidden' })
   await page.evaluate(() => window.testRuntime({ processes: [] }))

@@ -181,7 +181,7 @@ export default function InstanceDetailPage(props: DetailProps) {
             <SamplingStatus sampling={sampling} retry={props.retrySampling} />
           </div>
         </header>
-        <InstanceProcessTable processes={processes} sampling={sampling} />
+        <InstanceProcessTable key={profile.id} processes={processes} sampling={sampling} />
       </section>
       <section aria-labelledby="profile-logs-heading" className="min-w-0 rounded-md border">
         <header className="border-b px-3 py-2"><h2 id="profile-logs-heading" className="font-medium">{t('instances.recentActivity')}</h2></header>
