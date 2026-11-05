@@ -293,7 +293,10 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
                 if let Some(identity) = backend_identity {
                     let _ = process::terminate(identity.pid, &identity.created_at);
                 }
-                return Err(error.into());
+                return Err(Error::new(format!(
+                    "无法启动桌面应用 {}：{error}",
+                    installation.path
+                )));
             }
         };
         let pid = child.id();

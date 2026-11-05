@@ -89,8 +89,9 @@ pub enum Request {
     #[serde(rename = "importInstance")]
     ImportInstance {
         path: String,
-        root: String,
-        name: String,
+        #[serde(flatten)]
+        #[ts(flatten)]
+        destination: migration::ImportDestination,
         #[ts(type = "string")]
         password: migration::Password,
         #[serde(default)]
@@ -293,16 +294,14 @@ impl Engine {
             }
             Request::ImportInstance {
                 path,
-                root,
-                name,
+                destination,
                 password,
                 scope,
             } => migration::import(
                 self,
                 &mut config,
                 Path::new(path),
-                root,
-                name,
+                destination,
                 password,
                 *scope,
             ),

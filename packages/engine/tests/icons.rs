@@ -1,5 +1,39 @@
 use multi_awe_engine::platform::windows::{icon, installation};
 use std::io::Cursor;
+
+#[test]
+fn first_launch_can_prepare_an_icon_with_an_unreadable_msix_resource() {
+    use multi_awe_engine::models::{Installation, Profile};
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let resource = app.join("resources/chatgpt-app-light.ico");
+    // Reading a directory as a file returns ERROR_ACCESS_DENIED on Windows.
+    std::fs::create_dir_all(&resource).unwrap();
+    assert_eq!(
+        std::fs::read(&resource).unwrap_err().raw_os_error(),
+        Some(5)
+    );
+    let installation = Installation {
+        path: app.join("ChatGPT.exe").to_string_lossy().into_owned(),
+        family: "test".into(),
+        version: "1".into(),
+    };
+    let profile: Profile = serde_json::from_value(serde_json::json!({
+        "id": "test", "createdAt": "", "app": "chatgpt", "name": "Test", "note": "",
+        "color": "#be185d", "source": "managed", "root": "",
+        "proxy": {"mode": "direct", "url": ""}
+    }))
+    .unwrap();
+    let result = icon::ensure(temp.path(), &profile, &installation).unwrap();
+    let expected = temp.path().join("expected.ico");
+    let backup =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/chatgpt-app-light.ico");
+    icon::recolor(&backup, &expected, &profile.color).unwrap();
+    assert_eq!(
+        std::fs::read(result).unwrap(),
+        std::fs::read(expected).unwrap()
+    );
+}
 fn frame(bytes: &[u8], index: usize) -> (Vec<u8>, u32, u32) {
     let entry = 6 + index * 16;
     let size = u32::from_le_bytes(bytes[entry + 8..entry + 12].try_into().unwrap()) as usize;

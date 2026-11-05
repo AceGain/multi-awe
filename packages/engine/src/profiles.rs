@@ -239,8 +239,16 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         .ok_or_else(|| Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。"))?;
     let proxy = if profile.source != "default" {
         storage::validate_root(profile, config, &engine.storage.data, false)?;
-        storage::initialize_app_root(&profile.app, Path::new(&profile.root), false)?;
-        icon::ensure(&engine.storage.data, profile, &installation)?;
+        storage::initialize_app_root(&profile.app, Path::new(&profile.root), false).map_err(
+            |e| {
+                Error::new(format!(
+                    "启动前无法初始化实例资料目录 {}：{e}",
+                    profile.root
+                ))
+            },
+        )?;
+        icon::ensure(&engine.storage.data, profile, &installation)
+            .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
         crate::proxy::resolve(&profile.proxy)?
     } else {
         None
@@ -265,6 +273,7 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         }
     } else if profile.app == "chatgpt" {
         launcher::packaged(&installation, &engine.executable, &engine.storage.data, id)
+            .map_err(|e| Error::new(format!("无法激活 ChatGPT 的 MSIX 启动助手：{e}")))
     } else {
         launcher::hidden(&engine.executable)
             .args(["--package-launch", "--data-dir"])
