@@ -7,13 +7,12 @@ import { MoreMenu } from '@astryxdesign/core/MoreMenu'
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { VStack } from '@astryxdesign/core/Stack'
-import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router'
 import { appLabels, ProfileAppSchema, type Profile } from '@multi-awe/shared'
 import { Bot, Boxes, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
 import CommandSearchInput from '@/components/CommandSearchInput'
 import InstanceMark, { AppMark } from '@/components/InstanceMark'
-import { instanceStatus } from '@/components/InstanceControls'
+import { InstanceStatusBadge, instanceStatus } from '@/components/InstanceControls'
 import { useTranslate } from '@/i18n'
 import { createCommandSource } from '@/lib/command-search'
 import { desktop } from '@/services/native'
@@ -58,8 +57,6 @@ type SidebarProps = {
   edit: (id?: string) => void
 }
 
-const statusDots = { running: 'success', starting: 'accent', stopping: 'warning', error: 'error', unknown: 'warning' } as const
-
 function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
   profile: Profile; manager: ReturnType<typeof useManagerStore>; selected: boolean
 } & Pick<SidebarProps, 'closeDrawer' | 'edit'>) {
@@ -88,9 +85,9 @@ function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
       <SideNavItem label={name} aria-label={name} aria-description={status.label} href={'#' + path}
         isSelected={selected} onClick={closeDrawer} icon={<InstanceMark profile={profile} className="size-4" />}
         actions={<span className="relative inline-grid place-items-center" onClick={event => event.stopPropagation()}>
-          {status.state !== 'stopped' && <span className="instance-nav-status absolute pointer-events-none">
-            <StatusDot variant={statusDots[status.state]} label={status.label} />
-          </span>}
+          <span className="instance-nav-status absolute inline-flex pointer-events-none">
+            <InstanceStatusBadge {...status} dot />
+          </span>
           <span className="instance-nav-menu" onFocus={event => {
             if (!event.currentTarget.contains(event.target)) return
             setKeyboardMenu(!openedWithPointer.current && event.target.matches(':focus-visible'))
