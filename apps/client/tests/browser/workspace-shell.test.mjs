@@ -20,16 +20,17 @@ test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async
   const stopped = nav.locator('.instance-nav-row').filter({ has: page.getByRole('link', { name: '测试 B' }) })
   const away = nav.getByRole('link', { name: '实例', exact: true })
   await running.locator('.instance-nav-status').waitFor()
-  await stopped.getByRole('img', { name: '未运行', exact: true }).waitFor()
+  assert.equal(await stopped.locator('.instance-nav-status').count(), 0)
   for (const row of [running, stopped]) {
+    const idleDotState = row === running ? 'visible' : 'detached'
     await row.hover()
     assert.equal(await row.locator('.instance-nav-status').isVisible(), false)
     await row.getByRole('button').click()
     await page.getByRole('menuitem', { name: '编辑配置' }).waitFor()
     await page.mouse.move(900, 40)
-    await row.locator('.instance-nav-status').waitFor()
+    await row.locator('.instance-nav-status').waitFor({ state: idleDotState })
     await page.keyboard.press('Escape')
-    await row.locator('.instance-nav-status').waitFor({ timeout: 2000 })
+    await row.locator('.instance-nav-status').waitFor({ state: idleDotState, timeout: 2000 })
   }
   for (const [state, label] of [['starting', '启动中'], ['stopping', '停止中'], ['error', '启动失败'], ['unknown', '状态待确认'], ['running', '后台运行']]) {
     await page.evaluate(state => window.testRuntime({ profiles: [{ id: '11111111-1111-4111-8111-111111111111', state, visible: false }] }), state)
@@ -59,11 +60,15 @@ for (const theme of ['light', 'dark']) {
       for (const [state, label] of [['starting', '启动中'], ['running', '运行中'], ['running', '后台运行'],
         ['stopping', '停止中'], ['stopped', '未运行'], ['error', '启动失败'], ['unknown', '状态待确认']]) {
         await page.evaluate(runtime => window.testRuntime({ profiles: [runtime] }), { id, state, visible: label === '运行中' })
-        const dot = sidebarRow.getByRole('img', { name: label, exact: true })
         const badge = view.locator(`[data-runtime-state="${state}"]`).filter({ hasText: label })
-        await dot.waitFor()
         await badge.waitFor()
         assert.equal(await link.getAttribute('aria-description'), label)
+        if (state === 'stopped') {
+          assert.equal(await sidebarRow.locator('.instance-nav-status').count(), 0)
+          continue
+        }
+        const dot = sidebarRow.getByRole('img', { name: label, exact: true })
+        await dot.waitFor()
         assert.equal(await dot.getAttribute('data-runtime-state'), state)
         const fill = el => getComputedStyle(el).backgroundColor
         assert.equal(await dot.evaluate(fill), await badge.evaluate(fill))
