@@ -2,7 +2,7 @@ use super::{alive, get};
 use crate::{
     error::{Error, Result, require},
     models::{Installation, ProcessInfo, Profile, now},
-    platform::windows::{installation, paths, process, window},
+    platform::windows::{installation, launcher, paths, process, window},
     storage::Storage,
 };
 use std::{
@@ -115,12 +115,20 @@ pub(crate) fn chatgpt_admin_lifecycle(store: &Storage, id: &str, action: &str) -
             !targets.iter().any(|(pid, created)| alive(*pid, created)),
             "实例仍在后台运行，请确认强制结束后再启动。",
         )?;
+        let executable = std::env::current_exe()?;
         let mut record = store.runtime(id);
         record.phase = "starting".into();
         record.requested_at = now();
         record.identities.clear();
         record.error = None;
-        return store.write_runtime(id, &record);
+        store.write_runtime(id, &record)?;
+        let result = launcher::start_chatgpt(&installation, &executable, &store.data, profile);
+        if let Err(error) = &result {
+            record.phase = "error".into();
+            record.error = Some(error.message.clone());
+            store.write_runtime(id, &record)?;
+        }
+        return result;
     }
     // The main was recorded first. End it before its verified workers so it cannot respawn them.
     for (pid, created) in targets {
