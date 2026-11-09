@@ -55,12 +55,14 @@ function installDesktop(options) {
     })),
   })
   let nextCallback = 0
+  let maximized = false
   const callbacks = new Map()
   const events = new Map()
   window.testRequests = []
   window.isTauri = true
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
   window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' } },
     transformCallback(fn) { callbacks.set(++nextCallback, fn); return nextCallback },
     async invoke(command, args) {
       if (command === 'plugin:event|listen') {
@@ -68,6 +70,9 @@ function installDesktop(options) {
         return args.handler
       }
       if (command === 'plugin:app|version') return '1.5.0'
+      if (command === 'plugin:window|is_focused') return true
+      if (command === 'plugin:window|is_maximized') return maximized
+      if (command === 'plugin:window|toggle_maximize') window.testWindowResize(!maximized)
       if (command === 'startup_arguments') return options.startupArguments ?? []
       if (command !== 'engine_request') return null
       const request = args.request
@@ -149,6 +154,10 @@ function installDesktop(options) {
   }
   window.emitDesktopEvent = (event, payload) => callbacks.get(events.get(event))?.({ event, id: 1, payload })
   window.testRuntime = updates => window.emitDesktopEvent('runtime-updated', { ...snapshot(), ...updates })
+  window.testWindowResize = value => {
+    maximized = value
+    window.emitDesktopEvent('tauri://resize', { width: innerWidth, height: innerHeight })
+  }
 }
 
 export async function openWorkspace(t, options = {}) {

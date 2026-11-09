@@ -6,6 +6,88 @@
 
 @custom-variant dark (&:is(.dark *));
 
+html:has(.desktop-shell) {
+  --window-titlebar-height: 36px;
+}
+
+html:has(.desktop-shell) :is(dialog:modal, [data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"]),
+html:has(.desktop-shell) dialog:modal::backdrop {
+  inset-block-start: var(--window-titlebar-height);
+}
+
+html:has(.desktop-shell) .astryx-drawer:modal {
+  height: calc(100dvh - var(--window-titlebar-height));
+}
+
+html:has(.desktop-shell) :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+  top: calc(50% + var(--window-titlebar-height) / 2);
+}
+
+.workspace-content {
+  height: calc(100svh - var(--window-titlebar-height, 0px));
+}
+
+.window-titlebar {
+  display: flex;
+  align-items: stretch;
+  height: var(--window-titlebar-height);
+  background: var(--color-background-body);
+  color: var(--color-text-primary);
+}
+
+.window-titlebar[data-focused="false"] {
+  color: var(--color-text-secondary);
+}
+
+.window-titlebar-drag {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.window-titlebar-controls {
+  display: flex;
+  align-items: stretch;
+}
+
+.window-titlebar button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  color: inherit;
+  cursor: default;
+}
+
+.window-titlebar button.window-titlebar-menu {
+  width: 36px;
+}
+
+.window-titlebar button:is(:hover, [data-interaction="hovered"], [data-interaction="pressed"]) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.window-titlebar button:is(:active, [data-interaction="pressed"]) {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.window-titlebar .window-titlebar-close:is(:hover, [data-interaction="hovered"], [data-interaction="pressed"]) {
+  background: #c42b1c;
+  color: white;
+}
+
+.window-titlebar .window-titlebar-close:is(:active, [data-interaction="pressed"]) {
+  background: #a42618;
+}
+
+.window-titlebar button:focus-visible {
+  outline: 2px solid var(--color-border-emphasized);
+  outline-offset: -3px;
+}
+
 .instance-nav-menu { opacity: 0; pointer-events: none; }
 .instance-nav-row[data-keyboard-menu] .instance-nav-status { display: none; }
 .instance-nav-row[data-keyboard-menu] .instance-nav-menu { opacity: 1; pointer-events: auto; }

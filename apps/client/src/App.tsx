@@ -13,6 +13,7 @@ import { desktop } from '@/services/native'
 import { useDesktopSession } from '@/services/useDesktopSession'
 import AppSidebar, { SearchCommands } from '@/app/shell-side-nav/page'
 import AppNotifications from '@/components/AppNotifications'
+import WindowTitleBar from '@/components/WindowTitleBar'
 import { InstanceStatusBadge, instanceStatus } from '@/components/InstanceControls'
 import ProfileEditor from '@/components/ProfileEditor'
 import { useTranslate } from '@/i18n'
@@ -59,7 +60,7 @@ function WorkspaceContent({ collapsed, setCollapsed, version, assistant }: {
   const showInstances = !desktop || !!manager.config
   const loading = <p className="py-20 text-center text-muted-foreground" role="status">{t('workspace.readingConfig')}</p>
   const unavailable = manager.loading ? loading : <Button label={t('workspace.reloadConfig')} onClick={() => void manager.load()} />
-  return <div className="@container/workspace flex h-svh min-h-0 min-w-0 flex-col overflow-hidden">
+  return <div className="@container/workspace workspace-content flex min-h-0 min-w-0 flex-col overflow-hidden">
     <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2">
       <IconButton label={t('workspace.toggleSidebar')} tooltip={t('workspace.toggleSidebarShortcut')} size="sm" icon={<PanelLeft size={16} />} onClick={toggle} />
       <span aria-hidden="true" className="h-4 border-l" />
@@ -139,7 +140,7 @@ export default function App() {
     if (desktop && trayProfiles) void invoke('set_tray_profiles').catch(manager.report)
   }, [manager, trayProfiles])
   return <>
-    <AppShell height="fill" onClick={event => {
+    <AppShell height="fill" className={desktop ? 'desktop-shell' : undefined} banner={desktop && <WindowTitleBar />} onClick={event => {
       // AppShell focuses main itself. A fragment navigation would replace the desktop route.
       if (event.target instanceof Element && event.target.closest('a[href="#astryx-app-shell-main"]')) event.preventDefault()
     }} mobileNav={{ isOpen: drawer, onOpenChange: setDrawer, hasToggle: false, breakpoint: 'md' }}

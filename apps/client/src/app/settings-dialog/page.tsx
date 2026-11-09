@@ -27,7 +27,7 @@ import { SettingsSearchInput, SettingsSearchResults, useSettingsSearch } from '.
 import { useTranslate } from '@/i18n'
 
 const AssistantSettings = lazy(() => import('@/components/assistant/AssistantSettings'))
-const dialogHeight = 'min(800px, calc(100dvh - 2rem))'
+const dialogHeight = 'min(800px, calc(100dvh - var(--window-titlebar-height, 0px) - 2rem))'
 
 function GeneralPanel() {
   const t = useTranslate()
