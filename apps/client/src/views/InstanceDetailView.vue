@@ -127,7 +127,7 @@ async function remove() {
 <template>
   <section v-if="profile" aria-label="实例详情" class="flex min-w-0 flex-col gap-3">
     <Teleport to="#page-actions">
-      <InstanceActions :profile="profile" expanded />
+      <InstanceActions :profile="profile" expanded responsive />
     </Teleport>
     <section aria-labelledby="profile-config-heading" class="min-w-0 border">
       <header class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-2">
