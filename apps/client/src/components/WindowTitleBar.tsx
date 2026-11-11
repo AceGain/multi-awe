@@ -2,12 +2,24 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Copy, Minus, Square, X } from 'lucide-react'
 import appIcon from '../../../desktop/src-tauri/icons/32x32.png'
 import { useTranslate } from '@/i18n'
 
 type WindowButton = 'menu' | 'minimize' | 'maximize' | 'close'
 type Interaction = { button: WindowButton; state: 'hovered' | 'pressed' } | null
+
+const captionPaths = {
+  minimize: 'M1 6.5h10',
+  maximize: 'M1.5 1.5h9v9h-9z',
+  restore: 'M3.5 3.5v-2h7v7h-2M1.5 3.5h7v7h-7z',
+  close: 'M2 2l8 8M10 2l-8 8',
+}
+
+function CaptionGlyph({ name }: { name: keyof typeof captionPaths }) {
+  return <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true">
+    <path d={captionPaths[name]} />
+  </svg>
+}
 
 function report(error: unknown) {
   console.warn('Window title bar:', error)
@@ -18,12 +30,16 @@ export default function WindowTitleBar() {
   const [appWindow] = useState(getCurrentWindow)
   const [maximized, setMaximized] = useState(false)
   const [focused, setFocused] = useState(true)
+  const [acrylic, setAcrylic] = useState(false)
   const [interaction, setInteraction] = useState<Interaction>(null)
   const titleBar = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let disposed = false
     const unlisten: UnlistenFn[] = []
+    void invoke<boolean>('enable_titlebar_acrylic').then(enabled => {
+      if (!disposed) setAcrylic(enabled === true)
+    }).catch(report)
     function subscribe(register: Promise<UnlistenFn>) {
       return register.then(stop => {
         if (disposed) stop()
@@ -98,7 +114,7 @@ export default function WindowTitleBar() {
   }
 
   const maximizeLabel = t(maximized ? 'window.restore' : 'window.maximize')
-  return <div ref={titleBar} className="window-titlebar" data-focused={focused}>
+  return <div ref={titleBar} className="window-titlebar" data-focused={focused} data-acrylic={acrylic || undefined}>
     <button type="button" className="window-titlebar-menu" {...buttonState('menu')} aria-label={t('window.systemMenu')}
       aria-keyshortcuts="Alt+Space" title={t('window.systemMenu')} onClick={() => openSystemMenu()} onContextMenu={openSystemMenu}>
       <img src={appIcon} alt="" width={16} height={16} draggable={false} />
@@ -107,16 +123,15 @@ export default function WindowTitleBar() {
     <div className="window-titlebar-controls">
       <button type="button" {...buttonState('minimize')} aria-label={t('window.minimize')} title={t('window.minimize')}
         onClick={() => void appWindow.minimize().catch(report)}>
-        <Minus size={13} strokeWidth={1.5} aria-hidden="true" />
+        <CaptionGlyph name="minimize" />
       </button>
       <button type="button" {...buttonState('maximize')} aria-label={maximizeLabel} title={maximizeLabel}
         onClick={() => void appWindow.toggleMaximize().catch(report)}>
-        {maximized ? <Copy size={12} strokeWidth={1.5} aria-hidden="true" /> :
-          <Square size={12} strokeWidth={1.5} aria-hidden="true" />}
+        <CaptionGlyph name={maximized ? 'restore' : 'maximize'} />
       </button>
       <button type="button" className="window-titlebar-close" {...buttonState('close')} aria-label={t('window.close')} title={t('window.close')}
         aria-keyshortcuts="Alt+F4" onClick={() => void appWindow.close().catch(report)}>
-        <X size={14} strokeWidth={1.5} aria-hidden="true" />
+        <CaptionGlyph name="close" />
       </button>
     </div>
   </div>

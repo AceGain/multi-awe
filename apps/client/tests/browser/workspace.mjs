@@ -70,6 +70,7 @@ function installDesktop(options) {
         return args.handler
       }
       if (command === 'plugin:app|version') return '1.5.0'
+      if (command === 'enable_titlebar_acrylic') return options.titlebarAcrylic ?? false
       if (command === 'plugin:window|is_focused') return true
       if (command === 'plugin:window|is_maximized') return maximized
       if (command === 'plugin:window|toggle_maximize') window.testWindowResize(!maximized)
