@@ -1,5 +1,5 @@
 {
-  "version": "1.8.5",
+  "version": "1.8.7",
   "name": "@multi-awe/desktop",
   "devDependencies": {
     "@tauri-apps/cli": "2.12.4"
