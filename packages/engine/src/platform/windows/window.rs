@@ -385,6 +385,7 @@ impl Appearance {
                     set_app_id(&store, 2, &relaunch)?;
                     set_app_id(&store, 3, &resource)?;
                     set_app_id(&store, 4, name)?;
+                    // Setting the AppUserModelID notifies the taskbar to refresh this window.
                     set_app_id(&store, 5, &id)?;
                     commit(&store)?;
                 }
@@ -393,30 +394,6 @@ impl Appearance {
                 let large = self.icon(icon, GetSystemMetricsForDpi(11, dpi))?;
                 SendMessageTimeoutW(hwnd, 0x80, 0, small as isize, 2, 500, &mut result);
                 SendMessageTimeoutW(hwnd, 0x80, 1, large as isize, 2, 500, &mut result);
-                if changed {
-                    let taskbar = Com::create(
-                        &Guid::new(
-                            0x56fdf344,
-                            0xfd6d,
-                            0x11d0,
-                            [0x95, 0x8a, 0, 0x60, 0x97, 0xc9, 0xa0, 0x90],
-                        ),
-                        &Guid::new(
-                            0x56fdf342,
-                            0xfd6d,
-                            0x11d0,
-                            [0x95, 0x8a, 0, 0x60, 0x97, 0xc9, 0xa0, 0x90],
-                        ),
-                    )?;
-                    let init: unsafe extern "system" fn(*mut *mut usize) -> i32 = taskbar.method(3);
-                    hr(init(taskbar.0))?;
-                    let remove: unsafe extern "system" fn(*mut *mut usize, Handle) -> i32 =
-                        taskbar.method(5);
-                    let add: unsafe extern "system" fn(*mut *mut usize, Handle) -> i32 =
-                        taskbar.method(4);
-                    hr(remove(taskbar.0, hwnd))?;
-                    hr(add(taskbar.0, hwnd))?;
-                }
             }
         }
         Ok(())
