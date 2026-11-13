@@ -8,8 +8,9 @@ import { native, nativeMessage, type NativeMessage } from '@/services/native'
 import type { fieldError } from '@/lib/field-error'
 import { useTranslate } from '@/i18n'
 
-export default function ProxyFields({ value, onChange, status, id = 'proxy', label: labelProp, disabled = false, app }: {
+export default function ProxyFields({ value, onChange, status, id = 'proxy', label: labelProp, disabled = false, app, sourceInstance }: {
   app?: ProfileInput['app']
+  sourceInstance?: boolean
   id?: string
   label?: string
   disabled?: boolean
@@ -38,7 +39,7 @@ export default function ProxyFields({ value, onChange, status, id = 'proxy', lab
   }
   return (
     <Field label={label} inputID={id} isGroupLabel
-      labelTooltip={t('proxy.startupHelp')}>
+      labelTooltip={t(sourceInstance ? 'proxy.sourceStartupHelp' : 'proxy.startupHelp')}>
       <div className="flex flex-col items-start gap-2">
         <SegmentedControl id={id} isDisabled={disabled} label={label} value={value.mode}
           onChange={mode => update({ ...value, mode: mode as ProxyConfig['mode'] })}>

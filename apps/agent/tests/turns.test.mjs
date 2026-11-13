@@ -264,6 +264,7 @@ test('desktop inputs are checked against each action instead of its entire group
     ['multi_awe_control', { action: 'exitManager', target: 'B' }],
     ['multi_awe_config', { action: 'createInstance', source: 'migration' }],
     ['multi_awe_config', { action: 'createInstance', source: 'default', root: 'C:\\Profiles\\B' }],
+    ['multi_awe_config', { action: 'createInstance', source: 'default', color: '#123456' }],
     ['multi_awe_config', { action: 'editInstance', root: 'C:\\Profiles\\B' }],
     ['multi_awe_config', { action: 'enableIoSampling' }],
     ['multi_awe_config', { action: 'retryIoSampling' }],
@@ -282,9 +283,10 @@ test('desktop inputs are checked against each action instead of its entire group
   }
   assert.deepEqual(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', source: 'default', launchAfter: false, color: null }),
     { action: 'createInstance', values: { source: 'default', launchAfter: false } })
-  for (const app of ['antigravity', 'claude']) {
-    assert.deepEqual(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', app, source: 'default' }),
-      { action: 'createInstance', values: { app, source: 'default' } })
+  for (const app of ['chatgpt', 'antigravity', 'claude']) {
+    const values = { app, source: 'default', proxyMode: 'manual', proxyAddress: 'http://127.0.0.1:7890' }
+    assert.deepEqual(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', ...values }),
+      { action: 'createInstance', values })
   }
   assert.equal(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', app: 'other' }), undefined)
   assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'importInstance', scope: 'package', note: '', target: null }),

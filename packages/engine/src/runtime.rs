@@ -100,6 +100,26 @@ fn is_source_chatgpt(
         && main_args(process, CHATGPT).is_some_and(|args| user_data_arg(&args).is_none())
 }
 
+fn retain_source_launch_proxy(record: &mut RuntimeRecord, state: &str, main: Option<&ProcessInfo>) {
+    let native_activation = record.phase == "starting"
+        && record.proxy.is_none()
+        && record
+            .applied_proxy
+            .as_ref()
+            .is_some_and(|proxy| proxy.mode == "system");
+    let matches_launch = main.is_some_and(|main| {
+        record.identities.iter().any(|identity| {
+            identity.role == "main"
+                && identity.pid == main.pid
+                && process::same_creation(&identity.created_at, &main.created_at)
+        })
+    });
+    if state != "starting" && !(native_activation && main.is_some()) && !matches_launch {
+        record.proxy = None;
+        record.applied_proxy = None;
+    }
+}
+
 /// Running profiles and the process IDs of source-instance ChatGPT processes.
 pub struct TrayProfiles {
     pub profiles: Vec<(Profile, u32)>,
@@ -473,6 +493,9 @@ pub(crate) fn sample(
             Ok(false) => {}
             Err(error) => appearance_error = Some(error.message),
         }
+        if profile.source == "default" {
+            retain_source_launch_proxy(&mut record, state, main.copied());
+        }
         record.phase = state.into();
         record.error = error.clone();
         record.identities = apps
@@ -537,6 +560,52 @@ fn cpu_usage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_proxy_is_bound_to_the_main_process_from_its_launch() {
+        let mut main = process();
+        let manual = ProxyConfig {
+            mode: "manual".into(),
+            url: "http://127.0.0.1:7890".into(),
+        };
+        let mut record = RuntimeRecord {
+            phase: "running".into(),
+            proxy: Some(manual.url.clone()),
+            applied_proxy: Some(manual.clone()),
+            identities: vec![Identity {
+                pid: main.pid,
+                created_at: main.created_at.clone(),
+                role: "main".into(),
+            }],
+            ..Default::default()
+        };
+        retain_source_launch_proxy(&mut record, "running", Some(&main));
+        assert_eq!(record.applied_proxy, Some(manual));
+
+        main.created_at = "2026-11-13T00:00:01Z".into();
+        retain_source_launch_proxy(&mut record, "running", Some(&main));
+        assert_eq!(record.applied_proxy, None);
+        assert_eq!(record.proxy, None);
+    }
+
+    #[test]
+    fn source_proxy_tracks_native_activation_without_an_explicit_address() {
+        let system = ProxyConfig {
+            mode: "system".into(),
+            url: String::new(),
+        };
+        let mut record = RuntimeRecord {
+            phase: "starting".into(),
+            applied_proxy: Some(system.clone()),
+            ..Default::default()
+        };
+        retain_source_launch_proxy(&mut record, "starting", None);
+        assert_eq!(record.applied_proxy, Some(system.clone()));
+        retain_source_launch_proxy(&mut record, "running", Some(&process()));
+        assert_eq!(record.applied_proxy, Some(system));
+        assert_eq!(record.proxy, None);
+    }
+
     fn process() -> ProcessInfo {
         ProcessInfo {
             pid: 42,

@@ -125,9 +125,9 @@ function targetFor(input: AssistantToolInput, profiles: Profile[]): Profile | Fo
   })
 }
 
-function proxyFields(visibleWhen?: AssistantField['visibleWhen']): AssistantField[] {
+function proxyFields(): AssistantField[] {
   return [
-    options('proxyMode', t('assistantTool.proxyMode'), translatedOptions(proxyOptions), visibleWhen),
+    options('proxyMode', t('assistantTool.proxyMode'), translatedOptions(proxyOptions)),
     { name: 'proxyAddress', label: t('proxy.address'), kind: 'text', required: true,
       visibleWhen: { name: 'proxyMode', values: ['manual'] } },
   ]
@@ -186,23 +186,14 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
       { name: 'password', label: t('migration.password'), kind: 'password', required: true, visibleWhen: showMigration } as const,
       { name: 'launchAfter', label: t('assistantTool.startAfter'), kind: 'checkbox' } as const,
     ] : []),
-    ...proxyFields(showRoot),
+    ...proxyFields(),
   ]
-  if (source === 'default' && profile) {
-    return form(input.action, t('assistantTool.editName', { name: profile.name }), {
-      fields: fields.filter(({ name }) => ['name', 'note'].includes(name)),
-      values: { name: prefill?.name ?? profile.name, note: prefill?.note ?? profile.note },
-      targetId: profile.id,
-      ready: prefill?.name !== undefined || prefill?.note !== undefined,
-      data: { configRevision: config.revision, input },
-      submitLabel: t('assistantTool.save'),
-    })
-  }
   return form(input.action, profile ? t('assistantTool.editName', { name: profile.name }) : input.action === 'importInstance' ? t('migration.import') : t('assistantTool.addInstance'), {
     description: !profile ? t('assistantTool.rootHelp') : undefined,
     targetId: profile?.id,
     ready: profile
-      ? Object.keys(prefill ?? {}).some(name => ['name', 'note', 'color', 'proxyMode', 'proxyAddress'].includes(name))
+      ? Object.keys(prefill ?? {}).some(name =>
+          ['name', 'note', 'proxyMode', 'proxyAddress'].includes(name) || (name === 'color' && source !== 'default'))
       : !!prefill?.name?.trim() && (source !== 'imported' || !!prefill.root?.trim()),
     data: { configRevision: config.revision, input },
     values: {
@@ -287,7 +278,7 @@ function processResult(profile: Profile, snapshot: Snapshot): Result {
     profile.note && t('assistantTool.note', { note: profile.note }),
     profile.root && t('assistantTool.dataFolder', { folder: profile.root }),
     profile.source !== 'default' && t('assistantTool.iconColor', { color: profile.color }),
-    t('assistantTool.proxyModeAddress', { mode: t(proxyOptions[profile.proxy.mode]), address: profile.proxy.url }).trimEnd(),
+    t('assistantTool.proxyModeAddress', { mode: t(proxyOptions[profile.proxy.mode]), address: profile.proxy.mode === 'manual' ? profile.proxy.url : '' }).trimEnd(),
     runtime?.proxy && t('assistantTool.currentProxy', { address: runtime.proxy }),
     ...processes.map(p => t('assistantTool.processDetails', { name: p.name, pid: p.pid, role: p.role, cpu: p.cpu == null ? '—' : p.cpu.toFixed(1) + '%', memory: formatBytes(p.memory), disk: formatRate(p.disk), network: formatRate(p.network) })),
     runtime?.error,
@@ -570,7 +561,7 @@ async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction
     root: current?.root ?? (source === 'default' ? '' : String(
       source === 'imported' && values.candidateRoot ? values.candidateRoot : values.root ?? '',
     ).trim()),
-    proxy: source === 'default' ? { mode: 'system', url: '' } : proxyFrom(values),
+    proxy: proxyFrom(values),
   }, getPreferencesStore().locale)
   const request: Request = isImport ? {
     action: 'importInstance', path: text(values, 'path', t('assistantTool.migrationPath')), password: migrationPassword(values),

@@ -30,6 +30,56 @@ fn draft(root: PathBuf) -> ProfileInput {
 }
 
 #[test]
+fn source_profiles_save_and_edit_proxy_settings_for_every_app() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("manager");
+    let engine = Engine::new(data.clone(), host()).unwrap();
+    for app in PROFILE_APPS {
+        let mut profile = ProfileInput {
+            app: app.into(),
+            name: format!("{app} source"),
+            source: "default".into(),
+            proxy: ProxyConfig {
+                mode: "manual".into(),
+                url: "http://127.0.0.1:7890".into(),
+            },
+            ..draft(PathBuf::new())
+        };
+        let saved = engine
+            .execute(Request::SaveProfile {
+                profile: profile.clone(),
+                id: None,
+            })
+            .unwrap();
+        let id = saved["profile"]["id"].as_str().unwrap();
+        assert_eq!(saved["profile"]["proxy"], json!(profile.proxy));
+        assert_eq!(saved["profile"]["root"], "");
+
+        for mode in ["direct", "system"] {
+            profile.proxy.mode = mode.into();
+            profile.proxy.url.clear();
+            let saved = engine
+                .execute(Request::SaveProfile {
+                    profile: profile.clone(),
+                    id: Some(id.into()),
+                })
+                .unwrap();
+            assert_eq!(saved["profile"]["root"], "");
+            let persisted = storage::Storage::new(data.clone()).unwrap().read().unwrap();
+            assert_eq!(
+                persisted
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == id)
+                    .unwrap()
+                    .proxy,
+                profile.proxy
+            );
+        }
+    }
+}
+
+#[test]
 fn legacy_mixed_config_preserves_chatgpt_and_ignores_removed_profiles() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path().join("manager");

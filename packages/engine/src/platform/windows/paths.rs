@@ -28,7 +28,7 @@ pub(crate) fn windows_user_home() -> Option<PathBuf> {
     env_path("USERPROFILE")
 }
 
-fn shell_env_path(name: &str) -> Option<PathBuf> {
+pub(super) fn shell_env_path(name: &str) -> Option<PathBuf> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
     // AppsFolder starts the source instance from the shell environment. A manager launched

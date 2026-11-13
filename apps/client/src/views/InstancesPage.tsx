@@ -99,7 +99,7 @@ function InstanceGrid(props: GridProps) {
       className="grid min-w-0 grid-cols-1 gap-3 @min-[90rem]/workspace:grid-cols-2">
       {rows.map(({ profile, href, metrics, controls, status }) => {
         const description = [appLabels[profile.app], profile.note || t(sourceLabels[profile.source])].join(' · ')
-        const proxy = t(profile.source === 'default' ? 'instances.appManaged' : `proxy.${profile.proxy.mode}`)
+        const proxy = t(`proxy.${profile.proxy.mode}`)
         return (
           <Card key={profile.id} data-profile-id={profile.id} role="listitem" className="min-w-0">
             <div className="flex h-full min-w-0 flex-col gap-3">

@@ -217,20 +217,19 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
             </>
           )}
           {source !== 'default' && (
-            <>
-              <form.Field name="root">{field => (
-                <div className="flex items-end gap-2" title={editing ? field.state.value : rootPlaceholder}>
-                  <TextInput id="profile-root" label={t('profile.root')} width="100%" value={field.state.value}
-                    placeholder={rootPlaceholder} labelTooltip={rootHelp} isDisabled={editing} onChange={field.handleChange} />
-                  <Button label={t('profile.browseRoot')} isIconOnly icon={<FolderOpen size={16} />} isDisabled={editing}
-                    onClick={chooseRoot} />
-                </div>
-              )}</form.Field>
-              <form.Field name="proxy">{field => (
-                <ProxyFields key={app} app={app} value={field.state.value} onChange={field.handleChange} status={fieldError(field.state.meta.errors)} />
-              )}</form.Field>
-            </>
+            <form.Field name="root">{field => (
+              <div className="flex items-end gap-2" title={editing ? field.state.value : rootPlaceholder}>
+                <TextInput id="profile-root" label={t('profile.root')} width="100%" value={field.state.value}
+                  placeholder={rootPlaceholder} labelTooltip={rootHelp} isDisabled={editing} onChange={field.handleChange} />
+                <Button label={t('profile.browseRoot')} isIconOnly icon={<FolderOpen size={16} />} isDisabled={editing}
+                  onClick={chooseRoot} />
+              </div>
+            )}</form.Field>
           )}
+          <form.Field name="proxy">{field => (
+            <ProxyFields key={app} app={app} sourceInstance={source === 'default'} value={field.state.value}
+              onChange={field.handleChange} status={fieldError(field.state.meta.errors)} />
+          )}</form.Field>
           {!editing && <CheckboxInput id="launch-after" label={t('profile.launchAfter')} value={launchAfter} onChange={setLaunchAfter} />}
         </form>
         {error && <p role="alert" className="max-h-24 shrink-0 overflow-y-auto px-5 pb-2 text-destructive">{error}</p>}

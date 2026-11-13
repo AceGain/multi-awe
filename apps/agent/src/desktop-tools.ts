@@ -44,13 +44,12 @@ function defineDesktopTool(
       for (const issue of result.error.issues) context.addIssue({ ...issue })
       return
     }
-    const { target, folder, source, root, color, proxyMode, proxyAddress } = input as Record<string, unknown>
+    const { target, folder, source, root, color } = input as Record<string, unknown>
     if (input.action === 'openFolder' && target && folder && folder !== 'profile') {
       context.addIssue({ code: 'custom', path: ['target'], message: '只有打开实例资料目录时才填写 target。' })
     }
-    if (input.action === 'createInstance' && source === 'default' &&
-        [root, color, proxyMode, proxyAddress].some(value => value !== undefined)) {
-      context.addIssue({ code: 'custom', path: ['source'], message: '接入系统默认实例时可预填应用类型、名称、备注和是否启动。' })
+    if (input.action === 'createInstance' && source === 'default' && (root !== undefined || color !== undefined)) {
+      context.addIssue({ code: 'custom', path: ['source'], message: '接入源实例时使用应用原有的资料目录和图标。' })
     }
   })
   return { description, inputSchema }

@@ -87,9 +87,10 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         let _lock = store.lock()?;
         let config = store.read()?;
         let profile = profiles::get(&config, &id)?;
-        require(profile.source != "default", "此入口仅适用于独立实例。")?;
+        let source = profile.source == "default";
         let mut run = store.runtime(&id);
         if reopen {
+            require(!source, "此入口仅适用于独立实例。")?;
             let pid = arg(args, "--pid")?
                 .parse::<u32>()
                 .map_err(|_| Error::new("实例进程 ID 无效。"))?;
@@ -110,27 +111,47 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         } else {
             require(run.phase == "starting", "启动请求已失效。")?;
         }
-        let root = storage::validate_root(profile, &config, &store.data, false)?;
-        storage::check_app_root(&root, &profile.app, false)?;
+        if !source {
+            let root = storage::validate_root(profile, &config, &store.data, false)?;
+            storage::check_app_root(&root, &profile.app, false)?;
+        }
         let installation = installation::for_app(&profile.app)
             .ok_or_else(|| Error::new("桌面应用安装状态已经变化。"))?;
         let executable = std::path::Path::new(&installation.path);
         let profile_root = std::path::Path::new(&profile.root);
-        let use_alias = profile.app == CHATGPT && args.iter().any(|a| a == "--chatgpt-use-alias");
+        let use_chatgpt_alias =
+            profile.app == CHATGPT && args.iter().any(|a| a == "--chatgpt-use-alias");
+        let use_claude_alias =
+            profile.app == CLAUDE && args.iter().any(|a| a == "--claude-use-alias");
         let alias = if profile.app == CLAUDE && installation.family == installation::CLAUDE_FAMILY {
-            launcher::check_claude_isolation(&installation)?;
-            installation::claude_alias()?
-        } else if use_alias {
+            if !source {
+                launcher::check_claude_isolation(&installation)?;
+            }
+            if !source || use_claude_alias {
+                installation::claude_alias()?
+            } else {
+                None
+            }
+        } else if use_chatgpt_alias {
             installation::chatgpt_alias()?
         } else {
             None
         };
+        let launch_in_package = || {
+            launcher::launch_in_package(&installation, &std::env::current_exe()?, &store.data, &id)
+        };
+        if source && (use_chatgpt_alias || use_claude_alias) && alias.is_none() {
+            return launch_in_package();
+        }
         require(
-            !reopen || !use_alias || alias.is_some(),
+            !reopen || !use_chatgpt_alias || alias.is_some(),
             "ChatGPT 的 Windows 执行别名已不可用，请重试。",
         )?;
-        let isolated_command = |program: &std::path::Path| {
+        let app_command = |program: &std::path::Path| {
             let proxy = run.proxy.as_deref();
+            if source {
+                return launcher::source_command(program, executable, &profile.app, proxy);
+            }
             match profile.app.as_str() {
                 CLAUDE => launcher::claude_command(program, executable, profile_root, proxy),
                 ANTIGRAVITY => launcher::antigravity_command(executable, profile_root, proxy),
@@ -138,7 +159,7 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
                 _ => Err(Error::new("不支持此桌面应用。")),
             }
         };
-        let mut command = isolated_command(alias.as_deref().unwrap_or(executable))?;
+        let mut command = app_command(alias.as_deref().unwrap_or(executable))?;
         if reopen {
             // In a running Electron instance, the same userData directory routes this
             // launch to the existing process's second-instance activation handler.
@@ -156,27 +177,20 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             command.spawn()?;
             return Ok(());
         }
-        let spawned = command.spawn().or_else(|error| {
-            use windows_sys::Win32::Foundation::{
-                ERROR_CANT_ACCESS_FILE, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
-            };
-            let alias_unavailable = matches!(
-                error.raw_os_error().map(|code| code as u32),
-                Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_CANT_ACCESS_FILE)
-            );
-            if alias.is_some() && alias_unavailable {
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) if alias.is_some() && unavailable_alias(&error) => {
+                if source {
+                    return launch_in_package();
+                }
                 let _ = crate::logging::write(
                     &store.data,
                     Some(&id),
                     &format!("{}LaunchFallback", profile.app),
                     &format!("执行别名不可用，改用已安装的桌面应用：{error}"),
                 );
-                return Ok(isolated_command(executable)?.spawn()?);
+                app_command(executable)?.spawn()?
             }
-            Err(Error::from(error))
-        });
-        let child = match spawned {
-            Ok(child) => child,
             Err(error) => {
                 return Err(Error::new(format!(
                     "无法启动桌面应用 {}：{error}",
@@ -198,6 +212,9 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             role: "main".into(),
         }];
         store.write_runtime(&id, &run)?;
+        if source {
+            return Ok(());
+        }
         // An appearance failure must not turn a successfully started application into a launch failure.
         if let Err(error) =
             launcher::appearance(&std::env::current_exe()?, &store.data, &id, pid, &created)
@@ -220,6 +237,17 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
     }
     result
 }
+
+fn unavailable_alias(error: &std::io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{
+        ERROR_CANT_ACCESS_FILE, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+    };
+    matches!(
+        error.raw_os_error().map(|code| code as u32),
+        Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_CANT_ACCESS_FILE)
+    )
+}
+
 fn watch(args: &[String]) -> Result<()> {
     let store = Storage::new(PathBuf::from(arg(args, "--data-dir")?))?;
     let id = arg(args, "--profile")?;
