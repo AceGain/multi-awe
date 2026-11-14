@@ -36,7 +36,8 @@ use windows_sys::Win32::{
 
 const MANAGER: &str = "manager-tray";
 const INSTANCE_PREFIX: &str = "profile-tray-";
-const VISIBLE_ITEMS: usize = 3;
+const VISIBLE_PROFILES: usize = 10;
+const VISIBLE_CHATS: usize = 10;
 
 enum TrayUpdate {
     Published(HashMap<u32, String>),
@@ -58,16 +59,16 @@ fn manager_menu(
     )?)?;
     if !profiles.is_empty() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
-        for profile in profiles.iter().take(VISIBLE_ITEMS) {
+        for profile in profiles.iter().take(VISIBLE_PROFILES) {
             menu.append(&profile_item(app, profile)?)?;
         }
-        if profiles.len() > VISIBLE_ITEMS {
+        if profiles.len() > VISIBLE_PROFILES {
             let more = Submenu::new(
                 app,
                 locale.text("更多实例", "更多實例", "More instances"),
                 true,
             )?;
-            for profile in profiles.iter().skip(VISIBLE_ITEMS) {
+            for profile in profiles.iter().skip(VISIBLE_PROFILES) {
                 more.append(&profile_item(app, profile)?)?;
             }
             menu.append(&more)?;
@@ -468,16 +469,16 @@ fn instance_menu(app: &AppHandle, display: &TrayDisplay) -> tauri::Result<Menu<t
                 None::<&str>,
             )
         };
-        for chat in display.chats.iter().take(VISIBLE_ITEMS) {
+        for chat in display.chats.iter().take(VISIBLE_CHATS) {
             menu.append(&chat_item(chat)?)?;
         }
-        if display.chats.len() > VISIBLE_ITEMS {
+        if display.chats.len() > VISIBLE_CHATS {
             let more = Submenu::new(
                 app,
                 locale.text("更多会话", "更多對話", "More conversations"),
                 true,
             )?;
-            for chat in display.chats.iter().skip(VISIBLE_ITEMS) {
+            for chat in display.chats.iter().skip(VISIBLE_CHATS) {
                 more.append(&chat_item(chat)?)?;
             }
             menu.append(&more)?;
