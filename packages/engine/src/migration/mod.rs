@@ -431,23 +431,23 @@ impl ImportedRoot {
             "codex-home/secrets/codex_auth.age",
             "codex-home/config.toml",
         ] {
-            if let Err(error) = fs::remove_file(self.root.join(name)) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    return Err(Error::new(format!(
-                        "导入失败，请检查新建资料目录：{}",
-                        self.root.display()
-                    )));
-                }
+            if let Err(error) = fs::remove_file(self.root.join(name))
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(Error::new(format!(
+                    "导入失败，请检查新建资料目录：{}",
+                    self.root.display()
+                )));
             }
         }
         for name in ["codex-home/secrets", "codex-home", "desktop-data", ""] {
-            if let Err(error) = fs::remove_dir(self.root.join(name)) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    return Err(Error::new(format!(
-                        "导入失败，新目录中有其他内容或无法清理，已保留：{}",
-                        self.root.display()
-                    )));
-                }
+            if let Err(error) = fs::remove_dir(self.root.join(name))
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(Error::new(format!(
+                    "导入失败，新目录中有其他内容或无法清理，已保留：{}",
+                    self.root.display()
+                )));
             }
         }
         self.committed = true;
