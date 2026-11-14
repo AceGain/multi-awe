@@ -181,6 +181,7 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
             &engine.storage.data,
             id,
             target,
+            None,
         )?;
     } else if profile.app == "opencode" {
         launcher::hidden(Path::new(&installation.path)).spawn()?;
@@ -188,6 +189,34 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         launcher::default_app(&installation)?;
     }
     Ok(json!({"message":"已请求重新打开实例窗口。"}))
+}
+
+/// Open a local chat through the chosen instance's own Electron second-instance channel.
+pub fn open_codex_thread(engine: &Engine, id: &str, thread: Option<uuid::Uuid>) -> Result<()> {
+    let snapshot = engine.refresh()?;
+    let config = engine.storage.read()?;
+    let profile = get(&config, id)?;
+    require(
+        profile.app == "chatgpt" && profile.source != "default",
+        "此入口仅适用于独立 ChatGPT 实例。",
+    )?;
+    let main = app_processes(&snapshot, id)
+        .find(|p| p.role == "main" && alive(p.pid, &p.created_at))
+        .ok_or_else(|| Error::new("实例已经退出。"))?;
+    let link = format!(
+        "codex://threads/{}",
+        thread.map(|id| id.to_string()).unwrap_or("new".into())
+    );
+    let installation =
+        installation::detect().ok_or_else(|| Error::new("未检测到 ChatGPT 安装。"))?;
+    launcher::reopen(
+        &installation,
+        &engine.executable,
+        &engine.storage.data,
+        id,
+        main,
+        Some(&link),
+    )
 }
 
 pub(crate) fn chatgpt_admin_focus(store: &storage::Storage, id: &str) -> Result<()> {

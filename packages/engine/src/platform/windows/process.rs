@@ -268,6 +268,10 @@ fn command(process: Handle) -> String {
     )
 }
 pub fn scan() -> Result<Vec<ProcessInfo>> {
+    scan_named(&[])
+}
+
+pub(crate) fn scan_named(names: &[&str]) -> Result<Vec<ProcessInfo>> {
     unsafe {
         let snapshot = OwnedHandle(CreateToolhelp32Snapshot(2, 0));
         require(snapshot.0 as isize != -1, "无法枚举系统进程。")?;
@@ -277,6 +281,15 @@ pub fn scan() -> Result<Vec<ProcessInfo>> {
         let mut output = Vec::new();
         let visible = super::window::visible_pids();
         while more != 0 {
+            let name = string(entry.exe.as_ptr());
+            if !names.is_empty()
+                && !names
+                    .iter()
+                    .any(|expected| name.eq_ignore_ascii_case(expected))
+            {
+                more = Process32NextW(snapshot.0, &mut entry);
+                continue;
+            }
             let process = OwnedHandle(OpenProcess(0x1000 | 0x10, 0, entry.pid));
             let process = if process.0.is_null() {
                 OwnedHandle(OpenProcess(0x1000, 0, entry.pid))
@@ -296,7 +309,7 @@ pub fn scan() -> Result<Vec<ProcessInfo>> {
                     pid: entry.pid,
                     parent_pid: entry.parent,
                     created_at: created_at(created),
-                    name: string(entry.exe.as_ptr()),
+                    name,
                     profile_id: None,
                     role: "unassigned".into(),
                     memory,

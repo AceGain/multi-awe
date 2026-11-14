@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useDocumentVisibility } from '@vueuse/core'
@@ -20,6 +21,7 @@ const route = useRoute()
 const router = useRouter()
 const manager = useManagerStore()
 const isDesktop = desktop
+const appVersion = ref('')
 const hidden = ref(false)
 const visibility = useDocumentVisibility()
 const interval = computed(() => (hidden.value || visibility.value === 'hidden' ? 10000 : 2000))
@@ -30,9 +32,7 @@ const listeners: UnlistenFn[] = []
 let ready = false
 const queued: string[][] = []
 watch(
-  () => JSON.stringify(manager.config?.profiles.map(({ id, name, color, app }) => [
-    id, name, color, app, manager.runtime(id)?.mainPid != null,
-  ])),
+  () => JSON.stringify(manager.config?.profiles.map(({ id, name }) => [id, name])),
   () => {
     if (isDesktop)
       void invoke('set_tray_profiles').catch((reason) => manager.report(reason))
@@ -51,12 +51,17 @@ async function launch(args: string[]) {
     return
   }
   await router.push(`/instances/${id}`)
+  if (args.includes('--details')) return
   const focus = args.includes('--focus')
   const state = manager.runtime(id!)?.state
   await manager.action(id!, (focus || state === 'unknown') && manager.canFocus(id!) ? 'focus' : 'start')
 }
 onMounted(async () => {
+  window.addEventListener('keydown', preventPageSelectAll)
   if (isDesktop) {
+    void getVersion()
+      .then((version) => { appVersion.value = version })
+      .catch((error) => console.warn('未能读取应用版本。', error))
     listeners.push(
       await listen<{ message: string }>('runtime-error', (event) => {
         manager.monitorError = event.payload.message
@@ -93,8 +98,16 @@ onMounted(async () => {
   }
 })
 onUnmounted(() => {
+  window.removeEventListener('keydown', preventPageSelectAll)
   listeners.forEach((stop) => stop())
 })
+function preventPageSelectAll(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return
+  const target = event.target
+  if (target instanceof HTMLElement &&
+      (target.matches('input, textarea') || target.isContentEditable)) return
+  event.preventDefault()
+}
 const currentProfile = computed(() =>
   manager.profiles.find((profile) => profile.id === route.params.id),
 )
@@ -147,13 +160,8 @@ const pageTitle = computed(
             ? '正在读取本机配置…'
             : `${manager.profiles.length} 个实例 · ${manager.snapshot?.profiles.filter((profile) => profile.state === 'running').length ?? 0} 个运行中`
         }}</span>
-        <span class="hidden truncate sm:block">{{
-          isDesktop
-            ? manager.config?.settings.closeBehavior === 'exit'
-              ? '关闭窗口退出管理器 · 实例继续运行'
-              : '关闭窗口隐藏到托盘 · 实例继续运行'
-            : '在桌面应用中使用本机管理功能'
-        }}</span>
+        <span v-if="appVersion" class="shrink-0 tabular-nums">v{{ appVersion }}</span>
+        <span v-else-if="!isDesktop" class="hidden truncate sm:block">在桌面应用中使用本机管理功能</span>
       </footer>
     </SidebarInset>
     <AppNotifications />

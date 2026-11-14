@@ -163,6 +163,7 @@ pub(crate) fn reopen(
     data: &Path,
     id: &str,
     target: &ProcessInfo,
+    codex_link: Option<&str>,
 ) -> Result<()> {
     let pid = target.pid.to_string();
     let created = &target.created_at;
@@ -171,6 +172,9 @@ pub(crate) fn reopen(
         .args(["--package-reopen", "--data-dir"])
         .arg(data)
         .args(["--profile", id, "--pid", &pid, "--created", created]);
+    if let Some(link) = codex_link {
+        helper.args(["--codex-link", link]);
+    }
     // Reopen in the same package context as the running instance. Existing
     // profiles may still be running a process from a breakaway or direct launch.
     if installation.family == super::installation::FAMILY
@@ -179,11 +183,14 @@ pub(crate) fn reopen(
         if super::installation::chatgpt_alias()?.is_some() {
             helper.arg("--chatgpt-use-alias");
         } else {
+            let link_argument = codex_link
+                .map(|link| format!(" --codex-link {link}"))
+                .unwrap_or_default();
             return packaged_helper(
                 installation,
                 exe,
                 &format!(
-                    "--package-reopen --data-dir \"{}\" --profile {id} --pid {pid} --created {created}",
+                    "--package-reopen --data-dir \"{}\" --profile {id} --pid {pid} --created {created}{link_argument}",
                     data.display()
                 ),
             );

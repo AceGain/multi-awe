@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { BoxesIcon, ChevronRightIcon, PlusIcon, SearchIcon, SettingsIcon } from '@lucide/vue'
+import {
+  BoxesIcon, ChevronRightIcon, CrosshairIcon, FolderOpenIcon, InfoIcon,
+  PencilIcon, PlayIcon, PlusIcon, SearchIcon, SettingsIcon,
+} from '@lucide/vue'
+import { ContextMenuGroup, ContextMenuItem, ContextMenuSeparator } from 'reka-ui'
 import InstanceStatus from '@/components/InstanceStatus.vue'
+import SidebarContextMenu from '@/components/SidebarContextMenu.vue'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   CommandDialog,
@@ -38,6 +43,8 @@ const manager = useManagerStore()
 const { isMobile, state, setOpenMobile } = useSidebar()
 const commandOpen = ref(false)
 const createOpen = ref(false)
+const editingId = ref<string>()
+const editingProfile = computed(() => manager.profiles.find((profile) => profile.id === editingId.value))
 const groupOpen = ref<Record<string, boolean>>({})
 const isIconSidebar = computed(() => !isMobile.value && state.value === 'collapsed')
 const profileGroups = computed(() =>
@@ -60,6 +67,18 @@ function openCommand() {
 function openCreate() {
   setOpenMobile(false)
   createOpen.value = true
+}
+function openDetails(id: string) {
+  navigate()
+  void router.push(`/instances/${id}`)
+}
+function canStart(id: string) {
+  const state = manager.runtime(id)?.state
+  return state === 'stopped' || state === 'error'
+}
+function closeEditor() {
+  createOpen.value = false
+  editingId.value = undefined
 }
 function selectCommand(to: string) {
   commandOpen.value = false
@@ -156,23 +175,61 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
           <CollapsibleContent>
             <SidebarGroupContent>
               <SidebarMenu :aria-label="group.label">
-                <SidebarMenuItem v-for="profile in group.profiles" :key="profile.id">
-                  <SidebarMenuButton
-                    as-child
-                    :is-active="route.params.id === profile.id"
-                    :tooltip="profile.name"
-                  >
-                    <RouterLink :to="`/instances/${profile.id}`" @click="navigate">
-                      <ProfileIcon
-                        :app="profile.app"
-                        size="sm"
-                        :color="profile.source === 'default' ? undefined : profile.color"
-                      />
-                      <span class="pr-12">{{ profile.name }}</span>
-                    </RouterLink>
-                  </SidebarMenuButton>
-                  <SidebarMenuBadge><InstanceStatus :profile-id="profile.id" /></SidebarMenuBadge>
-                </SidebarMenuItem>
+                <SidebarContextMenu v-for="profile in group.profiles" :key="profile.id">
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      as-child
+                      :is-active="route.params.id === profile.id"
+                      :tooltip="profile.name"
+                    >
+                      <RouterLink :to="`/instances/${profile.id}`" @click="navigate">
+                        <ProfileIcon
+                          :app="profile.app"
+                          size="sm"
+                          :color="profile.source === 'default' ? undefined : profile.color"
+                        />
+                        <span class="pr-12">{{ profile.name }}</span>
+                      </RouterLink>
+                    </SidebarMenuButton>
+                    <SidebarMenuBadge><InstanceStatus :profile-id="profile.id" /></SidebarMenuBadge>
+                  </SidebarMenuItem>
+                  <template #actions>
+                    <ContextMenuGroup>
+                      <ContextMenuItem
+                        v-if="manager.canFocus(profile.id)"
+                        :disabled="manager.busy[profile.id] || !!manager.monitorError"
+                        @select="manager.action(profile.id, 'focus')"
+                      >
+                        <CrosshairIcon /> 定位窗口
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        v-else
+                        :disabled="!canStart(profile.id) || manager.busy[profile.id] || !!manager.monitorError"
+                        @select="manager.action(profile.id, 'start')"
+                      >
+                        <PlayIcon /> 启动实例
+                      </ContextMenuItem>
+                      <ContextMenuItem @select="openDetails(profile.id)">
+                        <InfoIcon /> 查看详情
+                      </ContextMenuItem>
+                    </ContextMenuGroup>
+                    <ContextMenuSeparator class="bg-border mx-1 my-1 h-px" />
+                    <ContextMenuGroup>
+                      <ContextMenuItem
+                        :disabled="manager.busy[profile.id] || manager.busy.saveProfile"
+                        @select="editingId = profile.id"
+                      >
+                        <PencilIcon /> 编辑配置
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        :disabled="manager.busy.folder"
+                        @select="manager.openFolder('profile', profile.id)"
+                      >
+                        <FolderOpenIcon /> 打开资料目录
+                      </ContextMenuItem>
+                    </ContextMenuGroup>
+                  </template>
+                </SidebarContextMenu>
               </SidebarMenu>
             </SidebarGroupContent>
           </CollapsibleContent>
@@ -225,8 +282,10 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
     </CommandList>
   </CommandDialog>
   <ProfileEditor
-    v-if="createOpen"
-    @close="createOpen = false"
+    v-if="createOpen || editingProfile"
+    :key="editingProfile?.id ?? 'new'"
+    :profile="editingProfile"
+    @close="closeEditor"
     @imported="id => router.push(`/instances/${id}`)"
   />
 </template>
