@@ -161,16 +161,20 @@ export default function InstanceDetailPage(props: DetailProps) {
             <dt>{t('instances.id')}</dt><dd className="break-all text-xs select-text">{profile.id}</dd>
           </dl>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" label={t('sidebar.edit')} icon={<Pencil size={16} />} onClick={props.openEditor} />
-            <Button size="sm" label={t('instances.openData')} icon={<FolderOpen size={16} />} onClick={() => props.openFolder(profile.id)} />
-            <Button size="sm" label={t('instances.desktopShortcut')} icon={<Link size={16} />} onClick={() => setDialog('shortcut')} />
+            <Button size="sm" label={t('instances.edit')} tooltip={t('sidebar.edit')} icon={<Pencil size={16} />} onClick={props.openEditor} />
+            <Button size="sm" label={t('instances.detailData')} tooltip={t('instances.openData')}
+              icon={<FolderOpen size={16} />} onClick={() => props.openFolder(profile.id)} />
+            <Button size="sm" label={t('instances.detailShortcut')} tooltip={t('instances.desktopShortcut')}
+              icon={<Link size={16} />} onClick={() => setDialog('shortcut')} />
             {profile.app === 'chatgpt' && <>
-              <Button size="sm" label={t('instances.export')} icon={<Download size={16} />} onClick={() => setDialog('export')} />
-              <Button size="sm" label={t('migration.updateLogin')} icon={<KeyRound size={16} />}
-                isDisabled={!props.canUpdateLogin} tooltip={!props.canUpdateLogin ? t('migration.stopToUpdateLogin') : undefined}
+              <Button size="sm" label={t('instances.detailExport')} tooltip={t('instances.export')}
+                icon={<Download size={16} />} onClick={() => setDialog('export')} />
+              <Button size="sm" label={t('instances.detailUpdateLogin')} icon={<KeyRound size={16} />}
+                isDisabled={!props.canUpdateLogin} tooltip={t(props.canUpdateLogin ? 'migration.updateLogin' : 'migration.stopToUpdateLogin')}
                 onClick={() => setDialog('updateLogin')} />
             </>}
-            <Button size="sm" variant="ghost" label={t('instances.removeManagement')} icon={<Trash size={16} />} isDisabled={!props.canRemove} onClick={() => setDialog('remove')} />
+            <Button size="sm" variant="ghost" label={t('instances.detailRemove')} tooltip={t('instances.removeManagement')}
+              icon={<Trash size={16} />} isDisabled={!props.canRemove} onClick={() => setDialog('remove')} />
           </div>
           <p className="text-xs text-(--color-text-secondary)">{t('instances.removeHint')}</p>
         </div>
