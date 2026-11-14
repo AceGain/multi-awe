@@ -1,0 +1,21 @@
+node_modules/
+dist/
+target/
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.local-tests/
+
+# Local credentials, signing material, and exported login state
+auth.json
+credentials.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.age
+*.mawemig
+!packages/engine/tests/fixtures/login-v1.mawemig

@@ -1,0 +1,421 @@
+mod appearance;
+pub mod error;
+pub mod helpers;
+pub mod identity;
+pub mod logging;
+pub mod migration;
+pub mod models;
+pub mod platform;
+pub mod profiles;
+pub mod proxy;
+pub mod runtime;
+pub mod storage;
+use error::{Error, Result};
+use models::*;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+pub use storage::Storage;
+use ts_rs::TS;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "action")]
+pub enum Request {
+    #[serde(rename = "bootstrap")]
+    Bootstrap,
+    #[serde(rename = "snapshot")]
+    Snapshot,
+    #[serde(rename = "retryIoSampling")]
+    RetryIoSampling,
+    #[serde(rename = "enableIoSampling")]
+    EnableIoSampling,
+    #[serde(rename = "logs")]
+    Logs,
+    #[serde(rename = "saveProfile")]
+    SaveProfile {
+        profile: ProfileInput,
+        id: Option<String>,
+    },
+    #[serde(rename = "removeProfile")]
+    RemoveProfile { id: String },
+    #[serde(rename = "saveSettings")]
+    SaveSettings { settings: Settings },
+    #[serde(rename = "start")]
+    Start { id: String },
+    #[serde(rename = "focus")]
+    Focus { id: String },
+    #[serde(rename = "stop")]
+    Stop { id: String },
+    #[serde(rename = "forceStop")]
+    ForceStop { id: String },
+    #[serde(rename = "restart")]
+    Restart { id: String },
+    #[serde(rename = "applyAppearance")]
+    ApplyAppearance { id: String },
+    #[serde(rename = "checkProxy")]
+    CheckProxy { proxy: ProxyConfig },
+    #[serde(rename = "shortcut")]
+    Shortcut {
+        id: String,
+        name: String,
+        #[serde(default)]
+        replace: bool,
+    },
+    #[serde(rename = "openFolder")]
+    OpenFolder { target: String, id: Option<String> },
+    #[serde(rename = "chooseDirectory")]
+    ChooseDirectory,
+    #[serde(rename = "chooseMigrationFile")]
+    ChooseMigrationFile { save: bool },
+    #[serde(rename = "exportLogin")]
+    ExportLogin {
+        id: String,
+        path: String,
+        #[ts(type = "string")]
+        password: migration::Password,
+    },
+    #[serde(rename = "importLogin")]
+    ImportLogin {
+        path: String,
+        root: String,
+        name: String,
+        #[ts(type = "string")]
+        password: migration::Password,
+    },
+    #[serde(rename = "restore")]
+    Restore,
+}
+type Listener = Arc<dyn Fn(Snapshot) + Send + Sync>;
+type ErrorListener = Arc<dyn Fn(Error) + Send + Sync>;
+pub struct Engine {
+    pub storage: Storage,
+    pub executable: PathBuf,
+    gate: Mutex<()>,
+    snapshot: Mutex<Option<Snapshot>>,
+    listener: Mutex<Option<Listener>>,
+    errors: Mutex<Option<ErrorListener>>,
+    interval: AtomicU64,
+    io: platform::windows::io::IoSampler,
+    appearance: appearance::Supervisor,
+}
+impl Engine {
+    pub fn new(data: PathBuf, executable: PathBuf) -> Result<Arc<Self>> {
+        Ok(Arc::new(Self {
+            storage: Storage::new(data)?,
+            executable,
+            gate: Mutex::new(()),
+            snapshot: Mutex::new(None),
+            listener: Mutex::new(None),
+            errors: Mutex::new(None),
+            interval: AtomicU64::new(2000),
+            io: platform::windows::io::IoSampler::default(),
+            appearance: appearance::Supervisor::default(),
+        }))
+    }
+    pub fn listen(&self, listener: Listener) {
+        *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener);
+    }
+    pub fn listen_errors(&self, listener: ErrorListener) {
+        *self.errors.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener);
+    }
+    pub fn set_visible(&self, visible: bool) {
+        self.interval
+            .store(if visible { 2000 } else { 10000 }, Ordering::Relaxed);
+    }
+    pub fn start_monitor(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            loop {
+                let Some(engine) = weak.upgrade() else { break };
+                let delay = engine.interval.load(Ordering::Relaxed);
+                if let Err(error) = engine.refresh()
+                    && let Some(listener) = engine
+                        .errors
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone()
+                {
+                    listener(error);
+                }
+                drop(engine);
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+        });
+    }
+    pub fn refresh(&self) -> Result<Snapshot> {
+        let _gate = self
+            .gate
+            .lock()
+            .map_err(|_| Error::new("引擎状态不可用。"))?;
+        let _lock = self.storage.lock()?;
+        let config = self.storage.read()?;
+        self.sample(&config)
+    }
+    fn sample(&self, config: &Config) -> Result<Snapshot> {
+        let previous = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let snapshot = runtime::sample(
+            &self.storage,
+            config,
+            &self.executable,
+            previous.as_ref(),
+            &self.io,
+            &self.appearance,
+        )?;
+        *self.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(snapshot.clone());
+        if let Some(listener) = self
+            .listener
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            listener(snapshot.clone());
+        }
+        Ok(snapshot)
+    }
+    pub fn cached(&self) -> Option<Snapshot> {
+        self.snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    pub fn stop_sampling(&self) {
+        self.io.stop();
+    }
+    pub fn execute(&self, request: Request) -> Result<Value> {
+        let result = self.execute_inner(&request);
+        if !matches!(
+            request,
+            Request::Bootstrap
+                | Request::Logs
+                | Request::Snapshot
+                | Request::ChooseDirectory
+                | Request::ChooseMigrationFile { .. }
+                | Request::CheckProxy { .. }
+        ) {
+            let action = serde_json::to_value(&request).unwrap_or_default();
+            let message = match &result {
+                Ok(value)
+                    if matches!(
+                        request,
+                        Request::EnableIoSampling | Request::RetryIoSampling
+                    ) =>
+                {
+                    value["ioSampling"]["message"].as_str().unwrap_or_else(|| {
+                        match value["ioSampling"]["state"].as_str() {
+                            Some("ready") => "磁盘和网络采样已就绪。",
+                            Some("starting") => "磁盘和网络采样正在建立基线。",
+                            _ => "磁盘和网络采样未就绪。",
+                        }
+                    })
+                }
+                Ok(value) => value["message"].as_str().unwrap_or("操作已完成。"),
+                Err(error) => &error.message,
+            };
+            let _ = logging::write(
+                &self.storage.data,
+                action["id"].as_str(),
+                action["action"].as_str().unwrap_or("operation"),
+                message,
+            );
+        }
+        result
+    }
+    fn execute_inner(&self, request: &Request) -> Result<Value> {
+        if matches!(request, Request::ChooseDirectory) {
+            return Ok(json!(platform::windows::shortcut::choose_directory()?));
+        }
+        if let Request::ChooseMigrationFile { save } = request {
+            return Ok(json!(platform::windows::shortcut::choose_migration_file(
+                *save
+            )?));
+        }
+        if let Request::CheckProxy { proxy } = request {
+            return proxy::check(proxy);
+        }
+        if matches!(request, Request::Snapshot) {
+            return Ok(json!(self.refresh()?));
+        }
+        let _gate = self
+            .gate
+            .lock()
+            .map_err(|_| Error::new("引擎状态不可用。"))?;
+        let _lock = self.storage.lock()?;
+        let mut config = if matches!(request, Request::Restore) {
+            self.storage.restore()?
+        } else {
+            self.storage.read()?
+        };
+        let result = match request {
+            Request::EnableIoSampling => {
+                self.io.enable(&self.executable)?;
+                Ok(json!(self.sample(&config)?))
+            }
+            Request::RetryIoSampling => {
+                self.io.retry(&self.executable)?;
+                Ok(json!(self.sample(&config)?))
+            }
+            Request::Bootstrap | Request::Restore => Ok(json!(self.bootstrap(config.clone()))),
+            Request::Logs => Ok(json!(logging::read(&self.storage.data))),
+            Request::SaveProfile { profile, id } => {
+                profiles::save(self, &mut config, profile.clone(), id.as_deref())
+            }
+            Request::ExportLogin { id, path, password } => {
+                migration::export(profiles::get(&config, id)?, Path::new(path), password)
+            }
+            Request::ImportLogin {
+                path,
+                root,
+                name,
+                password,
+            } => migration::import(self, &mut config, Path::new(path), root, name, password),
+            Request::SaveSettings { settings } => {
+                storage::validate_settings(settings)?;
+                config.settings = settings.clone();
+                self.storage.save(&mut config)?;
+                Ok(json!(config))
+            }
+            Request::RemoveProfile { id } => {
+                profiles::get(&config, id)?;
+                let snapshot = self.sample(&config)?;
+                error::require(
+                    snapshot
+                        .profiles
+                        .iter()
+                        .find(|p| p.id == *id)
+                        .is_some_and(|p| ["stopped", "error"].contains(&p.state.as_str())),
+                    "请先停止实例，再移除管理记录。",
+                )?;
+                config.profiles.retain(|p| p.id != *id);
+                self.storage.save(&mut config)?;
+                Ok(json!(config))
+            }
+            Request::Start { id } => profiles::start(self, &config, id),
+            Request::Focus { id } => profiles::focus(self, &config, id),
+            Request::Stop { id } => profiles::stop(self, &config, id, false),
+            Request::ForceStop { id } => profiles::stop(self, &config, id, true),
+            Request::Restart { id } => profiles::restart(self, &config, id),
+            Request::ApplyAppearance { id } => profiles::appearance(self, &config, id),
+            Request::Shortcut { id, name, replace } => {
+                let profile = profiles::get(&config, id)?;
+                let icon = if profile.source != "default" {
+                    platform::windows::installation::for_app(&profile.app)
+                        .map(|i| platform::windows::icon::ensure(&self.storage.data, profile, &i))
+                        .transpose()?
+                } else {
+                    None
+                };
+                let target = platform::windows::shortcut::desktop()?.join(format!("{name}.lnk"));
+                platform::windows::shortcut::create(
+                    &target,
+                    &self.executable,
+                    id,
+                    name,
+                    icon.as_deref(),
+                    *replace,
+                )?;
+                Ok(json!({"message":"桌面快捷方式已创建。","path":target}))
+            }
+            Request::OpenFolder { target, id } => {
+                let path = match target.as_str() {
+                    "data" => self.storage.data.clone(),
+                    "logs" => self.storage.data.join("logs"),
+                    "profile" => {
+                        let p = profiles::get(&config, id.as_deref().unwrap_or_default())?;
+                        error::require(p.source != "default", "默认实例资料由官方应用管理。")?;
+                        p.root.clone().into()
+                    }
+                    _ => return Err(Error::new("目录类型无效。")),
+                };
+                std::fs::create_dir_all(&path)?;
+                platform::windows::shortcut::open(&path)?;
+                Ok(json!({"message":"已打开目录。"}))
+            }
+            _ => unreachable!(),
+        };
+        if result.is_ok()
+            && !matches!(
+                request,
+                Request::Bootstrap | Request::Logs | Request::OpenFolder { .. }
+            )
+            && let Err(error) = self.sample(&config)
+            && let Some(listener) = self
+                .errors
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        {
+            listener(error);
+        }
+        result
+    }
+    fn bootstrap(&self, config: Config) -> Bootstrap {
+        let mut candidates = Vec::new();
+        if let Some(local) = std::env::var_os("LOCALAPPDATA")
+            && let Ok(dir) = std::fs::read_dir(PathBuf::from(local).join("ChatGPT-Profiles"))
+        {
+            for item in dir.flatten() {
+                let root = item.path();
+                if root.join("codex-home").is_dir() && root.join("desktop-data").is_dir() {
+                    candidates.push(Candidate {
+                        name: format!(
+                            "ChatGPT {}",
+                            item.file_name().to_string_lossy().replace("Account-", "")
+                        ),
+                        root: root.to_string_lossy().into_owned(),
+                    });
+                }
+            }
+        }
+        Bootstrap {
+            config,
+            data_dir: self.storage.data.to_string_lossy().into_owned(),
+            installation: platform::windows::installation::detect(),
+            opencode_installation: platform::windows::installation::detect_opencode(),
+            candidates,
+            logs: logging::read(&self.storage.data),
+        }
+    }
+}
+pub fn parse_windows_args(command: &str) -> Vec<String> {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn CommandLineToArgvW(command: *const u16, count: *mut i32) -> *mut *mut u16;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+    unsafe {
+        let mut count = 0;
+        let args = CommandLineToArgvW(platform::windows::ffi::wide(command).as_ptr(), &mut count);
+        if args.is_null() {
+            return Vec::new();
+        }
+        let result = (0..count as usize)
+            .map(|i| platform::windows::ffi::string(*args.add(i)))
+            .collect();
+        LocalFree(args as _);
+        result
+    }
+}
+pub fn export_requests(path: &Path) -> Result<()> {
+    std::fs::write(
+        path,
+        format!(
+            "// Generated from Rust. Do not edit.\nimport type {{ ProfileInput, Settings, ProxyConfig }} from './native'\nexport {}\n",
+            Request::decl()
+        ),
+    )?;
+    Ok(())
+}

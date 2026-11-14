@@ -1,0 +1,359 @@
+use crate::{
+    error::Result,
+    models::*,
+    platform::windows::{installation, launcher, paths, process},
+    storage::Storage,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
+pub(crate) fn sample(
+    storage: &Storage,
+    config: &Config,
+    exe: &Path,
+    previous: Option<&Snapshot>,
+    io: &crate::platform::windows::io::IoSampler,
+    appearance: &crate::appearance::Supervisor,
+) -> Result<Snapshot> {
+    let mut processes = process::scan()?;
+    let mut excluded: HashSet<u32> = processes
+        .iter()
+        .filter(|p| {
+            paths::same(&p.executable, &exe.to_string_lossy())
+                && !p.command.contains("--appearance-helper")
+        })
+        .map(|p| p.pid)
+        .collect();
+    for _ in 0..30 {
+        let mut changed = false;
+        for p in &processes {
+            if excluded.contains(&p.parent_pid)
+                && !p.name.eq_ignore_ascii_case("ChatGPT.exe")
+                && !p.name.eq_ignore_ascii_case("OpenCode.exe")
+                && !p.name.eq_ignore_ascii_case("opencode-cli.exe")
+                && !p.command.contains("--appearance-helper")
+                && excluded.insert(p.pid)
+            {
+                changed = true
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut owners: HashMap<u32, (String, String)> = HashMap::new();
+    let mut records = HashMap::new();
+    for profile in &config.profiles {
+        let record = storage.runtime(&profile.id);
+        let installation = installation::for_app(&profile.app);
+        let app_exe = if profile.app == "opencode" {
+            "OpenCode.exe"
+        } else {
+            "ChatGPT.exe"
+        };
+        for p in &processes {
+            if p.name.eq_ignore_ascii_case(app_exe)
+                && !p.command.is_empty()
+                && !p.command.contains("--type=")
+            {
+                let matched = if profile.source == "default" {
+                    installation
+                        .as_ref()
+                        .is_some_and(|i| paths::same(&p.executable, &i.path))
+                        && !p.command.contains("--user-data-dir")
+                } else {
+                    let expected = Path::new(&profile.root)
+                        .join(if profile.app == "opencode" {
+                            "desktop"
+                        } else {
+                            "desktop-data"
+                        })
+                        .to_string_lossy()
+                        .to_lowercase();
+                    let args = super::parse_windows_args(&p.command);
+                    args.iter()
+                        .any(|a| paths::same(a, &format!("--user-data-dir={expected}")))
+                };
+                if matched {
+                    owners.insert(p.pid, (profile.id.clone(), "main".into()));
+                }
+            }
+            if paths::same(&p.executable, &exe.to_string_lossy())
+                && p.command.contains("--appearance-helper")
+                && super::parse_windows_args(&p.command)
+                    .windows(2)
+                    .any(|args| args == ["--profile", profile.id.as_str()])
+            {
+                excluded.remove(&p.pid);
+                owners.insert(p.pid, (profile.id.clone(), "helper".into()));
+            }
+        }
+        for identity in &record.identities {
+            if let Some(p) = processes.iter().find(|p| {
+                p.pid == identity.pid && process::same_creation(&p.created_at, &identity.created_at)
+            }) {
+                owners
+                    .entry(p.pid)
+                    .or_insert((profile.id.clone(), identity.role.clone()));
+            }
+        }
+        records.insert(profile.id.clone(), record);
+    }
+    let by_pid: HashMap<_, _> = processes.iter().map(|p| (p.pid, p)).collect();
+    for _ in 0..30 {
+        let mut changed = false;
+        for p in &processes {
+            if excluded.contains(&p.pid) || owners.contains_key(&p.pid) {
+                continue;
+            }
+            if let Some((id, role)) = owners.get(&p.parent_pid).cloned()
+                && role != "helper"
+                && by_pid
+                    .get(&p.parent_pid)
+                    .is_some_and(|parent| parent.creation_ticks <= p.creation_ticks)
+            {
+                owners.insert(p.pid, (id, "child".into()));
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    processes.retain(|p| {
+        !excluded.contains(&p.pid)
+            && (owners.contains_key(&p.pid)
+                || [
+                    "chatgpt.exe",
+                    "codex.exe",
+                    "opencode.exe",
+                    "opencode-cli.exe",
+                ]
+                .contains(&p.name.to_lowercase().as_str()))
+    });
+    let sampled_at = now();
+    let elapsed = previous
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s.sampled_at).ok())
+        .map(|t| {
+            (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_milliseconds() as f64 / 1000.0
+        })
+        .unwrap_or(0.0);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(1);
+    for p in &mut processes {
+        if let Some((id, role)) = owners.get(&p.pid) {
+            p.profile_id = Some(id.clone());
+            p.role = if p.name.eq_ignore_ascii_case("codex.exe") {
+                "codex".into()
+            } else {
+                role.clone()
+            };
+        }
+        p.cpu = cpu_usage(p, previous, elapsed, cores);
+    }
+    let mut states = Vec::new();
+    for profile in &config.profiles {
+        let mut record = records.remove(&profile.id).unwrap_or_default();
+        let apps: Vec<_> = processes
+            .iter()
+            .filter(|p| p.profile_id.as_deref() == Some(&profile.id) && p.role != "helper")
+            .collect();
+        let main = apps.iter().find(|p| p.role == "main");
+        let mut state = if main.is_some() {
+            "running"
+        } else if apps.is_empty() {
+            "stopped"
+        } else {
+            "unknown"
+        };
+        let mut error = if state == "unknown" {
+            Some("存在归属此实例的残留进程。".into())
+        } else {
+            None
+        };
+        if state == "stopped" && record.phase == "starting" {
+            let age = chrono::DateTime::parse_from_rfc3339(&record.requested_at)
+                .map(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds())
+                .unwrap_or(61);
+            if age < 60 {
+                state = "starting"
+            } else {
+                state = "error";
+                error = Some("启动超时，未发现实例主进程。".into());
+            }
+        }
+        if state == "stopped" && record.phase == "error" {
+            state = "error";
+            error = record.error.clone();
+        }
+        if !apps.is_empty() && record.phase == "stopping" {
+            state = "stopping";
+        }
+        let mut appearance_error = crate::storage::read_json::<serde_json::Value>(
+            &storage
+                .data
+                .join(format!("runtime/{}.appearance.json", profile.id)),
+        )
+        .ok()
+        .and_then(|v| v["error"].as_str().map(String::from));
+        let helper_alive = processes
+            .iter()
+            .any(|p| p.profile_id.as_deref() == Some(&profile.id) && p.role == "helper");
+        match appearance.ensure(
+            &profile.id,
+            main.copied(),
+            record.appearance_owned && profile.source != "default" && state == "running",
+            helper_alive,
+            || {
+                let main = main.expect("recovery requires a live main process");
+                // Clear errors left by an older helper before starting its replacement.
+                let _ = crate::storage::write_json(
+                    &storage
+                        .data
+                        .join(format!("runtime/{}.appearance.json", profile.id)),
+                    &serde_json::json!({"error":null,"time":now(),"recovering":true}),
+                    None,
+                );
+                let result = launcher::appearance(
+                    exe,
+                    &storage.data,
+                    &profile.id,
+                    main.pid,
+                    &main.created_at,
+                );
+                let message = result
+                    .as_ref()
+                    .map(|_| "已提交窗口标识助手自动恢复请求。".to_string())
+                    .unwrap_or_else(|error| error.message.clone());
+                let _ = crate::logging::write(
+                    &storage.data,
+                    Some(&profile.id),
+                    "appearanceRecovery",
+                    &message,
+                );
+                result
+            },
+        ) {
+            Ok(true) => appearance_error = None,
+            Ok(false) => {}
+            Err(error) => appearance_error = Some(error.message),
+        }
+        record.phase = state.into();
+        record.error = error.clone();
+        record.identities = apps
+            .iter()
+            .map(|p| Identity {
+                pid: p.pid,
+                created_at: p.created_at.clone(),
+                role: p.role.clone(),
+            })
+            .collect();
+        if apps.is_empty() && state != "starting" {
+            record.appearance_owned = false;
+        }
+        storage.write_runtime(&profile.id, &record)?;
+        states.push(ProfileRuntime {
+            id: profile.id.clone(),
+            state: state.into(),
+            main_pid: main.map(|p| p.pid),
+            visible: apps.iter().any(|p| p.visible),
+            started_at: main.map(|p| p.created_at.clone()),
+            proxy: record.proxy,
+            applied_proxy: record.applied_proxy,
+            appearance_owned: record.appearance_owned,
+            appearance_error,
+            error,
+        });
+    }
+    let io_sampling = io.sample(&mut processes);
+    Ok(Snapshot {
+        config_revision: config.revision,
+        sampled_at,
+        logical_processors: cores,
+        profiles: states,
+        processes,
+        io_sampling,
+    })
+}
+
+fn cpu_usage(
+    process: &ProcessInfo,
+    previous: Option<&Snapshot>,
+    elapsed: f64,
+    cores: u32,
+) -> Option<f64> {
+    let before = previous.and_then(|s| {
+        s.processes
+            .iter()
+            .find(|p| p.pid == process.pid && p.created_at == process.created_at)
+    });
+    let delta = before
+        .and_then(|old| Some(process.cpu_seconds? - old.cpu_seconds?))
+        .or_else(|| {
+            let start = chrono::DateTime::parse_from_rfc3339(&process.created_at).ok()?;
+            let old = chrono::DateTime::parse_from_rfc3339(&previous?.sampled_at).ok()?;
+            (start >= old).then_some(process.cpu_seconds).flatten()
+        });
+    delta
+        .filter(|d| *d >= 0.0 && elapsed > 0.0)
+        .map(|d| (d / elapsed / cores.max(1) as f64 * 100.0).min(100.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn process() -> ProcessInfo {
+        ProcessInfo {
+            pid: 42,
+            parent_pid: 1,
+            created_at: "2026-11-13T00:00:00Z".into(),
+            name: "codex.exe".into(),
+            profile_id: None,
+            role: "codex".into(),
+            memory: None,
+            cpu_seconds: Some(2.0),
+            cpu: None,
+            disk: None,
+            network: None,
+            visible: false,
+            command: String::new(),
+            executable: String::new(),
+            creation_ticks: 0,
+        }
+    }
+    fn previous() -> Snapshot {
+        Snapshot {
+            config_revision: 1,
+            sampled_at: "2026-11-13T00:00:00Z".into(),
+            logical_processors: 4,
+            profiles: vec![],
+            processes: vec![process()],
+            io_sampling: IoSampling::default(),
+        }
+    }
+    #[test]
+    fn cpu_normalized() {
+        let mut p = process();
+        p.cpu_seconds = Some(4.0);
+        assert_eq!(cpu_usage(&p, Some(&previous()), 2.0, 4), Some(25.0));
+        assert_eq!(cpu_usage(&p, None, 2.0, 4), None);
+    }
+    #[test]
+    fn pid_reuse_does_not_reuse_counter() {
+        let mut p = process();
+        p.created_at = "2026-11-13T00:00:01Z".into();
+        p.cpu_seconds = Some(1.0);
+        assert_eq!(cpu_usage(&p, Some(&previous()), 2.0, 4), Some(12.5));
+        p.cpu_seconds = None;
+        assert_eq!(cpu_usage(&p, Some(&previous()), 2.0, 4), None);
+    }
+    #[test]
+    fn old_missing_process_unavailable() {
+        let mut p = process();
+        p.pid = 99;
+        p.created_at = "2026-11-12T23:59:59Z".into();
+        assert_eq!(cpu_usage(&p, Some(&previous()), 2.0, 4), None);
+    }
+}
