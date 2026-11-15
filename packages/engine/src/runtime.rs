@@ -189,7 +189,18 @@ pub(crate) fn sample(
             error = record.error.clone();
         }
         if !apps.is_empty() && record.phase == "stopping" {
-            state = "stopping";
+            let age = chrono::DateTime::parse_from_rfc3339(&record.requested_at)
+                .map(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds())
+                .unwrap_or(0);
+            if age >= 15 {
+                state = "error";
+                error = Some("正常停止超时，实例仍在后台运行。可使用“强制结束”。".into());
+                record.phase = "error".into();
+                record.error = error.clone();
+                let _ = storage.write_runtime(&profile.id, &record);
+            } else {
+                state = "stopping";
+            }
         }
         let mut appearance_error = crate::storage::read_json::<serde_json::Value>(
             &storage
