@@ -256,7 +256,7 @@ fn watch(args: &[String]) -> Result<()> {
             let install = installation::for_app(&profile.app)
                 .ok_or_else(|| Error::new("桌面应用安装不可用。"))?;
             let icon = icon::ensure(&store.data, profile, &install)?;
-            appearance.apply(pid, &id, &profile.name, &icon, &std::env::current_exe()?)
+            appearance.apply(pid, profile, &icon, &std::env::current_exe()?)
         })();
         let error = result.err().map(|e: Error| e.message);
         let _ = storage::write_json(
