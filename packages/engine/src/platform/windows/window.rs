@@ -119,7 +119,9 @@ pub fn control(pid: u32, close: bool) -> usize {
         unsafe {
             let hwnd = window as Handle;
             if close {
-                PostMessageW(hwnd, 0x10, 0, 0);
+                if PostMessageW(hwnd, 0x10, 0, 0) == 0 {
+                    continue;
+                }
             } else {
                 ShowWindowAsync(hwnd, if IsIconic(hwnd) != 0 { 9 } else { 5 });
                 SetForegroundWindow(hwnd);

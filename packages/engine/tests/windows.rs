@@ -308,9 +308,7 @@ fn process_ownership_and_termination() {
     assert!(engine.execute(Request::Restart { id: id.clone() }).is_err());
     assert!(multi_awe_engine::profiles::alive(main.id(), &before));
     assert!(process::terminate(0, &before).is_err());
-    engine
-        .execute(Request::ForceStop { id: id.clone() })
-        .unwrap();
+    engine.execute(Request::Stop { id: id.clone() }).unwrap();
     main.wait().unwrap();
     assert!(sentinel.try_wait().unwrap().is_none());
     assert!(!process::scan().unwrap().iter().any(|p| p.pid == child));
