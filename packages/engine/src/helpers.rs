@@ -29,7 +29,7 @@ pub fn dispatch(args: &[String]) -> Option<Result<()>> {
     } else if args.iter().any(|a| a == "--io-sampling-helper") {
         Some(crate::platform::windows::io::helper(args))
     } else {
-        None
+        crate::upgrade::dispatch(args)
     }
 }
 fn launch(args: &[String]) -> Result<()> {
