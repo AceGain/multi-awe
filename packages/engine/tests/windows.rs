@@ -94,6 +94,59 @@ fn application_migration_and_isolated_roots() {
     );
 }
 #[test]
+fn instance_order_persists_and_requires_every_current_id_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("manager");
+    let engine = Engine::new(data.clone(), host()).unwrap();
+    for app in ["chatgpt", "opencode"] {
+        engine
+            .execute(Request::SaveProfile {
+                profile: ProfileInput {
+                    app: app.into(),
+                    name: format!("{app} default"),
+                    source: "default".into(),
+                    ..draft(PathBuf::new())
+                },
+                id: None,
+            })
+            .unwrap();
+    }
+    let mut config = engine.storage.read().unwrap();
+    let first = config.profiles[0].id.clone();
+    let second = config.profiles[1].id.clone();
+    let config_file = data.join("config.json");
+    let before = std::fs::read(&config_file).unwrap();
+    for ids in [
+        vec![first.clone()],
+        vec![first.clone(), first.clone()],
+        vec![first.clone(), uuid::Uuid::new_v4().to_string()],
+        vec![first.clone(), second.clone(), first.clone()],
+    ] {
+        assert!(engine.execute(Request::ReorderProfiles { ids }).is_err());
+    }
+    let unchanged = engine
+        .execute(Request::ReorderProfiles {
+            ids: vec![first.clone(), second.clone()],
+        })
+        .unwrap();
+    assert_eq!(unchanged, json!(config));
+    assert_eq!(std::fs::read(config_file).unwrap(), before);
+
+    let reordered = engine
+        .execute(Request::ReorderProfiles {
+            ids: vec![second, first],
+        })
+        .unwrap();
+    config.profiles.reverse();
+    config.revision += 1;
+    assert_eq!(reordered, json!(config));
+    let reopened = Engine::new(data, host()).unwrap();
+    assert_eq!(
+        reopened.execute(Request::Bootstrap).unwrap()["config"],
+        reordered
+    );
+}
+#[test]
 fn config_paths_and_recovery() {
     let temp = tempfile::tempdir().unwrap();
     let engine = Engine::new(temp.path().join("manager"), host()).unwrap();
