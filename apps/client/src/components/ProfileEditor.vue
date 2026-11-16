@@ -192,40 +192,42 @@ onUnmounted(clearPassword)
     <DialogContent
       :aria-describedby="undefined"
       :show-close-button="!busy"
-      class="max-h-[90vh] overflow-y-auto sm:max-w-xl"
+      class="flex max-h-[90dvh] flex-col gap-0 overflow-clip p-0 sm:max-w-xl"
       @open-auto-focus="focusDialog"
       @escape-key-down="event => { if (busy) event.preventDefault() }"
       @interact-outside="event => { if (busy) event.preventDefault() }"
     >
-      <DialogHeader>
+      <DialogHeader class="min-h-16 shrink-0 justify-center border-b px-6 py-4 pr-14">
         <DialogTitle>{{ profile ? '编辑实例' : '新增实例' }}</DialogTitle>
       </DialogHeader>
-      <FieldGroup v-if="!profile">
-        <Field>
-          <div class="flex items-center gap-1">
-            <FieldLabel id="source-label">实例来源</FieldLabel>
-            <FieldHelp
-              label="实例来源"
-              text="新建实例会创建独立资料。历史实例使用已有的独立资料。导入实例从迁移包恢复。源实例沿用原版应用的资料、代理和窗口外观。"
-            />
-          </div>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            :model-value="editorSource"
-            :disabled="busy"
-            aria-labelledby="source-label"
-            @update:model-value="selectSource"
-          >
-            <ToggleGroupItem value="managed">新建实例</ToggleGroupItem>
-            <ToggleGroupItem value="imported">历史实例</ToggleGroupItem>
-            <ToggleGroupItem value="migration">导入实例</ToggleGroupItem>
-            <ToggleGroupItem value="default">源实例</ToggleGroupItem>
-          </ToggleGroup>
-        </Field>
-      </FieldGroup>
-      <form id="profile-form" @submit.prevent.stop="form.handleSubmit()">
+      <form
+        id="profile-form"
+        class="min-h-0 overflow-y-auto overscroll-contain px-6 py-5 scroll-py-5 [scrollbar-gutter:stable]"
+        @submit.prevent.stop="form.handleSubmit()"
+      >
         <FieldGroup>
+          <Field v-if="!profile">
+            <div class="flex items-center gap-1">
+              <FieldLabel id="source-label">实例来源</FieldLabel>
+              <FieldHelp
+                label="实例来源"
+                text="新建实例会创建独立资料。历史实例使用已有的独立资料。导入实例从迁移包恢复。源实例沿用原版应用的资料、代理和窗口外观。"
+              />
+            </div>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              :model-value="editorSource"
+              :disabled="busy"
+              aria-labelledby="source-label"
+              @update:model-value="selectSource"
+            >
+              <ToggleGroupItem value="managed">新建实例</ToggleGroupItem>
+              <ToggleGroupItem value="imported">历史实例</ToggleGroupItem>
+              <ToggleGroupItem value="migration">导入实例</ToggleGroupItem>
+              <ToggleGroupItem value="default">源实例</ToggleGroupItem>
+            </ToggleGroup>
+          </Field>
           <form.Field v-if="!profile" name="app" v-slot="{ field }">
             <Field>
               <FieldLabel id="app-label">实例类型</FieldLabel>
@@ -416,7 +418,7 @@ onUnmounted(clearPassword)
           </Field>
         </FieldGroup>
       </form>
-      <DialogFooter>
+      <DialogFooter class="shrink-0 border-t px-6 py-4">
         <Button variant="outline" type="button" :disabled="busy" @click="close">
           取消
         </Button>
