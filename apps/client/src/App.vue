@@ -53,8 +53,7 @@ async function launch(args: string[]) {
   await router.push(`/instances/${id}`)
   if (args.includes('--details')) return
   const focus = args.includes('--focus')
-  const state = manager.runtime(id!)?.state
-  await manager.action(id!, (focus || state === 'unknown') && manager.canFocus(id!) ? 'focus' : 'start')
+  await manager.action(id!, focus && manager.canFocus(id!) ? 'focus' : 'start')
 }
 onMounted(async () => {
   window.addEventListener('keydown', preventPageSelectAll)

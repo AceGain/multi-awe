@@ -58,7 +58,7 @@ test('unknown config versions and duplicate identities are rejected', () => {
 })
 
 test('application types are validated and legacy profiles default to ChatGPT', () => {
-  assert.equal(parseProfileInput({ ...input, app: 'opencode' }).app, 'opencode')
+  assert.throws(() => parseProfileInput({ ...input, app: 'opencode' }))
   assert.throws(() => parseProfileInput({ ...input, app: 'other' }))
   const { app, ...legacy } = input
   const config = parseConfig({

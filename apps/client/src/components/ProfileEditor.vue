@@ -79,12 +79,11 @@ const form = useForm({
     emit('close')
   },
 })
-const app = form.useStore((state) => state.values.app)
 const source = form.useStore((state) => state.values.source)
 const rootPlaceholder = computed(() => {
   if (importing.value) return '留空使用默认位置，或输入尚不存在的新目录'
   if (source.value === 'managed') return `默认：${manager.config?.settings.defaultRoot || '自动建立独立目录'}（自定义目录须为空）`
-  return app.value === 'opencode' ? '选择由 MultiAWE 创建的 OpenCode 资料目录' : '选择包含 desktop-data 和 codex-home 的资料目录'
+  return '选择包含 desktop-data 和 codex-home 的资料目录'
 })
 const rootHelp = computed(() => {
   if (props.profile) return '已有实例的资料目录不可修改。'
@@ -96,12 +95,7 @@ const rootHelp = computed(() => {
 function selectSource(value: unknown) {
   if (!value) return
   editorSource.value = value as EditorSource
-  if (editorSource.value === 'migration') {
-    form.setFieldValue('app', 'chatgpt')
-    form.setFieldValue('source', 'managed')
-  } else {
-    form.setFieldValue('source', editorSource.value)
-  }
+  form.setFieldValue('source', editorSource.value === 'migration' ? 'managed' : editorSource.value)
 }
 function updateImportParts(value: unknown) {
   if (!Array.isArray(value)) return
@@ -120,10 +114,6 @@ function focusDialog(event: Event) {
 }
 async function submitImport(value: ProfileInput) {
   importError.value = ''
-  if (value.app !== 'chatgpt') {
-    importError.value = '迁移包目前只支持导入 ChatGPT 实例。'
-    return
-  }
   if (!importPath.value.trim()) {
     importError.value = '请选择迁移包文件。'
     return
@@ -228,22 +218,6 @@ onUnmounted(clearPassword)
               <ToggleGroupItem value="default">源实例</ToggleGroupItem>
             </ToggleGroup>
           </Field>
-          <form.Field v-if="!profile" name="app" v-slot="{ field }">
-            <Field>
-              <FieldLabel id="app-label">实例类型</FieldLabel>
-              <ToggleGroup type="single" variant="outline" :model-value="field.state.value" aria-labelledby="app-label"
-                @update:model-value="(value) => {
-                  if (!value) return
-                  field.handleChange(value as ProfileInput['app'])
-                  form.setFieldValue('name', `${value === 'opencode' ? 'OpenCode' : 'ChatGPT'} ${manager.profiles.length + 1}`)
-                }">
-                <ToggleGroupItem value="chatgpt">ChatGPT</ToggleGroupItem>
-                <ToggleGroupItem value="opencode" :disabled="importing">OpenCode（实验性）</ToggleGroupItem>
-              </ToggleGroup>
-              <FieldDescription v-if="importing">迁移包目前只支持导入 ChatGPT 实例。</FieldDescription>
-              <FieldDescription v-else-if="app === 'opencode'">支持官方 Electron 桌面版，使用内部隔离入口；升级后需重新验证。新实例需要单独配置模型和登录。</FieldDescription>
-            </Field>
-          </form.Field>
           <form.Field name="name" v-slot="{ field }">
             <Field :data-invalid="field.state.meta.errors.length > 0">
               <FieldLabel for="profile-name">实例名称</FieldLabel>

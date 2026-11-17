@@ -30,67 +30,88 @@ fn draft(root: PathBuf) -> ProfileInput {
 }
 
 #[test]
-fn application_migration_and_isolated_roots() {
+fn legacy_mixed_config_preserves_chatgpt_and_ignores_removed_profiles() {
     let temp = tempfile::tempdir().unwrap();
-    let engine = Engine::new(temp.path().join("manager"), host()).unwrap();
-    let mut legacy = serde_json::to_value(draft(temp.path().join("legacy"))).unwrap();
-    legacy.as_object_mut().unwrap().remove("app");
-    let input: ProfileInput = serde_json::from_value(legacy).unwrap();
-    assert_eq!(input.app, "chatgpt");
-    let mut invalid = input.clone();
-    invalid.app = "unknown".into();
-    assert!(storage::validate_profile(&invalid).is_err());
-    for app in ["chatgpt", "opencode"] {
-        engine
-            .execute(Request::SaveProfile {
-                profile: ProfileInput {
-                    app: app.into(),
-                    name: format!("{app} default"),
-                    source: "default".into(),
-                    ..input.clone()
-                },
-                id: None,
-            })
-            .unwrap();
-    }
-    let root = temp.path().join("opencode");
-    let result = engine
+    let data = temp.path().join("manager");
+    let engine = Engine::new(data.clone(), host()).unwrap();
+    let chatgpt_root = temp.path().join("chatgpt");
+    engine
+        .execute(Request::SaveProfile {
+            profile: draft(chatgpt_root.clone()),
+            id: None,
+        })
+        .unwrap();
+    let saved = engine
         .execute(Request::SaveProfile {
             profile: ProfileInput {
-                app: "opencode".into(),
-                name: "OpenCode isolated".into(),
-                ..draft(root.clone())
+                name: "ChatGPT default".into(),
+                source: "default".into(),
+                ..draft(PathBuf::new())
             },
             id: None,
         })
         .unwrap();
-    assert!(root.join("desktop").is_dir());
-    assert!(root.join(".local/state").is_dir());
-    assert!(!root.join("codex-home").exists());
-    let mut profile: Profile = serde_json::from_value(result["profile"].clone()).unwrap();
-    profile.input.app = "chatgpt".into();
-    assert!(
-        engine
-            .execute(Request::SaveProfile {
-                profile: profile.input,
-                id: Some(profile.id)
-            })
-            .is_err()
+    let expected = saved["config"].clone();
+    let chatgpt_marker = chatgpt_root.join("codex-home/keep.txt");
+    std::fs::write(&chatgpt_marker, "chatgpt data").unwrap();
+
+    let root = temp.path().join("retired");
+    let desktop = root.join("desktop");
+    std::fs::create_dir_all(&desktop).unwrap();
+    let retired_marker = desktop.join("keep.txt");
+    std::fs::write(&retired_marker, "retired data").unwrap();
+    let retired = Profile {
+        id: uuid::Uuid::new_v4().to_string(),
+        created_at: now(),
+        input: ProfileInput {
+            app: "opencode".into(),
+            name: "Retired profile".into(),
+            source: "imported".into(),
+            ..draft(root)
+        },
+    };
+    let mut mixed = expected.clone();
+    let profiles = mixed["profiles"].as_array_mut().unwrap();
+    profiles[0].as_object_mut().unwrap().remove("app");
+    profiles.insert(1, json!(retired));
+    let config_file = data.join("config.json");
+    let backup_file = data.join("config.backup.json");
+    let mixed_bytes = serde_json::to_vec(&mixed).unwrap();
+    std::fs::write(&config_file, &mixed_bytes).unwrap();
+    std::fs::write(&backup_file, &mixed_bytes).unwrap();
+
+    let bootstrap = engine.execute(Request::Bootstrap).unwrap();
+    assert_eq!(bootstrap["config"], expected);
+    assert_eq!(std::fs::read(&config_file).unwrap(), mixed_bytes);
+    for app in ["opencode", "unknown"] {
+        assert!(
+            engine
+                .execute(Request::SaveProfile {
+                    profile: ProfileInput {
+                        app: app.into(),
+                        ..retired.input.clone()
+                    },
+                    id: None,
+                })
+                .is_err()
+        );
+    }
+    assert!(engine.execute(Request::Start { id: retired.id }).is_err());
+    std::fs::write(&config_file, "{bad").unwrap();
+    let restored = engine.execute(Request::Restore).unwrap();
+    assert_eq!(restored["config"], expected);
+    assert_eq!(
+        engine.execute(Request::Bootstrap).unwrap()["config"],
+        expected
     );
-    // A ChatGPT-shaped directory cannot be imported as OpenCode data.
-    let imported = temp.path().join("wrong-app");
-    storage::initialize_root(&imported, false).unwrap();
-    assert!(
-        engine
-            .execute(Request::SaveProfile {
-                profile: ProfileInput {
-                    app: "opencode".into(),
-                    source: "imported".into(),
-                    ..draft(imported)
-                },
-                id: None,
-            })
-            .is_err()
+    assert_eq!(std::fs::read(&backup_file).unwrap(), mixed_bytes);
+    assert_eq!(
+        std::fs::read_to_string(chatgpt_marker).unwrap(),
+        "chatgpt data"
+    );
+    assert_eq!(
+        std::fs::read_to_string(retired_marker).unwrap(),
+        "retired data"
     );
 }
 #[test]
@@ -98,14 +119,20 @@ fn instance_order_persists_and_requires_every_current_id_once() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path().join("manager");
     let engine = Engine::new(data.clone(), host()).unwrap();
-    for app in ["chatgpt", "opencode"] {
+    for (name, source, root) in [
+        ("ChatGPT default", "default", PathBuf::new()),
+        (
+            "ChatGPT independent",
+            "managed",
+            temp.path().join("independent"),
+        ),
+    ] {
         engine
             .execute(Request::SaveProfile {
                 profile: ProfileInput {
-                    app: app.into(),
-                    name: format!("{app} default"),
-                    source: "default".into(),
-                    ..draft(PathBuf::new())
+                    name: name.into(),
+                    source: source.into(),
+                    ..draft(root)
                 },
                 id: None,
             })

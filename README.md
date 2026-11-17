@@ -1,6 +1,6 @@
 # MultiAWE
 
-Windows AI 应用多实例管理器，当前已接入 ChatGPT 桌面实例和实验性的 OpenCode Electron 桌面实例。Vue 与 TypeScript 开发客户端，Tauri 装配桌面能力，Rust 引擎负责本机业务。
+Windows ChatGPT 桌面应用多实例管理器。Vue 与 TypeScript 开发客户端，Tauri 装配桌面能力，Rust 引擎负责本机业务。
 
 已接入实例配置、启动停止、独立代理、窗口标识、桌面快捷方式、进程监控和托盘。功能范围见 [业务设计](docs/business-design-v1.md)，当前架构与迁移说明见 [Rust 重构说明](docs/rust-refactor.md)。
 
@@ -72,16 +72,10 @@ pnpm dlx shadcn-vue@latest add <component>
 
 本机功能位于 `packages/engine`，不依赖 PowerShell 或 C#。Windows MSIX 启动、进程采样、图标处理和快捷方式均直接通过 Rust 调用系统能力。外观助手使用同一可执行程序的辅助模式，退出管理器后仍可维护对应实例的窗口标识。
 
-`pnpm types:generate` 从 Rust 模型生成 TypeScript 通信类型。`pnpm test:engine` 执行 Rust 单元与集成测试，真实应用用例默认跳过；`pnpm test:windows:live` 显式运行独立资料的真实 ChatGPT 与 OpenCode 验证；`pnpm test:opencode:live` 只运行 OpenCode 双实例验证。证据保存在 `.local-tests`，现有账号窗口不参与停止测试。
+`pnpm types:generate` 从 Rust 模型生成 TypeScript 通信类型。`pnpm test:engine` 执行 Rust 单元与集成测试，默认跳过真实应用用例。
+
+升级后，旧配置和备份中的 OpenCode 实例条目会被跳过，原有资料目录继续保留。
 
 ## ChatGPT 实例迁移
 
 在 ChatGPT 源实例或独立实例详情选择“导出实例”，可加密导出登录状态，或同时打包实例资料。在目标电脑的实例列表选择“添加实例”，将实例来源设为“导入实例”，选择 `.mawemig` 包并输入迁移密码，即可新建实例。导入范围可选“按迁移包内容”或“仅登录状态”。登录状态支持文件存储和 keyring 加密 secrets 存储，也可导入旧版登录状态包。见 [实例迁移说明](docs/login-migration.md)。
-
-## OpenCode 桌面多开（实验性）
-
-在“添加实例”中将桌面应用选为“OpenCode（实验性）”，选择“新建实例”并保存启动。每个实例独立保存桌面资料、模型配置、认证数据、缓存和后台服务状态，需分别配置模型或登录。设置页可查看检测到的版本和路径。
-
-当前实测支持 Windows 官方 Electron 桌面版 2.2.6 的默认用户安装路径。接入依赖内部资料隔离入口，旧 Tauri 版本及其他安装位置暂未接入，升级后需重新验证。关闭桌面窗口后后台可能继续运行；“重启”会替换该实例后台，“强制结束”仅结束归属该实例的进程。
-
-实现、验证证据和边界见 [OpenCode 接入说明](docs/opencode-desktop.md)。

@@ -10,11 +10,7 @@ use std::{
 };
 
 fn isolated_user_data(profile: &Profile) -> PathBuf {
-    Path::new(&profile.root).join(if profile.app == "opencode" {
-        "desktop"
-    } else {
-        "desktop-data"
-    })
+    Path::new(&profile.root).join("desktop-data")
 }
 
 fn has_user_data(process: &ProcessInfo, directory: &Path) -> bool {
@@ -32,17 +28,12 @@ pub fn tray_profiles(storage: &Storage) -> Result<Vec<Profile>> {
     if profiles.is_empty() {
         return Ok(profiles);
     }
-    let processes = process::scan_named(&["ChatGPT.exe", "OpenCode.exe"])?;
+    let processes = process::scan_named(&["ChatGPT.exe"])?;
     profiles.retain(|profile| {
         let record = storage.runtime(&profile.id);
         let directory = isolated_user_data(profile);
-        let name = if profile.app == "opencode" {
-            "OpenCode.exe"
-        } else {
-            "ChatGPT.exe"
-        };
         processes.iter().any(|main| {
-            main.name.eq_ignore_ascii_case(name)
+            main.name.eq_ignore_ascii_case("ChatGPT.exe")
                 && !main.command.contains("--type=")
                 && (has_user_data(main, &directory)
                     || main.command.is_empty()
@@ -78,8 +69,6 @@ pub(crate) fn sample(
         for p in &processes {
             if excluded.contains(&p.parent_pid)
                 && !p.name.eq_ignore_ascii_case("ChatGPT.exe")
-                && !p.name.eq_ignore_ascii_case("OpenCode.exe")
-                && !p.name.eq_ignore_ascii_case("opencode-cli.exe")
                 && !p.command.contains("--appearance-helper")
                 && excluded.insert(p.pid)
             {
@@ -94,15 +83,10 @@ pub(crate) fn sample(
     let mut records = HashMap::new();
     for profile in &config.profiles {
         let record = storage.runtime(&profile.id);
-        let installation = installation::for_app(&profile.app);
+        let installation = installation::detect();
         let user_data = isolated_user_data(profile);
-        let app_exe = if profile.app == "opencode" {
-            "OpenCode.exe"
-        } else {
-            "ChatGPT.exe"
-        };
         for p in &processes {
-            if p.name.eq_ignore_ascii_case(app_exe)
+            if p.name.eq_ignore_ascii_case("ChatGPT.exe")
                 && !p.command.is_empty()
                 && !p.command.contains("--type=")
             {
@@ -163,13 +147,8 @@ pub(crate) fn sample(
     processes.retain(|p| {
         !excluded.contains(&p.pid)
             && (owners.contains_key(&p.pid)
-                || [
-                    "chatgpt.exe",
-                    "codex.exe",
-                    "opencode.exe",
-                    "opencode-cli.exe",
-                ]
-                .contains(&p.name.to_lowercase().as_str()))
+                || p.name.eq_ignore_ascii_case("ChatGPT.exe")
+                || p.name.eq_ignore_ascii_case("codex.exe"))
     });
     let sampled_at = now();
     let elapsed = previous

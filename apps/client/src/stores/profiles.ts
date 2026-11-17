@@ -4,7 +4,6 @@ import { parseConfig, type Bootstrap, type Config, type Installation, type LogEn
 export const useProfilesStore = defineStore('profiles', () => {
   const config = ref<Config | null>(null)
   const installation = ref<Installation | null>(null)
-  const opencodeInstallation = ref<Installation | null>(null)
   const candidates = ref<Bootstrap['candidates']>([])
   const dataDir = ref('')
   const logs = ref<LogEntry[]>([])
@@ -12,10 +11,9 @@ export const useProfilesStore = defineStore('profiles', () => {
   function accept(data: Bootstrap) {
     config.value = parseConfig(data.config)
     installation.value = data.installation
-    opencodeInstallation.value = data.opencodeInstallation
     candidates.value = data.candidates
     dataDir.value = data.dataDir
     logs.value = data.logs
   }
-  return { config, installation, opencodeInstallation, candidates, dataDir, logs, profiles, accept }
+  return { config, installation, candidates, dataDir, logs, profiles, accept }
 })

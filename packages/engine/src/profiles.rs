@@ -66,8 +66,8 @@ pub fn save(
     let existing = id.map(|id| get(config, id)).transpose()?.cloned();
     if let Some(old) = &existing {
         require(
-            old.app == input.app && old.source == input.source && old.root == input.root,
-            "已有实例的应用类型、资料位置和来源不能直接修改。",
+            old.source == input.source && old.root == input.root,
+            "已有实例的资料位置和来源不能直接修改。",
         )?;
     }
     let id = existing
@@ -85,7 +85,7 @@ pub fn save(
             !config
                 .profiles
                 .iter()
-                .any(|p| p.app == input.app && p.source == "default" && p.id != id),
+                .any(|p| p.source == "default" && p.id != id),
             "系统默认实例已经接入。",
         )?;
         input.root.clear();
@@ -108,12 +108,11 @@ pub fn save(
         if existing.is_none() {
             profile.root = resolved.to_string_lossy().into_owned();
         }
-        storage::initialize_app_root(
-            &profile.app,
+        storage::initialize_root(
             Path::new(&profile.root),
             existing.is_none() && profile.source == "managed",
         )?;
-        if let Some(installation) = installation::for_app(&profile.app) {
+        if let Some(installation) = installation::detect() {
             icon::ensure(&engine.storage.data, &profile, &installation)?;
         }
     }
@@ -143,36 +142,27 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         matches!(runtime.state.as_str(), "running" | "unknown"),
         "实例当前没有可定位的进程。",
     )?;
-    let main = app_processes(&snapshot, id).find(|p| Some(p.pid) == runtime.main_pid);
-    let target = if let Some(main) = main {
-        require(
-            alive(main.pid, &main.created_at),
-            "实例进程已经变化，请刷新。",
-        )?;
-        let restored = window::restore(main.pid);
-        match restored {
-            Ok(window::Restore::Focused) => return Ok(json!({"message":"已定位窗口。"})),
-            Ok(window::Restore::Shown) => {
-                return Ok(json!({"message":"已显示实例窗口，可从任务栏切换。"}));
-            }
-            _ => (),
+    let main = app_processes(&snapshot, id)
+        .find(|p| Some(p.pid) == runtime.main_pid)
+        .ok_or_else(|| Error::new("实例没有可定位的主进程。"))?;
+    require(
+        alive(main.pid, &main.created_at),
+        "实例进程已经变化，请刷新。",
+    )?;
+    let restored = window::restore(main.pid);
+    match restored {
+        Ok(window::Restore::Focused) => return Ok(json!({"message":"已定位窗口。"})),
+        Ok(window::Restore::Shown) => {
+            return Ok(json!({"message":"已显示实例窗口，可从任务栏切换。"}));
         }
-        if dispatch_chatgpt_admin(engine, profile, main, "focus")? {
-            return Ok(json!({"message":"已请求恢复管理员权限运行的实例窗口。"}));
-        }
-        restored?;
-        main
-    } else if profile.app == "opencode" {
-        app_processes(&snapshot, id)
-            .find(|p| {
-                p.name.eq_ignore_ascii_case("opencode-cli.exe") && alive(p.pid, &p.created_at)
-            })
-            .ok_or_else(|| Error::new("实例没有可恢复窗口的后台服务。"))?
-    } else {
-        return Err(Error::new("实例没有可定位的主进程。"));
-    };
+        _ => (),
+    }
+    if dispatch_chatgpt_admin(engine, profile, main, "focus")? {
+        return Ok(json!({"message":"已请求恢复管理员权限运行的实例窗口。"}));
+    }
+    restored?;
 
-    let installation = installation::for_app(&profile.app)
+    let installation = installation::detect()
         .ok_or_else(|| Error::new("未检测到桌面应用，无法重新打开实例窗口。"))?;
     if profile.source != "default" {
         launcher::reopen(
@@ -180,11 +170,9 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
             &engine.executable,
             &engine.storage.data,
             id,
-            target,
+            main,
             None,
         )?;
-    } else if profile.app == "opencode" {
-        launcher::hidden(Path::new(&installation.path)).spawn()?;
     } else {
         launcher::default_app(&installation)?;
     }
@@ -197,7 +185,7 @@ pub fn open_codex_thread(engine: &Engine, id: &str, thread: Option<uuid::Uuid>) 
     let config = engine.storage.read()?;
     let profile = get(&config, id)?;
     require(
-        profile.app == "chatgpt" && profile.source != "default",
+        profile.source != "default",
         "此入口仅适用于独立 ChatGPT 实例。",
     )?;
     let main = app_processes(&snapshot, id)
@@ -227,7 +215,6 @@ pub(crate) fn chatgpt_admin_focus(store: &storage::Storage, id: &str) -> Result<
     let _lock = store.lock()?;
     let config = store.read()?;
     let profile = get(&config, id)?;
-    require(profile.app == "chatgpt", "所选实例不是 ChatGPT。")?;
     let installation =
         installation::detect().ok_or_else(|| Error::new("未检测到 ChatGPT 安装。"))?;
     let processes = process::scan()?;
@@ -264,18 +251,16 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         "实例启动中、停止中或存在残留进程，请先核实状态。",
     )?;
     let profile = get(config, id)?;
-    let installation = installation::for_app(&profile.app)
+    let installation = installation::detect()
         .ok_or_else(|| Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。"))?;
     let proxy = if profile.source != "default" {
         storage::validate_root(profile, config, &engine.storage.data, false)?;
-        storage::initialize_app_root(&profile.app, Path::new(&profile.root), false).map_err(
-            |e| {
-                Error::new(format!(
-                    "启动前无法初始化实例资料目录 {}：{e}",
-                    profile.root
-                ))
-            },
-        )?;
+        storage::initialize_root(Path::new(&profile.root), false).map_err(|e| {
+            Error::new(format!(
+                "启动前无法初始化实例资料目录 {}：{e}",
+                profile.root
+            ))
+        })?;
         icon::ensure(&engine.storage.data, profile, &installation)
             .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
         crate::proxy::resolve(&profile.proxy)?
@@ -291,27 +276,12 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         ..Default::default()
     };
     engine.storage.write_runtime(id, &record)?;
-    let started = if profile.app == "chatgpt" {
-        launcher::start_chatgpt(
-            &installation,
-            &engine.executable,
-            &engine.storage.data,
-            profile,
-        )
-    } else if profile.source == "default" {
-        launcher::hidden(Path::new(&installation.path))
-            .spawn()
-            .map(|_| ())
-            .map_err(Error::from)
-    } else {
-        launcher::hidden(&engine.executable)
-            .args(["--package-launch", "--data-dir"])
-            .arg(&engine.storage.data)
-            .args(["--profile", id])
-            .spawn()
-            .map(|_| ())
-            .map_err(Error::from)
-    };
+    let started = launcher::start_chatgpt(
+        &installation,
+        &engine.executable,
+        &engine.storage.data,
+        profile,
+    );
     if let Err(error) = started {
         record.phase = "error".into();
         record.error = Some(error.message.clone());
@@ -330,7 +300,6 @@ pub(crate) fn require_stopped_for_export(engine: &Engine, config: &Config, id: &
     let profile = get(config, id)?;
     let (snapshot, runtime) = state(engine, config, id)?;
     let unclassified_source_running = profile.source == "default"
-        && profile.app == "chatgpt"
         && snapshot.processes.iter().any(|process| {
             process.profile_id.is_none() && process.name.eq_ignore_ascii_case("ChatGPT.exe")
         });
@@ -395,7 +364,7 @@ fn dispatch_admin_lifecycle(
     runtime: &ProfileRuntime,
     action: &str,
 ) -> Result<bool> {
-    if profile.app != "chatgpt" || process::is_elevated(std::process::id())? {
+    if process::is_elevated(std::process::id())? {
         return Ok(false);
     }
     let Some(main) = app_processes(snapshot, &profile.id).find(|p| Some(p.pid) == runtime.main_pid)
@@ -411,9 +380,6 @@ fn dispatch_chatgpt_admin(
     main: &ProcessInfo,
     action: &str,
 ) -> Result<bool> {
-    if profile.app != "chatgpt" {
-        return Ok(false);
-    }
     let Some(installed) = installation::detect() else {
         return Ok(false);
     };
@@ -474,12 +440,6 @@ pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         let (_, runtime) = state(engine, config, id)?;
         if ["stopped", "error"].contains(&runtime.state.as_str()) {
             return start(engine, config, id);
-        }
-        // OpenCode's service survives its desktop window. Replace the owned service
-        // after the main process exits when a restart was explicitly requested.
-        if get(config, id)?.app == "opencode" && runtime.main_pid.is_none() {
-            stop(engine, config, id, true)?;
-            continue;
         }
         require(
             Instant::now() < deadline,
