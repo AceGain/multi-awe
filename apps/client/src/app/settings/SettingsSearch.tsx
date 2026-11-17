@@ -7,7 +7,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { VStack } from '@astryxdesign/core/VStack'
 import { createCommandSource } from '@/lib/command-search'
-import type { SettingsSection } from '@/stores/settings-dialog'
+import type { SettingsSection } from '@/lib/settings-navigation'
 import { panels } from './panels'
 import { useTranslate, type MessageKey } from '@/i18n'
 

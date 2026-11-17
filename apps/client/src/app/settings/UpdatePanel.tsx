@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Button } from '@astryxdesign/core/Button'
 import SettingsRow from '@/components/SettingsRow'
+import { useLeaveSettings } from '@/lib/settings-navigation'
 import { getManagerStore } from '@/stores/manager'
-import { getSettingsDialogStore } from '@/stores/settings-dialog'
 import { useUpdateStore } from '@/stores/updates'
 import { useTranslate } from '@/i18n'
 
 export default function UpdatePanel() {
   const t = useTranslate()
+  const leaveSettings = useLeaveSettings()
   const { status } = useUpdateStore()
   const [requested, setRequested] = useState(false)
   const [message, setMessage] = useState('')
@@ -64,7 +65,7 @@ export default function UpdatePanel() {
       {offer && <>
         <Button size="sm" variant="primary" label={t('updates.apply')} isDisabled={requested} onClick={() => void apply()} />
         <Button size="sm" variant="ghost" label={t('updates.later')} isDisabled={requested}
-          onClick={() => { getSettingsDialogStore().open = false }} />
+          onClick={leaveSettings} />
       </>}
     </div>}
   </SettingsRow>

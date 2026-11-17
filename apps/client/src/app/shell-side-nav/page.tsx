@@ -19,7 +19,7 @@ import { desktop } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
 import { navigationLabels, shortcutLabel, type NavigationAction } from '@/lib/navigation-shortcuts'
-import { getSettingsDialogStore } from '@/stores/settings-dialog'
+import { settingsPaths, useOpenSettings } from '@/lib/settings-navigation'
 
 const links = [
   { id: '/assistant', label: 'assistant.title', icon: Bot },
@@ -30,8 +30,9 @@ export function SearchCommands({ close }: { close: () => void }) {
   const t = useTranslate()
   const manager = useManagerStore()
   const navigate = useNavigate()
+  const openSettings = useOpenSettings()
   const source = useMemo(() => createCommandSource([
-    ...[...links, { id: '/settings', label: 'settings.title' } as const].map(item => ({
+    ...[...links, { id: settingsPaths.appearance, label: 'settings.title' } as const].map(item => ({
       id: item.id, label: t(item.label), auxiliaryData: { group: t('sidebar.navigation'), keywords: [item.id] } })),
     ...manager.profiles.map(p => ({ id: '/instances/' + encodeURIComponent(p.id), label: p.name,
       auxiliaryData: { group: appLabels[p.app], keywords: [appLabels[p.app], p.note, p.id] } })),
@@ -41,7 +42,7 @@ export function SearchCommands({ close }: { close: () => void }) {
     emptySearchText={t('sidebar.noResults')} onOpenChange={open => { if (!open) close() }}
     onValueChange={id => {
       close()
-      if (id === '/settings') getSettingsDialogStore().show()
+      if (id === settingsPaths.appearance) openSettings()
       else void navigate(id)
     }} />
 }
@@ -52,7 +53,6 @@ type SidebarProps = {
   closeDrawer: () => void
   commandOpen: boolean
   createOpen: boolean
-  settingsOpen: boolean
   search: () => void
   edit: (id?: string) => void
 }
@@ -101,11 +101,13 @@ function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
   </ContextMenu>
 }
 
-export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, commandOpen, createOpen, settingsOpen, search, edit }: SidebarProps) {
+export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, commandOpen, createOpen, search, edit }: SidebarProps) {
   const t = useTranslate()
   const manager = useManagerStore()
   const { pathname } = useLocation()
   const detail = useMatch('/instances/:id')
+  const settings = useMatch('/settings/*')
+  const openSettings = useOpenSettings()
   const { shortcuts } = usePreferencesStore()
   const [hoveredAction, setHoveredAction] = useState<NavigationAction>()
   function shortcutProps(action: NavigationAction, idleContent?: ReactNode) {
@@ -128,9 +130,12 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
     resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 420 }}
     footer={<SideNavSection title={t('settings.title')} isHeaderHidden>
-      <SideNavItem {...shortcutProps('settings')} aria-haspopup="dialog" aria-expanded={settingsOpen}
-        isSelected={settingsOpen} icon={<Settings size={17} />} onClick={() => {
-          closeDrawer(); getSettingsDialogStore().show()
+      <SideNavItem {...shortcutProps('settings')} href={'#' + settingsPaths.appearance}
+        isSelected={!!settings} icon={<Settings size={17} />} onClick={event => {
+          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          closeDrawer()
+          openSettings()
         }} />
     </SideNavSection>}>
     <SideNavSection title={t('sidebar.navigation')} isHeaderHidden>
