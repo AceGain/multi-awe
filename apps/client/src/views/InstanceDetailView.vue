@@ -168,7 +168,6 @@ async function remove() {
             编辑配置
           </Button>
           <Button
-            v-if="profile.source !== 'default'"
             variant="outline"
             size="sm"
             @click="manager.openFolder('profile', profile.id)"
@@ -180,7 +179,7 @@ async function remove() {
             <LinkIcon data-icon="inline-start" />
             桌面快捷方式
           </Button>
-          <Button v-if="profile.app === 'chatgpt' && profile.source !== 'default'" variant="outline" size="sm" @click="exporting = true">
+          <Button v-if="profile.app === 'chatgpt'" variant="outline" size="sm" @click="exporting = true">
             <DownloadIcon data-icon="inline-start" />导出实例
           </Button>
           <Button

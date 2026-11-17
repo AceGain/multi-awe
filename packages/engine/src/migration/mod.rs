@@ -22,11 +22,14 @@ use zeroize::Zeroizing;
 
 const MAGIC: &[u8] = b"MAWEB01\n";
 const PAYLOAD: &[u8] = b"BLOGIN01";
+const FILE_PAYLOAD: &[u8] = b"BLOGIN02";
 const ITERATIONS: u32 = 600_000;
 const MAX_SIZE: usize = 4 * 1024 * 1024;
 const MAX_AGE_SIZE: usize = 1024 * 1024;
+const MAX_AUTH_SIZE: usize = 1024 * 1024;
 const AGE_HEADER: &[u8] = b"age-encryption.org/v1\n";
 const LOGIN_CONFIG: &[u8] = b"cli_auth_credentials_store = \"keyring\"\n";
+const FILE_LOGIN_CONFIG: &[u8] = b"cli_auth_credentials_store = \"file\"\n";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -68,12 +71,13 @@ impl<'de> serde::Deserialize<'de> for Password {
 impl Password {
     fn bytes(&self) -> Result<&[u8]> {
         require(
-            (16..=1024).contains(&self.0.chars().count()),
-            "迁移密码须为 16 到 1024 个字符。",
+            (6..=1024).contains(&self.0.chars().count()),
+            "迁移包密码须为 6 到 1024 个字符。",
         )?;
         Ok(self.0.as_bytes())
     }
 }
+#[derive(PartialEq)]
 struct Payload {
     home: String,
     target: String,
@@ -81,6 +85,66 @@ struct Payload {
     blob: Zeroizing<Vec<u8>>,
     age: Vec<u8>,
 }
+
+#[derive(PartialEq)]
+enum StoredLogin {
+    Keyring(Payload),
+    File(Zeroizing<Vec<u8>>, ExportScope),
+}
+
+impl StoredLogin {
+    fn encode(&self) -> Zeroizing<Vec<u8>> {
+        match self {
+            Self::Keyring(payload) => encode(payload),
+            Self::File(auth, scope) => {
+                let mut output = Zeroizing::new(Vec::new());
+                output.extend_from_slice(FILE_PAYLOAD);
+                output.push(u8::from(*scope == ExportScope::Instance));
+                output.extend_from_slice(auth);
+                output
+            }
+        }
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let Some(bytes) = bytes.strip_prefix(FILE_PAYLOAD) else {
+            return Ok(Self::Keyring(decode(bytes)?));
+        };
+        let (scope, auth) = match bytes.split_first() {
+            Some((0, data)) => (ExportScope::Login, data),
+            Some((1, data)) => (ExportScope::Instance, data),
+            _ => return Err(Error::new("迁移包导出范围无效。")),
+        };
+        validate_file_auth(auth)?;
+        Ok(Self::File(Zeroizing::new(auth.to_vec()), scope))
+    }
+
+    fn minimal_config(&self) -> &'static [u8] {
+        match self {
+            Self::Keyring(_) => LOGIN_CONFIG,
+            Self::File(..) => FILE_LOGIN_CONFIG,
+        }
+    }
+}
+
+struct ExportDirectory {
+    path: PathBuf,
+    canonical: PathBuf,
+}
+
+impl ExportDirectory {
+    fn new(path: PathBuf) -> Result<Self> {
+        require(path.is_dir(), "实例资料目录尚未初始化，请先启动应用。")?;
+        windows::no_links(&path)?;
+        let canonical = fs::canonicalize(&path)?;
+        Ok(Self { path, canonical })
+    }
+
+    fn open(&self, relative: &Path) -> Result<File> {
+        windows::open_source_file(&self.path.join(relative), &self.canonical.join(relative))
+    }
+}
+
 fn hash(data: &[u8]) -> Vec<u8> {
     Sha256::digest(data).to_vec()
 }
@@ -265,55 +329,114 @@ fn read_limited(input: impl Read, bytes: &mut Vec<u8>) -> Result<()> {
         "迁移文件为空或超过大小限制。",
     )
 }
-fn validate_login_config(config_bytes: &[u8]) -> Result<()> {
+#[derive(serde::Deserialize)]
+struct AuthConfig {
+    cli_auth_credentials_store: Option<String>,
+    cli_auth_keyring_backend: Option<String>,
+    features: Option<AuthFeatures>,
+}
+
+#[derive(serde::Deserialize)]
+struct AuthFeatures {
+    secret_auth_storage: Option<bool>,
+}
+
+fn parse_auth_config(config_bytes: &[u8]) -> Result<AuthConfig> {
     let config_text =
         std::str::from_utf8(config_bytes).map_err(|_| Error::new("实例配置编码无效。"))?;
-    #[derive(serde::Deserialize)]
-    struct AuthConfig {
-        cli_auth_credentials_store: Option<String>,
-        cli_auth_keyring_backend: Option<String>,
-    }
-    let auth_config: AuthConfig = toml::from_str(config_text.trim_start_matches('\u{feff}'))
-        .map_err(|_| Error::new("无法解析实例登录配置。"))?;
+    toml::from_str(config_text.trim_start_matches('\u{feff}'))
+        .map_err(|_| Error::new("无法解析实例登录配置。"))
+}
+
+fn validate_login_config(config: &AuthConfig, file_login: bool) -> Result<()> {
+    let mode = config.cli_auth_credentials_store.as_deref();
     require(
-        auth_config.cli_auth_credentials_store.as_deref() == Some("keyring")
-            && auth_config
-                .cli_auth_keyring_backend
-                .as_deref()
-                .is_none_or(|backend| backend == "secrets"),
-        "目前支持 keyring 加密登录存储；此实例使用其他方式，未进行导出。",
+        if file_login {
+            mode.is_none_or(|mode| mode == "file")
+        } else {
+            mode == Some("keyring")
+                && config
+                    .cli_auth_keyring_backend
+                    .as_deref()
+                    .is_none_or(|backend| backend == "secrets")
+                && config
+                    .features
+                    .as_ref()
+                    .and_then(|features| features.secret_auth_storage)
+                    != Some(false)
+        },
+        "目前支持文件或 keyring 加密登录存储。实例登录配置与这两种方式均不匹配。",
     )
 }
+
+fn validate_file_auth(auth: &[u8]) -> Result<()> {
+    use serde::de::IgnoredAny;
+
+    #[derive(serde::Deserialize)]
+    struct FileAuth {
+        #[serde(rename = "OPENAI_API_KEY")]
+        api_key: Option<IgnoredAny>,
+        tokens: Option<IgnoredAny>,
+        agent_identity: Option<IgnoredAny>,
+        personal_access_token: Option<IgnoredAny>,
+    }
+
+    require(
+        auth.len() <= MAX_AUTH_SIZE
+            && auth
+                .iter()
+                .copied()
+                .find(|byte| !byte.is_ascii_whitespace())
+                == Some(b'{')
+            && serde_json::from_slice::<FileAuth>(auth).is_ok_and(|login| {
+                login.api_key.is_some()
+                    || login.tokens.is_some()
+                    || login.agent_identity.is_some()
+                    || login.personal_access_token.is_some()
+            }),
+        "实例登录文件格式不受支持。",
+    )
+}
+
 pub fn export(
     profile: &Profile,
     file: &Path,
     password: &Password,
     scope: ExportScope,
 ) -> Result<serde_json::Value> {
-    require(
-        profile.app == "chatgpt" && profile.source != "default",
-        "目前支持导出 ChatGPT 独立实例。",
-    )?;
+    require(profile.app == "chatgpt", "目前支持导出 ChatGPT 实例。")?;
+    let (home, desktop) = if profile.source == "default" {
+        (paths::source_codex_home()?, paths::source_chatgpt_desktop())
+    } else {
+        let root = Path::new(&profile.root);
+        (root.join("codex-home"), Some(root.join("desktop-data")))
+    };
+    export_from(profile, file, password, scope, home, desktop)
+}
+
+fn export_from(
+    profile: &Profile,
+    file: &Path,
+    password: &Password,
+    scope: ExportScope,
+    home: PathBuf,
+    desktop: Option<PathBuf>,
+) -> Result<serde_json::Value> {
     require(
         file.is_absolute() && !file.exists(),
         "请选择尚不存在的迁移包文件。",
     )?;
-    let root = Path::new(&profile.root);
-    let canonical_root = fs::canonicalize(root)?;
-    let config_path = root.join(archive::CONFIG_PATH);
-    let age_file = root.join(archive::LOGIN_PATH);
-    let read_config = || {
-        read_small(windows::open_source_file(
-            &config_path,
-            &canonical_root.join(archive::CONFIG_PATH),
-        )?)
-    };
-    let read_age = || {
-        read_small(windows::open_source_file(
-            &age_file,
-            &canonical_root.join(archive::LOGIN_PATH),
-        )?)
-    };
+    let home = ExportDirectory::new(home)?;
+    let desktop = desktop
+        .filter(|path| scope == ExportScope::Instance || path.is_dir())
+        .map(ExportDirectory::new)
+        .transpose()?;
+    if profile.source == "default" && scope == ExportScope::Instance {
+        paths::validate_source_archive_root(&home.canonical)?;
+        if let Some(desktop) = &desktop {
+            paths::validate_source_archive_root(&desktop.canonical)?;
+        }
+    }
     windows::no_links(file)?;
     let (Some(parent), Some(filename)) = (file.parent(), file.file_name()) else {
         return Err(Error::new("请选择有效的迁移包文件名。"));
@@ -322,35 +445,92 @@ pub fn export(
         filename.to_str().is_some_and(paths::valid_child_name),
         "请选择有效的迁移包文件名。",
     )?;
+    let destination = fs::canonicalize(parent)?.join(filename);
+    let managed_root = (profile.source != "default")
+        .then(|| fs::canonicalize(&profile.root))
+        .transpose()?;
     require(
-        !paths::overlap(&fs::canonicalize(parent)?.join(filename), &canonical_root),
+        [
+            Some(&home.canonical),
+            desktop.as_ref().map(|dir| &dir.canonical),
+            managed_root.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|root| !paths::overlap(&destination, root)),
         "迁移包须保存在实例资料目录之外。",
     )?;
-    let config_bytes = Zeroizing::new(read_config()?);
-    validate_login_config(&config_bytes)?;
-    let home = root.join("codex-home");
-    let target = target_for_home(&home)?;
-    let secret = windows::read(&target)?.ok_or_else(|| {
-        Error::new("未找到对应的加密登录密钥。请确认该实例已登录且使用兼容版本。")
-    })?;
-    let age = read_age()?;
-    require(
-        age.len() <= MAX_AGE_SIZE && age.starts_with(AGE_HEADER),
-        "实例登录文件格式不受支持。",
-    )?;
-    let payload = Payload {
-        home: canonical_home(&home)?,
-        target: target.clone(),
-        exported: now(),
-        blob: secret.blob.clone(),
-        age,
+    if let Some(desktop) = &desktop {
+        require(
+            !paths::overlap(&home.canonical, &desktop.canonical),
+            "Codex 和桌面资料目录不能重合或嵌套。",
+        )?;
+    }
+
+    let config_path = Path::new("config.toml");
+    let read_config = || -> Result<Zeroizing<Vec<u8>>> {
+        let mut bytes = Zeroizing::new(Vec::new());
+        match fs::symlink_metadata(home.path.join(config_path)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(bytes),
+            Err(error) => return Err(error.into()),
+            Ok(_) => (),
+        }
+        home.open(config_path)?
+            .take((MAX_SIZE + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        require(bytes.len() <= MAX_SIZE, "实例登录配置超过大小限制。")?;
+        Ok(bytes)
     };
+    let config_bytes = read_config()?;
+    let config = parse_auth_config(&config_bytes)?;
+    let file_login = config
+        .cli_auth_credentials_store
+        .as_deref()
+        .is_none_or(|mode| mode == "file");
+    validate_login_config(&config, file_login)?;
+    let exported = now();
+    let home_name = home.canonical.to_string_lossy();
+    let target = target_from_canonical(&home_name);
+    let read_login = || -> Result<(StoredLogin, Option<[u32; 2]>)> {
+        if file_login {
+            let relative = Path::new("auth.json");
+            require(
+                home.path.join(relative).try_exists()?,
+                "未找到登录文件，请先登录此实例。",
+            )?;
+            let mut auth = Zeroizing::new(Vec::new());
+            home.open(relative)?
+                .take((MAX_AUTH_SIZE + 1) as u64)
+                .read_to_end(&mut auth)?;
+            validate_file_auth(&auth)?;
+            return Ok((StoredLogin::File(auth, scope), None));
+        }
+        let secret = windows::read(&target)?.ok_or_else(|| {
+            Error::new("未找到对应的加密登录密钥。请确认该实例已登录且使用兼容版本。")
+        })?;
+        let age = read_small(home.open(Path::new("secrets/codex_auth.age"))?)?;
+        require(
+            age.len() <= MAX_AGE_SIZE && age.starts_with(AGE_HEADER),
+            "实例登录文件格式不受支持。",
+        )?;
+        Ok((
+            StoredLogin::Keyring(Payload {
+                home: home_name.to_string(),
+                target: target.clone(),
+                exported: exported.clone(),
+                blob: secret.blob,
+                age,
+            }),
+            Some(secret.written),
+        ))
+    };
+    let (login, credential_written) = read_login()?;
     password.bytes()?;
     let mut output = windows::create_package(file)?;
     let result = (|| -> Result<()> {
-        match scope {
-            ExportScope::Login => {
-                let package = seal(&encode(&payload), password)?;
+        match (&login, scope) {
+            (StoredLogin::Keyring(payload), ExportScope::Login) => {
+                let package = seal(&encode(payload), password)?;
                 let restored = open(&package, password)?;
                 require(
                     restored.blob == payload.blob && restored.age == payload.age,
@@ -358,20 +538,28 @@ pub fn export(
                 )?;
                 output.write_all(&package)?;
             }
-            ExportScope::Instance => {
+            _ => {
                 let mut encrypted = encrypted::Writer::new(&mut output, password)?;
-                archive::write_header(&mut encrypted, profile, &payload, &config_bytes)?;
-                archive::write_entries(&mut encrypted, root, &canonical_root)?;
+                let full = scope == ExportScope::Instance;
+                let config = if full && !config_bytes.is_empty() {
+                    config_bytes.as_slice()
+                } else {
+                    login.minimal_config()
+                };
+                archive::write_header(&mut encrypted, full.then_some(profile), &login, config)?;
+                if full {
+                    archive::write_entries(&mut encrypted, &home, desktop.as_ref())?;
+                } else {
+                    encrypted.write_all(&0u32.to_le_bytes())?;
+                }
                 encrypted.finish()?;
             }
         }
-        let current = windows::read(&target)?
-            .ok_or_else(|| Error::new("导出期间登录凭据发生变化，请重试。"))?;
+        let (current_login, current_written) = read_login()?;
         require(
-            current.written == secret.written
-                && current.blob == secret.blob
-                && read_age()? == payload.age
-                && read_config()? == *config_bytes,
+            current_written == credential_written
+                && current_login == login
+                && read_config()? == config_bytes,
             "导出期间登录资料发生变化，请重试。",
         )?;
         output.sync_all()?;
@@ -402,7 +590,7 @@ pub fn import(
     let mut file = OpenOptions::new().read(true).share_mode(1).open(file)?;
     let mut magic = [0; 8];
     file.read_exact(&mut magic)?;
-    let (payload, instance) = if magic == encrypted::MAGIC {
+    let (login, instance) = if magic == encrypted::MAGIC {
         let mut encrypted = encrypted::Reader::new(file, password)?;
         let header = archive::read_header(&mut encrypted)?;
         // Verify every block before creating the destination or touching the credential store.
@@ -413,8 +601,13 @@ pub fn import(
             metadata,
             config,
         } = header;
-        if scope == ImportScope::Package {
-            validate_login_config(&config)?;
+        if scope == ImportScope::Package
+            && !matches!(login, StoredLogin::File(_, ExportScope::Login))
+        {
+            validate_login_config(
+                &parse_auth_config(&config)?,
+                matches!(login, StoredLogin::File(..)),
+            )?;
             encrypted.rewind()?;
             archive::read_header(&mut encrypted)?;
             (login, Some((encrypted, metadata, config)))
@@ -424,7 +617,7 @@ pub fn import(
     } else {
         let mut package = magic.to_vec();
         read_limited(file, &mut package)?;
-        (open(&package, password)?, None)
+        (StoredLogin::Keyring(open(&package, password)?), None)
     };
     let id = uuid::Uuid::new_v4().to_string();
     let (note, color) = instance
@@ -473,44 +666,66 @@ pub fn import(
         root: resolved.clone(),
         entries: Vec::new(),
         target: None,
-        blob: payload.blob.clone(),
+        blob: match &login {
+            StoredLogin::Keyring(payload) => payload.blob.clone(),
+            StoredLogin::File(..) => Zeroizing::new(Vec::new()),
+        },
         committed: false,
     };
     let result = (|| -> Result<serde_json::Value> {
         let home = resolved.join("codex-home");
         transaction.create_dir(Path::new("codex-home"))?;
         transaction.create_dir(Path::new("desktop-data"))?;
-        let target = target_for_home(&home)?;
-        require(
-            target != payload.target,
-            "目标资料路径与来源相同，请选择其他新路径。",
-        )?;
-        require(
-            windows::read(&target)?.is_none(),
-            "目标路径已有凭据，请选择其他新目录。",
-        )?;
+        let target = if let StoredLogin::Keyring(payload) = &login {
+            let target = target_for_home(&home)?;
+            require(
+                target != payload.target,
+                "目标资料路径与来源相同，请选择其他新路径。",
+            )?;
+            require(
+                windows::read(&target)?.is_none(),
+                "目标路径已有凭据，请选择其他新目录。",
+            )?;
+            Some(target)
+        } else {
+            None
+        };
         let message = if let Some((encrypted, _, config_bytes)) = instance {
             transaction
                 .create_file(Path::new(archive::CONFIG_PATH))?
                 .write_all(&config_bytes)?;
-            archive::restore_entries(encrypted, &mut transaction)?;
+            archive::restore_entries(
+                encrypted,
+                &mut transaction,
+                matches!(login, StoredLogin::File(..)),
+            )?;
             "登录状态和实例资料已导入，已创建新实例。"
         } else {
-            transaction.create_dir(Path::new("codex-home/secrets"))?;
+            if target.is_some() {
+                transaction.create_dir(Path::new("codex-home/secrets"))?;
+            }
             transaction
                 .create_file(Path::new(archive::CONFIG_PATH))?
-                .write_all(LOGIN_CONFIG)?;
+                .write_all(login.minimal_config())?;
             "登录状态已导入，已创建新实例。"
         };
-        transaction
-            .create_file(Path::new(archive::LOGIN_PATH))?
-            .write_all(&payload.age)?;
-        windows::write_new(&target, &payload.blob)?;
-        transaction.target = Some(target.clone());
-        require(
-            windows::read(&target)?.is_some_and(|stored| stored.blob == payload.blob),
-            "新实例凭据校验失败。",
-        )?;
+        match login {
+            StoredLogin::Keyring(payload) => {
+                transaction
+                    .create_file(Path::new(archive::LOGIN_PATH))?
+                    .write_all(&payload.age)?;
+                let target = target.expect("keyring migration requires a credential target");
+                windows::write_new(&target, &payload.blob)?;
+                transaction.target = Some(target.clone());
+                require(
+                    windows::read(&target)?.is_some_and(|stored| stored.blob == payload.blob),
+                    "新实例凭据校验失败。",
+                )?;
+            }
+            StoredLogin::File(auth, _) => transaction
+                .create_file(Path::new(archive::FILE_AUTH_PATH))?
+                .write_all(&auth)?,
+        }
         let mut next = config.clone();
         next.profiles.push(profile.clone());
         engine.storage.save(&mut next)?;
@@ -665,7 +880,13 @@ mod tests {
         } else {
             panic!();
         }
-        assert!(password("short").bytes().is_err());
+    }
+    #[test]
+    fn password_length_counts_unicode_characters() {
+        assert!(password("甲乙丙丁戊").bytes().is_err());
+        assert!(password("甲乙丙丁戊己").bytes().is_ok());
+        assert!(password(&"a".repeat(1024)).bytes().is_ok());
+        assert!(password(&"a".repeat(1025)).bytes().is_err());
     }
     #[test]
     fn rejects_wrong_password_tamper_truncation_and_oversize_before_writes() {
@@ -877,20 +1098,135 @@ mod tests {
     }
 
     #[test]
+    fn source_file_auth_exports_both_scopes_from_separate_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = engine(temp.path());
+        let mut config = manager.storage.read().unwrap();
+        let profile = Profile {
+            id: uuid::Uuid::new_v4().to_string(),
+            created_at: now(),
+            input: ProfileInput {
+                app: "chatgpt".into(),
+                name: "Source ChatGPT".into(),
+                note: "源实例备注".into(),
+                color: "#123456".into(),
+                source: "default".into(),
+                root: String::new(),
+                proxy: config.settings.default_proxy.clone(),
+            },
+        };
+        let home = temp.path().join("home/.codex");
+        let desktop = temp.path().join("roaming/Codex");
+        fs::create_dir_all(home.join("secrets")).unwrap();
+        fs::create_dir_all(&desktop).unwrap();
+        let auth = br#"{"OPENAI_API_KEY":"synthetic-test-value"}"#;
+        fs::write(home.join("auth.json"), auth).unwrap();
+        fs::write(home.join("secrets/codex_auth.age"), b"stale synthetic age").unwrap();
+        fs::write(desktop.join("desktop.db"), b"fixture desktop").unwrap();
+        let pw = password(TEST_PASSWORD);
+        assert!(
+            export_from(
+                &profile,
+                &desktop.join("bad.mawemig"),
+                &pw,
+                ExportScope::Instance,
+                home.clone(),
+                Some(desktop.clone()),
+            )
+            .is_err()
+        );
+
+        for (name, scope) in [
+            ("login", ExportScope::Login),
+            ("full", ExportScope::Instance),
+        ] {
+            let full = scope == ExportScope::Instance;
+            let source_config = b"cli_auth_credentials_store = \"file\"\nmodel = \"test\"\n";
+            if full {
+                fs::write(home.join("config.toml"), source_config).unwrap();
+            }
+            let bundle = temp.path().join(format!("{name}.mawemig"));
+            export_from(
+                &profile,
+                &bundle,
+                &pw,
+                scope,
+                home.clone(),
+                Some(desktop.clone()),
+            )
+            .unwrap();
+
+            let destination = temp.path().join(name);
+            let result = import(
+                &manager,
+                &mut config,
+                &bundle,
+                destination.to_str().unwrap(),
+                name,
+                &pw,
+                ImportScope::Package,
+            )
+            .unwrap();
+            assert_eq!(
+                fs::read(destination.join(archive::FILE_AUTH_PATH)).unwrap(),
+                auth
+            );
+            assert!(!destination.join(archive::LOGIN_PATH).exists());
+            let restored_config = fs::read(destination.join(archive::CONFIG_PATH)).unwrap();
+            if full {
+                assert_eq!(result["profile"]["note"], profile.note);
+                assert_eq!(restored_config, source_config);
+                assert_eq!(
+                    fs::read(destination.join("desktop-data/desktop.db")).unwrap(),
+                    b"fixture desktop"
+                );
+            } else {
+                assert_eq!(result["profile"]["note"], "");
+                assert_eq!(restored_config, FILE_LOGIN_CONFIG);
+                assert!(!destination.join("desktop-data/desktop.db").exists());
+            }
+        }
+        assert_eq!(fs::read(home.join("auth.json")).unwrap(), auth);
+        assert_eq!(
+            fs::read(home.join("secrets/codex_auth.age")).unwrap(),
+            b"stale synthetic age"
+        );
+        assert!(!desktop.join("bad.mawemig").exists());
+
+        fs::write(
+            home.join("config.toml"),
+            b"cli_auth_credentials_store = \"keyring\"\ncli_auth_keyring_backend = \"direct\"\n",
+        )
+        .unwrap();
+        let unsupported = temp.path().join("unsupported.mawemig");
+        assert!(
+            export_from(
+                &profile,
+                &unsupported,
+                &pw,
+                ExportScope::Login,
+                home,
+                Some(desktop)
+            )
+            .is_err()
+        );
+        assert!(!unsupported.exists());
+    }
+
+    #[test]
     fn full_bundle_roundtrips_data_and_supports_login_only_import() {
         let temp = tempfile::tempdir().unwrap();
         let manager = engine(temp.path());
         let mut config = manager.storage.read().unwrap();
         let legacy = fixture_file(temp.path());
         let source = temp.path().join("source");
-        let pw = password(TEST_PASSWORD);
         import(
             &manager,
             &mut config,
             &legacy,
             source.to_str().unwrap(),
             "Source",
-            &pw,
+            &password(TEST_PASSWORD),
             ImportScope::Package,
         )
         .unwrap();
@@ -920,6 +1256,7 @@ mod tests {
         fs::write(source.join("other-root-file"), b"outside both app roots").unwrap();
 
         let bundle = temp.path().join("full.mawemig");
+        let pw = password("123456");
         manager
             .execute(crate::Request::ExportInstance {
                 id: source_id,
@@ -1044,7 +1381,13 @@ mod tests {
             },
         };
         let mut output = encrypted::Writer::new(Vec::new(), &pw).unwrap();
-        archive::write_header(&mut output, &profile, &login, LOGIN_CONFIG).unwrap();
+        archive::write_header(
+            &mut output,
+            Some(&profile),
+            &StoredLogin::Keyring(login),
+            LOGIN_CONFIG,
+        )
+        .unwrap();
         for path in ["desktop-data/safe.txt", "desktop-data/../../escaped"] {
             output
                 .write_all(&(path.len() as u32).to_le_bytes())
