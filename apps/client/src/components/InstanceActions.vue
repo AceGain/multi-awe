@@ -65,13 +65,13 @@ async function confirm() {
       </TooltipTrigger>
       <TooltipContent v-if="responsive" data-action-tooltip class="pointer-events-none">{{ lifecycleLabel }}</TooltipContent>
     </Tooltip>
-    <Tooltip v-if="state === 'running'">
+    <Tooltip v-if="manager.canFocus(profile.id)">
       <TooltipTrigger as-child>
         <Button
           size="sm"
           variant="outline"
           aria-label="定位"
-          :disabled="disabled || state !== 'running'"
+          :disabled="disabled"
           @click="manager.action(profile.id, 'focus')"
         >
           <CrosshairIcon data-icon="inline-start" />

@@ -22,8 +22,12 @@ fn arg(args: &[String], name: &str) -> Result<String> {
         .ok_or_else(|| Error::new(format!("缺少参数 {name}")))
 }
 pub fn dispatch(args: &[String]) -> Option<Result<()>> {
-    if args.iter().any(|a| a == "--package-launch") {
-        Some(launch(args))
+    if args.get(1).is_some_and(|arg| arg == "--chatgpt-admin") {
+        Some(chatgpt_admin(args))
+    } else if args.iter().any(|a| a == "--package-launch") {
+        Some(launch(args, false))
+    } else if args.iter().any(|a| a == "--package-reopen") {
+        Some(launch(args, true))
     } else if args.iter().any(|a| a == "--appearance-helper") {
         Some(watch(args))
     } else if args.iter().any(|a| a == "--io-sampling-helper") {
@@ -32,7 +36,46 @@ pub fn dispatch(args: &[String]) -> Option<Result<()>> {
         crate::upgrade::dispatch(args)
     }
 }
-fn launch(args: &[String]) -> Result<()> {
+
+fn chatgpt_admin(args: &[String]) -> Result<()> {
+    let action = arg(args, "--chatgpt-admin")?;
+    let data = PathBuf::from(arg(args, "--data-dir")?);
+    let id = arg(args, "--profile")?;
+    require(uuid::Uuid::parse_str(&id).is_ok(), "实例 ID 无效。")?;
+    require(
+        matches!(
+            action.as_str(),
+            "launch" | "focus" | "stop" | "force-stop" | "restart"
+        ),
+        "ChatGPT 管理员操作无效。",
+    )?;
+    require(
+        process::is_elevated(std::process::id())?,
+        "ChatGPT 助手需要 Windows 管理员授权。",
+    )?;
+    require(
+        process::current_user_sid()? == arg(args, "--user")?,
+        "请使用当前 Windows 用户确认管理员授权。",
+    )?;
+    let store = Storage::new(data)?;
+    let result = match action.as_str() {
+        "launch" => crate::admin::launch(&store, &id, false),
+        "focus" => profiles::chatgpt_admin_focus(&store, &id),
+        action => profiles::chatgpt_admin_lifecycle(&store, &id, action).and_then(|()| {
+            if action == "restart" {
+                crate::admin::launch(&store, &id, true)
+            } else {
+                Ok(())
+            }
+        }),
+    };
+    if let Err(error) = &result {
+        let _ = crate::logging::write(&store.data, Some(&id), "chatgptAdmin", &error.message);
+    }
+    result
+}
+
+fn launch(args: &[String], reopen: bool) -> Result<()> {
     let data = PathBuf::from(arg(args, "--data-dir")?);
     let id = arg(args, "--profile")?;
     require(uuid::Uuid::parse_str(&id).is_ok(), "实例 ID 无效。")?;
@@ -42,7 +85,28 @@ fn launch(args: &[String]) -> Result<()> {
         let config = store.read()?;
         let profile = profiles::get(&config, &id)?;
         let mut run = store.runtime(&id);
-        require(run.phase == "starting", "启动请求已失效。")?;
+        let reopen_target = if reopen {
+            let pid = arg(args, "--pid")?
+                .parse::<u32>()
+                .map_err(|_| Error::new("实例进程 ID 无效。"))?;
+            let created = arg(args, "--created")?;
+            require(
+                profile.source != "default" && ["running", "unknown"].contains(&run.phase.as_str()),
+                "实例已退出或正在变更，无法重新打开窗口。",
+            )?;
+            let identity = run
+                .identities
+                .iter()
+                .find(|identity| {
+                    identity.pid == pid && process::same_creation(&identity.created_at, &created)
+                })
+                .ok_or_else(|| Error::new("无法确认进程归属，未重新打开窗口。"))?;
+            require(profiles::alive(pid, &created), "实例进程已经变化，请刷新。")?;
+            Some(identity.clone())
+        } else {
+            require(run.phase == "starting", "启动请求已失效。")?;
+            None
+        };
         storage::validate_root(profile, &config, &store.data, false)?;
         let installation = installation::for_app(&profile.app)
             .ok_or_else(|| Error::new("桌面应用安装状态已经变化。"))?;
@@ -80,48 +144,55 @@ fn launch(args: &[String]) -> Result<()> {
             ] {
                 command.env(key, PathBuf::from(&profile.root).join(directory));
             }
+            launcher::configure_proxy(&mut command, run.proxy.as_deref());
         } else {
-            command
-                .current_dir(std::path::Path::new(&installation.path).parent().unwrap())
-                .arg(format!(
-                    "--user-data-dir={}",
-                    std::path::Path::new(&profile.root)
-                        .join("desktop-data")
-                        .display()
-                ))
-                .env(
-                    "CODEX_HOME",
-                    std::path::Path::new(&profile.root).join("codex-home"),
-                )
-                .env(
-                    "CODEX_ELECTRON_USER_DATA_PATH",
-                    std::path::Path::new(&profile.root).join("desktop-data"),
-                );
+            command = crate::admin::chatgpt_command(&installation, profile, &run)?;
         }
-        for key in [
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "ALL_PROXY",
-            "NO_PROXY",
-            "http_proxy",
-            "https_proxy",
-            "all_proxy",
-            "no_proxy",
-        ] {
-            command.env_remove(key);
-        }
-        if let Some(proxy) = &run.proxy {
-            command.arg(format!("--proxy-server={proxy}"));
-            for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
-                command.env(key, proxy);
+        let backend_ready = if let Some(target) = &reopen_target {
+            if target.role == "main" {
+                // In a running Electron instance, the same userData directory routes this
+                // launch to the existing process's second-instance activation handler.
+                command.spawn()?;
+                return Ok(());
             }
-            command.env("NO_PROXY", "localhost,127.0.0.1,::1");
+            require(
+                profile.app == "opencode" && target.role == "child",
+                "实例没有可恢复窗口的后台服务。",
+            )?;
+            let cli = PathBuf::from(&installation.path)
+                .parent()
+                .unwrap()
+                .join("resources/opencode-cli.exe");
+            let registered = storage::read_json::<serde_json::Value>(
+                &PathBuf::from(&profile.root).join(".local/state/opencode/service.json"),
+            )?;
+            require(
+                registered["pid"].as_u64() == Some(target.pid as u64)
+                    && registered["url"]
+                        .as_str()
+                        .and_then(|url| url::Url::parse(url).ok())
+                        .is_some_and(|url| {
+                            url.scheme() == "http"
+                                && url.host_str() == Some("127.0.0.1")
+                                && url.port().is_some()
+                        })
+                    && process::scan()?.iter().any(|process| {
+                        process.pid == target.pid
+                            && process::same_creation(&process.created_at, &target.created_at)
+                            && crate::platform::windows::paths::same(
+                                &process.executable,
+                                &cli.to_string_lossy(),
+                            )
+                    }),
+                "无法确认 OpenCode 独立后台归属，未重新打开窗口。",
+            )?;
+            Some(target.clone())
         } else {
-            command.arg("--no-proxy-server");
-        }
+            None
+        };
         let mut backend_guard = BackendGuard(None);
         let mut backend_identity = None;
-        if profile.app == "opencode" {
+        if profile.app == "opencode" && backend_ready.is_none() {
             // Desktop-managed services use a fixed port. Prestart this profile's service on
             // an ephemeral port so the desktop discovers it through its isolated registry.
             let cli = PathBuf::from(&installation.path)
@@ -203,7 +274,7 @@ fn launch(args: &[String]) -> Result<()> {
             created_at: created.clone(),
             role: "main".into(),
         }];
-        if let Some(identity) = backend_identity {
+        if let Some(identity) = backend_ready.or(backend_identity) {
             run.identities.push(identity);
         }
         store.write_runtime(&id, &run)?;
@@ -218,6 +289,10 @@ fn launch(args: &[String]) -> Result<()> {
         Ok(())
     })();
     if let Err(error) = &result {
+        if reopen {
+            let _ = crate::logging::write(&store.data, Some(&id), "focusError", &error.message);
+            return result;
+        }
         let mut record = store.runtime(&id);
         record.phase = "error".into();
         record.error = Some(error.message.clone());

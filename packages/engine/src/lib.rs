@@ -1,3 +1,4 @@
+mod admin;
 mod appearance;
 pub mod error;
 pub mod helpers;
