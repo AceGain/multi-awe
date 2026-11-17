@@ -1,6 +1,7 @@
 use super::ffi::*;
 use crate::error::{Error, Result, require};
 use std::path::Path;
+use windows_sys::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify};
 const SHELL_LINK: Guid = Guid::new(0x00021401, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 const LINK_W: Guid = Guid::new(0x000214f9, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 #[link(name = "shell32")]
@@ -44,7 +45,7 @@ pub fn create(
     exe: &Path,
     id: &str,
     name: &str,
-    icon: Option<&Path>,
+    icon: &Path,
     replace: bool,
 ) -> Result<()> {
     require(
@@ -77,11 +78,21 @@ pub fn create(
         set(7, &format!("通过 MultiAWE 打开 {name}"))?;
         let set_icon: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
             link.method(17);
-        hr(set_icon(link.0, wide(icon.unwrap_or(exe)).as_ptr(), 0))?;
+        hr(set_icon(link.0, wide(icon).as_ptr(), 0))?;
         let file = link.query(&Guid::new(0x10b, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]))?;
         let save: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
             file.method(6);
-        hr(save(file.0, wide(target).as_ptr(), 1))
+        let target = wide(target);
+        hr(save(file.0, target.as_ptr(), 1))?;
+        if replace {
+            SHChangeNotify(
+                SHCNE_UPDATEITEM as i32,
+                SHCNF_PATHW,
+                target.as_ptr().cast(),
+                std::ptr::null(),
+            );
+        }
+        Ok(())
     }
 }
 pub fn open(path: &Path) -> Result<()> {
@@ -239,9 +250,13 @@ mod tests {
         let path = temp.path().join("Profile B.lnk");
         let exe = std::env::current_exe().unwrap();
         let id = "60718c07-770d-4a1b-8b4e-f9a5c83154b7";
-        create(&path, &exe, id, "Profile B", None, false).unwrap();
+        let chatgpt = super::super::icon::ensure_shortcut(temp.path(), "chatgpt").unwrap();
+        let opencode = super::super::icon::ensure_shortcut(temp.path(), "opencode").unwrap();
+        assert_eq!(chatgpt.file_name().unwrap(), "chatgpt-shortcut.ico");
+        assert_eq!(opencode.file_name().unwrap(), "opencode-shortcut.ico");
+        create(&path, &exe, id, "Profile B", &chatgpt, false).unwrap();
         assert_eq!(
-            create(&path, &exe, id, "Profile B", None, false)
+            create(&path, &exe, id, "Profile B", &opencode, false)
                 .unwrap_err()
                 .code,
             "SHORTCUT_EXISTS"
@@ -254,21 +269,41 @@ mod tests {
                 .unwrap();
             let load: unsafe extern "system" fn(*mut *mut usize, *const u16, u32) -> i32 =
                 file.method(5);
-            hr(load(file.0, wide(&path).as_ptr(), 0)).unwrap();
             let get: unsafe extern "system" fn(*mut *mut usize, *mut u16, i32) -> i32 =
                 link.method(10);
-            let mut buffer = vec![0u16; 2048];
-            hr(get(link.0, buffer.as_mut_ptr(), buffer.len() as i32)).unwrap();
-            assert_eq!(string(buffer.as_ptr()), format!("--profile {id}"));
+            let get_icon: unsafe extern "system" fn(
+                *mut *mut usize,
+                *mut u16,
+                i32,
+                *mut i32,
+            ) -> i32 = link.method(16);
+            let check_link = |icon: &Path| {
+                hr(load(file.0, wide(&path).as_ptr(), 0)).unwrap();
+                let mut buffer = vec![0u16; 2048];
+                hr(get(link.0, buffer.as_mut_ptr(), buffer.len() as i32)).unwrap();
+                assert_eq!(string(buffer.as_ptr()), format!("--profile {id}"));
+                let mut index = -1;
+                hr(get_icon(
+                    link.0,
+                    buffer.as_mut_ptr(),
+                    buffer.len() as i32,
+                    &mut index,
+                ))
+                .unwrap();
+                assert_eq!(string(buffer.as_ptr()), icon.to_string_lossy());
+                assert_eq!(index, 0);
+            };
+            check_link(&chatgpt);
+            create(&path, &exe, id, "Profile B", &opencode, true).unwrap();
+            check_link(&opencode);
         }
-        create(&path, &exe, id, "Profile B", None, true).unwrap();
         assert!(
             create(
                 &temp.path().join("escape.lnk"),
                 &exe,
                 id,
                 "../escape",
-                None,
+                &chatgpt,
                 false
             )
             .is_err()
