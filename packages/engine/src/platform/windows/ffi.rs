@@ -171,6 +171,7 @@ unsafe extern "system" {
     pub fn GetProcAddress(module: Handle, name: *const u8) -> *const c_void;
     pub fn FreeLibrary(module: Handle) -> i32;
     pub fn CreateMutexW(attributes: *const c_void, owner: i32, name: *const u16) -> Handle;
+    pub fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> Handle;
     pub fn ReleaseMutex(handle: Handle) -> i32;
 }
 #[link(name = "ole32")]

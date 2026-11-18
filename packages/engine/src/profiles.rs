@@ -208,12 +208,10 @@ pub(crate) fn chatgpt_admin_focus(store: &storage::Storage, id: &str) -> Result<
         alive(main.pid, &main.created_at),
         "实例进程已经变化，请刷新。",
     )?;
-    if matches!(window::restore(main.pid)?, window::Restore::Missing) {
-        if profile.source != "default" {
-            storage::validate_root(profile, &config, &store.data, false)?;
-        }
-        crate::admin::chatgpt_command(&installation, profile, &store.runtime(id))?.spawn()?;
-    }
+    require(
+        !matches!(window::restore(main.pid)?, window::Restore::Missing),
+        "管理员 ChatGPT 仍在运行，但暂时没有可恢复的窗口，请稍后重试。",
+    )?;
     Ok(())
 }
 pub fn alive(pid: u32, created: &str) -> bool {
@@ -256,13 +254,17 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         ..Default::default()
     };
     engine.storage.write_runtime(id, &record)?;
-    let started = if profile.app == "chatgpt" {
-        launcher::run_chatgpt_admin(&engine.executable, &engine.storage.data, id, "launch")
-    } else if profile.source == "default" {
-        launcher::hidden(Path::new(&installation.path))
-            .spawn()
-            .map(|_| ())
-            .map_err(Error::from)
+    let started = if profile.source == "default" {
+        if profile.app == "opencode" {
+            launcher::hidden(Path::new(&installation.path))
+                .spawn()
+                .map(|_| ())
+                .map_err(Error::from)
+        } else {
+            launcher::default_app(&installation)
+        }
+    } else if profile.app == "chatgpt" {
+        launcher::packaged(&installation, &engine.executable, &engine.storage.data, id)
     } else {
         launcher::hidden(&engine.executable)
             .args(["--package-launch", "--data-dir"])
@@ -277,11 +279,6 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         record.error = Some(error.message.clone());
         engine.storage.write_runtime(id, &record)?;
         return Err(error);
-    }
-    if profile.app == "chatgpt" {
-        // The UAC dialog can be open longer than the instance startup deadline.
-        record.requested_at = now();
-        engine.storage.write_runtime(id, &record)?;
     }
     Ok(json!({"message":"启动请求已提交。"}))
 }
@@ -465,16 +462,17 @@ pub fn appearance(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         .iter()
         .find(|p| Some(p.pid) == runtime.main_pid)
         .unwrap();
-    if !snapshot
+    let helper_seen = snapshot
         .processes
         .iter()
-        .any(|p| p.profile_id.as_deref() == Some(id) && p.role == "helper")
-    {
+        .any(|p| p.profile_id.as_deref() == Some(id) && p.role == "helper");
+    let helper_alive = helper_seen || crate::helpers::appearance_alive(id);
+    if !helper_alive {
         // The fresh sample above already requested a replacement through the supervisor.
         if let Some(error) = runtime.appearance_error {
             return Err(Error::new(error));
         }
-    } else {
+    } else if helper_seen {
         launcher::appearance(
             &engine.executable,
             &engine.storage.data,
