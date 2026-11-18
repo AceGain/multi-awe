@@ -30,6 +30,10 @@
     "active": true,
     "targets": "all",
     "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      },
       "wix": {
         "fragmentPaths": ["wix/appearance-upgrade.wxs"],
         "featureGroupRefs": ["AppearanceUpgradeActions"]
