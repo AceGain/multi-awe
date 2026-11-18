@@ -35,7 +35,11 @@ pub fn run() {
                 .unwrap_or(true);
             let handle = app.handle().clone();
             engine.listen(Arc::new(move |snapshot| {
-                let _ = handle.emit("runtime-updated", snapshot);
+                let _ = handle.emit("runtime-updated", &snapshot);
+                let app = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    tray::reconcile_native_chatgpt(&app, &snapshot);
+                });
             }));
             let handle = app.handle().clone();
             engine.listen_errors(Arc::new(move |error| {
@@ -67,6 +71,7 @@ pub fn run() {
         .expect("error while building MultiAWE")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                tray::restore_native_chatgpt(app);
                 app.state::<AppState>().engine.stop_sampling();
             }
         });
