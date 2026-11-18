@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
-  BoxesIcon, ChevronRightIcon, CrosshairIcon, FolderOpenIcon, InfoIcon,
+  BoxesIcon, ChevronRightIcon, CrosshairIcon, FolderOpenIcon, InfoIcon, MessageCircleIcon,
   PencilIcon, PlayIcon, PlusIcon, SearchIcon, SettingsIcon,
 } from '@lucide/vue'
 import { ContextMenuGroup, ContextMenuItem, ContextMenuSeparator } from 'reka-ui'
@@ -49,6 +49,7 @@ const groupOpen = ref(true)
 const isIconSidebar = computed(() => !isMobile.value && state.value === 'collapsed')
 const navigation = [
   { to: '/instances', name: 'instances', label: '实例', icon: BoxesIcon },
+  { to: '/assistant', name: 'assistant', label: '助手', icon: MessageCircleIcon },
   { to: '/settings', name: 'settings', label: '设置', icon: SettingsIcon },
 ]
 function navigate() {
@@ -133,6 +134,13 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
             >
           </SidebarMenuButton>
           <SidebarMenuBadge>{{ manager.profiles.length }}</SidebarMenuBadge>
+        </SidebarMenuItem>
+        <SidebarMenuItem>
+          <SidebarMenuButton as-child :is-active="route.name === 'assistant'" tooltip="助手">
+            <RouterLink to="/assistant" @click="navigate">
+              <MessageCircleIcon /><span>助手</span>
+            </RouterLink>
+          </SidebarMenuButton>
         </SidebarMenuItem>
       </SidebarMenu>
     </div>
