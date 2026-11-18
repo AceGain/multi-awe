@@ -6,24 +6,36 @@ Windows x64 使用一个 NSIS EXE 安装和更新。全新安装默认使用当�
 
 ## 构建和签名
 
-本机可运行 **pnpm desktop:build**，在 Tauri 构建目录取得 EXE。正式发布使用 **pnpm desktop:release** 生成带发布地址和更新公钥的安装包。
+本机可运行 **pnpm desktop:build**，在 Tauri 构建目录取得 EXE。正式发布使用 **pnpm desktop:release** 生成带发布地址和更新公钥的安装包。GitHub Releases 是 MultiAWE 的正式更新源。
 
-- 准备目标用户可读取的静态 HTTPS 发布目录。源码仓库的权限独立于发布端点。
 - 将 Windows 签名命令配置在 MULTIAWE_WINDOWS_SIGN_COMMAND 中。按 Tauri signCommand 约定使用 %1 接收要签名的文件路径。签名服务的凭据由构建环境提供，签名命令为 Windows 文件加时间戳。
 - 将更新签名私钥和可选密码分别注入 TAURI_SIGNING_PRIVATE_KEY、TAURI_SIGNING_PRIVATE_KEY_PASSWORD，并备份私钥。发布脚本读取对应的公钥文件。使用已经发给用户的更新公钥对应的私钥签后续版本。
 
 ~~~powershell
 pnpm install --frozen-lockfile
-pnpm desktop:release -BaseUrl https://downloads.example.org/multiawe -UpdaterPublicKey C:\signing\multiawe.pub -NotesFile C:\release\notes.txt
+pnpm desktop:release -GitHubRepository AceGain/multi-awe -UpdaterPublicKey C:\signing\multiawe.pub -NotesFile C:\release\notes.txt
 ~~~
 
-脚本检查版本号和 Windows 签名，输出 dist/publish/版本/windows/x64。第一次发布时向用户提供带更新配置的 EXE。安装过此版本后，应用会在启动后和后台定期检查更新，用户确认后开始下载安装。
+脚本检查版本号和 Windows 签名，输出 `dist/publish/<版本>/windows/x64`。其中的 `latest.json` 指向 `v<版本>` Release 的安装包，安装包内嵌 `releases/latest/download/latest.json` 作为更新检查地址。隔离验证也可以使用 `-BaseUrl` 指定独立的 HTTPS 测试目录。
 
-## 上传顺序
+## GitHub Releases 发布
 
-1. 上传版本子目录中的 EXE 和签名文件。确认目标用户能从发布地址下载 EXE。
-2. 在隔离机验证从已发布版本通过此安装包升级。通过后上传 windows/x64/latest.json，并让清单及时过期或重新验证缓存。
-3. 新用户的下载入口指向同一份带版本号的 EXE。某版本出现问题时更新清单以暂停该版本的推送，并用更高版本向已升级的用户交付修复。
+1. 在隔离机通过 `-BaseUrl` 指定的 HTTPS 测试源，用两个递增版本验收在线升级。先上传对应版本的 EXE 和 `.sig`，再切换测试源的 `latest.json`。
+2. 在发布提交上创建并推送 `v<版本>` 标签，版本号与 `package.json` 一致。手动构建时，在对应标签创建 Release 草稿，上传 `latest.json` 和版本子目录中的 EXE、`.sig`。也可以通过 Windows 发布工作流构建签名产物并创建草稿。
+3. 核对清单中的 EXE 地址与草稿附件一致，再发布为 **Latest**。发布后用未登录 GitHub 的客户端确认清单和 EXE 都能下载。
+4. 第一次发布时，已有用户需要覆盖安装一次带更新配置的 EXE。此后应用会自动检查更新，用户确认后开始下载安装。某版本出现问题时可以将上一个正常的正式版标记为 Latest，再用更高版本交付修复。
+
+### GitHub Actions 签名配置
+
+- Actions 变量 `MULTIAWE_UPDATER_PUBLIC_KEY` 保存 Tauri `.pub` 文件的内容。
+- Actions 密钥 `TAURI_SIGNING_PRIVATE_KEY` 保存对应的 Tauri 私钥内容。私钥有密码时，同时设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+- Actions 密钥 `MULTIAWE_WINDOWS_PFX_BASE64` 保存可信 Windows 代码签名 PFX 的 Base64 内容。证书有密码时，同时设置 `MULTIAWE_WINDOWS_PFX_PASSWORD`。使用云签名或硬件密钥时，可以从已配置签名工具的本机运行发布脚本。
+
+工作流文件进入默认分支和目标标签后，使用标签触发工作流。下面以 `v1.8.10` 为例，构建成功后到 Releases 核对草稿并发布。
+
+~~~powershell
+gh workflow run release-windows.yml --ref v1.8.10
+~~~
 
 ## Windows 验证
 
