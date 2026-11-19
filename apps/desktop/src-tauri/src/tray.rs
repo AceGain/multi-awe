@@ -14,7 +14,7 @@ use std::{
 use tauri::{
     AppHandle, Emitter, Manager,
     image::Image,
-    menu::{Menu, MenuEvent, MenuItem, Submenu},
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 
@@ -46,7 +46,7 @@ fn manager_menu(app: &AppHandle, profiles: &[Profile]) -> tauri::Result<Menu<tau
         true,
         None::<&str>,
     )?)?;
-    for (app_id, label) in [("chatgpt", "ChatGPT"), ("opencode", "OpenCode")] {
+    for app_id in ["chatgpt", "opencode"] {
         let mut group = profiles
             .iter()
             .take(100)
@@ -55,9 +55,9 @@ fn manager_menu(app: &AppHandle, profiles: &[Profile]) -> tauri::Result<Menu<tau
         if group.peek().is_none() {
             continue;
         }
-        let submenu = Submenu::new(app, label, true)?;
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
         for profile in group {
-            submenu.append(&MenuItem::with_id(
+            menu.append(&MenuItem::with_id(
                 app,
                 format!("profile:{}", profile.id),
                 format!("打开 {}", profile.name),
@@ -65,8 +65,8 @@ fn manager_menu(app: &AppHandle, profiles: &[Profile]) -> tauri::Result<Menu<tau
                 None::<&str>,
             )?)?;
         }
-        menu.append(&submenu)?;
     }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
         "quit",
