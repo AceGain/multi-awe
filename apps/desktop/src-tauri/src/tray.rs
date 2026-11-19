@@ -6,11 +6,12 @@ use multi_awe_engine::{
     platform::windows::{
         ffi::{CreateMutexW, OpenMutexW, OwnedHandle, wide},
         icon, installation, launcher,
+        tray::ChatGptTray,
     },
     profiles, runtime,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     hash::{DefaultHasher, Hash, Hasher},
     io::BufReader,
@@ -36,6 +37,12 @@ use windows_sys::Win32::{
 const MANAGER: &str = "manager-tray";
 const INSTANCE_PREFIX: &str = "profile-tray-";
 const VISIBLE_ITEMS: usize = 3;
+
+#[derive(Default)]
+struct TrayState {
+    shown: HashMap<String, TrayDisplay>,
+    native_chatgpt: ChatGptTray,
+}
 
 fn manager_menu(app: &AppHandle, profiles: &[Profile]) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
@@ -201,9 +208,9 @@ pub(crate) fn run_companion(
     }
     let engine = Engine::new(data, std::env::current_exe()?)?;
     engine.stop_sampling();
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(engine)
-        .manage(Mutex::new(HashMap::<String, TrayDisplay>::new()))
+        .manage(Mutex::new(TrayState::default()))
         .on_menu_event(companion_menu)
         .on_tray_icon_event(companion_click)
         .setup(|app| {
@@ -212,35 +219,51 @@ pub(crate) fn run_companion(
             std::thread::spawn(move || watch_instances(&app, &engine.storage));
             Ok(())
         })
-        .run(context)?;
+        .build(context)?;
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            restore_native_chatgpt(app);
+        }
+    });
     Ok(())
 }
 
 fn watch_instances(app: &AppHandle, storage: &Storage) {
     let mut last_instance = Instant::now();
     loop {
-        match runtime::tray_profiles(storage) {
-            Ok(profiles) => {
-                if !profiles.is_empty() {
+        match runtime::tray_profiles_with_pids(storage) {
+            Ok(tray_profiles) => {
+                if !tray_profiles.profiles.is_empty() {
                     last_instance = Instant::now();
                 }
-                let profiles = profiles
+                let pids = tray_profiles
+                    .profiles
+                    .iter()
+                    .map(|(_, pid)| *pid)
+                    .collect::<HashSet<_>>();
+                let source_running = tray_profiles.source_running;
+                let profiles = tray_profiles
+                    .profiles
                     .into_iter()
-                    .map(TrayDisplay::new)
+                    .map(|(profile, _)| TrayDisplay::new(profile))
                     .collect::<Vec<_>>();
                 let handle = app.clone();
                 if app
                     .run_on_main_thread(move || {
-                        if let Err(error) = sync_instances(&handle, profiles) {
+                        if let Err(error) = sync_instances(&handle, profiles, pids, source_running)
+                        {
                             log::warn!("Could not synchronize instance trays: {error}");
                         }
                     })
                     .is_err()
                 {
+                    restore_native_chatgpt(app);
+                    app.exit(0);
                     break;
                 }
                 // Give in-flight launches and restarts time to register their new main process.
                 if last_instance.elapsed() >= Duration::from_secs(45) {
+                    restore_native_chatgpt(app);
                     app.exit(0);
                     break;
                 }
@@ -263,9 +286,15 @@ impl TrayDisplay {
     }
 }
 
-fn sync_instances(app: &AppHandle, profiles: Vec<TrayDisplay>) -> tauri::Result<()> {
-    let state = app.state::<Mutex<HashMap<String, TrayDisplay>>>();
-    let mut shown = state.lock().unwrap_or_else(|error| error.into_inner());
+fn sync_instances(
+    app: &AppHandle,
+    profiles: Vec<TrayDisplay>,
+    pids: HashSet<u32>,
+    source_running: bool,
+) -> tauri::Result<()> {
+    let state = app.state::<Mutex<TrayState>>();
+    let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
+    let shown = &mut state.shown;
     shown.retain(|id, _| {
         let keep = profiles.iter().any(|display| display.profile.id == *id);
         if !keep {
@@ -307,7 +336,17 @@ fn sync_instances(app: &AppHandle, profiles: Vec<TrayDisplay>) -> tauri::Result<
         }
         shown.insert(profile.id.clone(), display);
     }
+    state.native_chatgpt.update(&pids, source_running);
     Ok(())
+}
+
+fn restore_native_chatgpt(app: &AppHandle) {
+    let state = app.state::<Mutex<TrayState>>();
+    state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .native_chatgpt
+        .restore();
 }
 
 fn instance_icon(data: &Path, profile: &Profile) -> Option<Image<'static>> {
