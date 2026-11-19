@@ -45,7 +45,9 @@ fn word(bytes: &[u8], offset: usize) -> Result<u32> {
         .ok_or_else(|| Error::new("图标文件损坏。"))
 }
 pub fn recolor(source: &Path, target: &Path, color: &str) -> Result<()> {
-    let input = std::fs::read(source)?;
+    recolor_bytes(&std::fs::read(source)?, target, color)
+}
+fn recolor_bytes(input: &[u8], target: &Path, color: &str) -> Result<()> {
     require(input.len() >= 6, "图标格式无效。")?;
     let count = u16::from_le_bytes([input[4], input[5]]) as usize;
     require(count > 0 && input.len() >= 6 + count * 16, "图标目录损坏。")?;
@@ -57,8 +59,8 @@ pub fn recolor(source: &Path, target: &Path, color: &str) -> Result<()> {
     let mut frames = Vec::new();
     for i in 0..count {
         let entry = 6 + i * 16;
-        let len = word(&input, entry + 8)? as usize;
-        let start = word(&input, entry + 12)? as usize;
+        let len = word(input, entry + 8)? as usize;
+        let start = word(input, entry + 12)? as usize;
         let data = input
             .get(start..start + len)
             .ok_or_else(|| Error::new("图标帧损坏。"))?;
@@ -161,7 +163,25 @@ pub fn ensure(data: &Path, profile: &Profile, installation: &Installation) -> Re
             .unwrap()
             .join("resources/chatgpt-app-light.ico");
         let temp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        recolor(&source, &temp, &profile.color)?;
+        let installed_icon = match std::fs::read(&source) {
+            Ok(bytes) => Some(bytes),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                ) =>
+            {
+                None
+            }
+            Err(error) => return Err(error.into()),
+        };
+        recolor_bytes(
+            installed_icon
+                .as_deref()
+                .unwrap_or(include_bytes!("../../../assets/chatgpt-app-light.ico")),
+            &temp,
+            &profile.color,
+        )?;
         super::paths::replace(&temp, &target, None)?;
     }
     Ok(target)
