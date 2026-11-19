@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { BoxesIcon, ChevronRightIcon, SearchIcon, SettingsIcon } from '@lucide/vue'
+import { BoxesIcon, ChevronRightIcon, PlusIcon, SearchIcon, SettingsIcon } from '@lucide/vue'
 import InstanceStatus from '@/components/InstanceStatus.vue'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
@@ -29,6 +29,8 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar'
 import ProfileIcon from '@/components/ProfileIcon.vue'
+import ProfileEditor from '@/components/ProfileEditor.vue'
+import { desktop } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 
 const route = useRoute()
@@ -36,6 +38,7 @@ const router = useRouter()
 const manager = useManagerStore()
 const { isMobile, state, setOpenMobile } = useSidebar()
 const commandOpen = ref(false)
+const createOpen = ref(false)
 const groupOpen = ref<Record<string, boolean>>({})
 const isIconSidebar = computed(() => !isMobile.value && state.value === 'collapsed')
 const profileGroups = computed(() =>
@@ -54,6 +57,10 @@ function navigate() {
 function openCommand() {
   setOpenMobile(false)
   commandOpen.value = true
+}
+function openCreate() {
+  setOpenMobile(false)
+  createOpen.value = true
 }
 function selectCommand(to: string) {
   commandOpen.value = false
@@ -113,6 +120,18 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
     </div>
     <div class="shrink-0 p-2">
       <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            tooltip="新增实例"
+            aria-label="新增实例"
+            aria-haspopup="dialog"
+            :aria-expanded="createOpen"
+            :disabled="!desktop || !manager.config"
+            @click="openCreate"
+          >
+            <PlusIcon /><span>新增实例</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
         <SidebarMenuItem>
           <SidebarMenuButton as-child :is-active="route.name === 'instances'" tooltip="实例">
             <RouterLink to="/instances" @click="navigate"
@@ -224,4 +243,9 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
       </CommandGroup>
     </CommandList>
   </CommandDialog>
+  <ProfileEditor
+    v-if="createOpen"
+    @close="createOpen = false"
+    @imported="id => router.push(`/instances/${id}`)"
+  />
 </template>

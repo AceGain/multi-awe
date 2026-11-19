@@ -113,6 +113,11 @@ function clearPassword() {
 function close() {
   if (!busy.value) emit('close')
 }
+function focusDialog(event: Event) {
+  if (!(event.target instanceof HTMLElement)) return
+  event.preventDefault()
+  event.target.focus({ preventScroll: true })
+}
 async function submitImport(value: ProfileInput) {
   importError.value = ''
   if (value.app !== 'chatgpt') {
@@ -188,6 +193,7 @@ onUnmounted(clearPassword)
       :aria-describedby="undefined"
       :show-close-button="!busy"
       class="max-h-[90vh] overflow-y-auto sm:max-w-xl"
+      @open-auto-focus="focusDialog"
       @escape-key-down="event => { if (busy) event.preventDefault() }"
       @interact-outside="event => { if (busy) event.preventDefault() }"
     >
