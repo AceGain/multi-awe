@@ -262,18 +262,18 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         ..Default::default()
     };
     engine.storage.write_runtime(id, &record)?;
-    let started = if profile.source == "default" {
-        if profile.app == "opencode" {
-            launcher::hidden(Path::new(&installation.path))
-                .spawn()
-                .map(|_| ())
-                .map_err(Error::from)
-        } else {
-            launcher::default_app(&installation)
-        }
-    } else if profile.app == "chatgpt" {
-        launcher::packaged(&installation, &engine.executable, &engine.storage.data, id)
-            .map_err(|e| Error::new(format!("无法激活 ChatGPT 的 MSIX 启动助手：{e}")))
+    let started = if profile.app == "chatgpt" {
+        launcher::start_chatgpt(
+            &installation,
+            &engine.executable,
+            &engine.storage.data,
+            profile,
+        )
+    } else if profile.source == "default" {
+        launcher::hidden(Path::new(&installation.path))
+            .spawn()
+            .map(|_| ())
+            .map_err(Error::from)
     } else {
         launcher::hidden(&engine.executable)
             .args(["--package-launch", "--data-dir"])
