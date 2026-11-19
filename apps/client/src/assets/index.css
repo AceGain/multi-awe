@@ -131,23 +131,33 @@
   pointer-events: none;
 }
 
-/* Follow the workspace width in the native WebView as well as the browser preview. */
-@container workspace (width < 56rem) {
-  .workspace-action,
-  .workspace-actions > :is(button, a) {
+/* The instance list toolbar only needs room for its short title and three actions. */
+@container workspace (width < 26rem) {
+  .workspace-action {
     width: 2rem;
-    height: 2rem;
     gap: 0;
     padding-inline: 0;
   }
 
-  .workspace-action .action-label,
-  .workspace-actions .action-label {
+  .workspace-action .action-label {
     display: none;
   }
+}
 
+/* Details also show the instance name, status, and up to four actions. */
+@container workspace (width < 40rem) {
   .workspace-actions {
     gap: 0.25rem;
+  }
+
+  .workspace-actions > :is(button, a) {
+    width: 2rem;
+    gap: 0;
+    padding-inline: 0;
+  }
+
+  .workspace-actions .action-label {
+    display: none;
   }
 }
 

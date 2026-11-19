@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { stateLabels, type Profile } from '@multi-awe/shared'
-import { CrosshairIcon, InfoIcon, LoaderCircleIcon, PencilIcon, PlayIcon, SquareIcon, RotateCwIcon } from '@lucide/vue'
+import {
+  CrosshairIcon,
+  InfoIcon,
+  LoaderCircleIcon,
+  OctagonXIcon,
+  PencilIcon,
+  PlayIcon,
+  RotateCwIcon,
+  SquareIcon,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -107,23 +116,36 @@ async function confirm() {
       <TooltipContent v-if="responsive" data-action-tooltip class="pointer-events-none">详情</TooltipContent>
     </Tooltip>
     <template v-if="expanded && !canStart">
-      <Button
-        size="sm"
-        variant="outline"
-        :disabled="disabled || state !== 'running'"
-        @click="confirmation = 'restart'"
-      >
-        <RotateCwIcon data-icon="inline-start" />
-        重启
-      </Button>
-      <Button
-        size="sm"
-        variant="destructive"
-        :disabled="disabled || state === 'starting'"
-        @click="confirmation = 'forceStop'"
-      >
-        强制结束
-      </Button>
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label="重启"
+            :disabled="disabled || state !== 'running'"
+            @click="confirmation = 'restart'"
+          >
+            <RotateCwIcon data-icon="inline-start" />
+            <span class="action-label">重启</span>
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent v-if="responsive" data-action-tooltip class="pointer-events-none">重启</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <Button
+            size="sm"
+            variant="destructive"
+            aria-label="强制结束"
+            :disabled="disabled || state === 'starting'"
+            @click="confirmation = 'forceStop'"
+          >
+            <OctagonXIcon data-icon="inline-start" />
+            <span class="action-label">强制结束</span>
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent v-if="responsive" data-action-tooltip class="pointer-events-none">强制结束</TooltipContent>
+      </Tooltip>
     </template>
   </div>
   <AlertDialog
