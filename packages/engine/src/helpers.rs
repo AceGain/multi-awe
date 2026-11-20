@@ -7,6 +7,8 @@ use crate::{
 };
 use std::{path::PathBuf, time::Duration};
 
+pub use crate::upgrade::appearance_paused;
+
 struct BackendGuard(Option<Identity>);
 impl Drop for BackendGuard {
     fn drop(&mut self) {
@@ -176,6 +178,17 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             if target.role == "main" {
                 // In a running Electron instance, the same userData directory routes this
                 // launch to the existing process's second-instance activation handler.
+                if args.iter().any(|arg| arg == "--codex-link") {
+                    let link = arg(args, "--codex-link")?;
+                    require(
+                        profile.app == "chatgpt"
+                            && link.strip_prefix("codex://threads/").is_some_and(|thread| {
+                                thread == "new" || uuid::Uuid::parse_str(thread).is_ok()
+                            }),
+                        "会话链接无效。",
+                    )?;
+                    command.arg(link);
+                }
                 command.spawn()?;
                 return Ok(());
             }

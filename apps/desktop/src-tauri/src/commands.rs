@@ -5,7 +5,11 @@ use std::sync::atomic::Ordering;
 use tauri::Manager;
 #[tauri::command]
 pub async fn engine_request(app: tauri::AppHandle, request: Request) -> Result<Value, Error> {
-    let engine = app.state::<AppState>().engine.clone();
+    let state = app.state::<AppState>();
+    if matches!(request, Request::Start { .. } | Request::Restart { .. }) {
+        state.companion.ensure_running(|| true);
+    }
+    let engine = state.engine.clone();
     let result = tauri::async_runtime::spawn_blocking(move || engine.execute(request))
         .await
         .map_err(|e| Error::new(e.to_string()))??;

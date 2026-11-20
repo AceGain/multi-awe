@@ -59,7 +59,7 @@ fn event_name(data: &Path) -> Vec<u16> {
     wide(format!(r"Local\MultiAWE.AppearanceUpgrade.{digest:x}"))
 }
 
-pub(crate) fn appearance_paused(data: &Path) -> bool {
+pub fn appearance_paused(data: &Path) -> bool {
     let event = OwnedHandle(unsafe { OpenEventW(SYNCHRONIZE, 0, event_name(data).as_ptr()) });
     !event.0.is_null() && unsafe { WaitForSingleObject(event.0, 0) } == 258
 }
@@ -171,6 +171,15 @@ fn target(helper: &ProcessInfo, exe: &str, data: &str) -> Option<AppearanceTarge
     })
 }
 
+fn instance_tray(helper: &ProcessInfo, exe: &str, data: &str) -> bool {
+    if canonical_text(Path::new(&helper.executable)) != exe {
+        return false;
+    }
+    let args = crate::parse_windows_args(&helper.command);
+    matches!(args.as_slice(), [_, mode, dir] if mode == "--instance-trays"
+        && Path::new(dir).canonicalize().is_ok_and(|path| canonical_text(&path) == data))
+}
+
 fn worker(data: &str, old: &str, new: &str, installer: &str) -> Result<()> {
     let (data, old, new) = (Path::new(data), Path::new(old), Path::new(new));
     require(
@@ -204,7 +213,17 @@ fn worker(data: &str, old: &str, new: &str, installer: &str) -> Result<()> {
     }
 
     let mut resume = HashSet::new();
+    let mut resume_tray = false;
     for helper in process::scan()? {
+        if instance_tray(&helper, &old_text, &data_text) {
+            match process::terminate(helper.pid, &helper.created_at) {
+                Ok(()) => resume_tray = true,
+                Err(error) => {
+                    let _ = logging::write(data, None, "appearanceUpgrade", &error.message);
+                }
+            }
+            continue;
+        }
         let Some(instance) = target(&helper, &old_text, &data_text) else {
             continue;
         };
@@ -225,7 +244,7 @@ fn worker(data: &str, old: &str, new: &str, installer: &str) -> Result<()> {
     let mut status = std::io::stdout();
     let _ = status.write_all(&[1]);
     let _ = status.flush();
-    if resume.is_empty() {
+    if resume.is_empty() && !resume_tray {
         return Ok(());
     }
 
@@ -233,6 +252,14 @@ fn worker(data: &str, old: &str, new: &str, installer: &str) -> Result<()> {
     let completed = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, u32::MAX) } == 0;
     drop(event);
     let exe = if completed { new } else { old };
+    if resume_tray
+        && let Err(error) = launcher::hidden(exe)
+            .arg("--instance-trays")
+            .arg(data)
+            .spawn()
+    {
+        let _ = logging::write(data, None, "appearanceUpgrade", &error.to_string());
+    }
     for instance in resume {
         if profiles::alive(instance.pid, &instance.created)
             && let Err(error) = launcher::appearance(
