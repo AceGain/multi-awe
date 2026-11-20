@@ -7,6 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use zeroize::Zeroizing;
 
 pub(super) const MAGIC: &[u8] = b"MAWEB02\n";
+pub(super) const DATA_MAGIC: &[u8] = b"MAWEB03\n";
 const CHUNK: usize = 256 * 1024;
 const TAG: usize = 16;
 const SALT_SIZE: usize = 32;
@@ -26,11 +27,11 @@ pub(super) struct Writer<W> {
 }
 
 impl<W: Write> Writer<W> {
-    pub(super) fn new(mut output: W, password: &Password) -> Result<Self> {
+    pub(super) fn new(mut output: W, password: &Password, magic: &[u8]) -> Result<Self> {
         let salt = random::<SALT_SIZE>()?;
         let nonce = random::<NONCE_SIZE>()?;
         let key = key(&salt, password)?;
-        output.write_all(MAGIC)?;
+        output.write_all(magic)?;
         output.write_all(&salt)?;
         output.write_all(&nonce)?;
         Ok(Self {

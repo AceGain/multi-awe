@@ -85,6 +85,12 @@ pub(crate) fn source_codex_home() -> Result<PathBuf> {
         .ok_or_else(|| Error::new("无法确定源实例的 Codex 资料位置。"))
 }
 
+pub(crate) fn source_claude_config() -> Option<PathBuf> {
+    shell_env_path("CLAUDE_CONFIG_DIR")
+        .or_else(|| shell_env_path("HOME").map(|home| home.join(".claude")))
+        .or_else(|| windows_user_home().map(|home| home.join(".claude")))
+}
+
 fn chatgpt_desktop_directory(packaged: Option<&Path>, roaming: Option<&Path>) -> Option<PathBuf> {
     [packaged, roaming]
         .into_iter()
@@ -114,6 +120,10 @@ pub(crate) fn source_profile_directory(app: &str) -> Result<PathBuf> {
     use crate::models::{ANTIGRAVITY, CHATGPT, CLAUDE};
     let path = match app {
         CLAUDE => {
+            if let Some(path) = shell_env_path("CLAUDE_USER_DATA_DIR") {
+                require(path.is_dir(), "源实例的资料目录尚未初始化，请先启动应用。")?;
+                return Ok(path);
+            }
             let family = super::installation::CLAUDE_FAMILY;
             let local = env_path("LOCALAPPDATA");
             [
@@ -151,7 +161,9 @@ pub(crate) fn validate_source_archive_root(root: &Path) -> Result<()> {
             .join("LocalCache/Roaming")
     });
     for protected in [
+        windows_user_home(),
         env_path("USERPROFILE"),
+        shell_env_path("HOME"),
         env_path("APPDATA"),
         env_path("LOCALAPPDATA"),
         package_roaming,

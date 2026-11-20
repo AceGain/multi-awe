@@ -369,9 +369,10 @@ pub(crate) fn require_stopped_for_migration(
 ) -> Result<()> {
     let profile = get(config, id)?;
     let (snapshot, runtime) = state(engine, config, id)?;
+    let executable = installation::executable_name(&profile.app);
     let unclassified_source_running = profile.source == "default"
         && snapshot.processes.iter().any(|process| {
-            process.profile_id.is_none() && process.name.eq_ignore_ascii_case("ChatGPT.exe")
+            process.profile_id.is_none() && process.name.eq_ignore_ascii_case(executable)
         });
     if ["stopped", "error"].contains(&runtime.state.as_str())
         && app_processes(&snapshot, id).next().is_none()

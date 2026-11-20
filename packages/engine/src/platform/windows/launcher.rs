@@ -71,6 +71,7 @@ pub(crate) fn antigravity_command(
     proxy: Option<&str>,
 ) -> Result<Command> {
     let home = root.join("home");
+    let file_login = crate::migration::prepare_antigravity_launch(&home)?;
     let mut command = electron_command(executable, executable)?;
     command
         .arg(format!(
@@ -81,6 +82,11 @@ pub(crate) fn antigravity_command(
         // Electron uses the command-line directory, while its local Go backend uses USERPROFILE.
         .env("USERPROFILE", &home)
         .env("HOME", &home);
+    if file_login {
+        // The official backend selects its refreshable per-home token store
+        // for SSH environments. Keep this selector private to this child.
+        command.env("SSH_TTY", "multiawe-file-login");
+    }
     configure_proxy(&mut command, proxy);
     Ok(command)
 }
@@ -172,6 +178,9 @@ fn source_electron_command(program: &Path, image: &Path, app: &str) -> Result<Co
     let home = paths::windows_user_home().ok_or_else(|| Error::new("用户资料路径不可用。"))?;
     command.env("USERPROFILE", &home);
     if app == ANTIGRAVITY {
+        if crate::migration::prepare_antigravity_launch(&home)? {
+            command.env("SSH_TTY", "multiawe-file-login");
+        }
         command.env("HOME", &home);
     } else {
         let data_overrides: &[&str] = match app {
