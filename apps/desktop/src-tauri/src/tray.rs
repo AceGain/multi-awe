@@ -258,7 +258,7 @@ struct TrayDisplay {
 
 impl TrayDisplay {
     fn new(profile: Profile) -> Self {
-        let chats = tray_chats::recent(&Path::new(&profile.root).join("codex-home"));
+        let chats = tray_chats::for_profile(&profile);
         Self { chats, profile }
     }
 }

@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../../client/dist",
     "devUrl": "http://localhost:1420",
-    "beforeDevCommand": "pnpm --filter @multi-awe/client dev",
-    "beforeBuildCommand": "pnpm --filter @multi-awe/client build"
+    "beforeDevCommand": "pnpm --filter @multi-awe/agent build && pnpm --filter @multi-awe/client dev",
+    "beforeBuildCommand": "pnpm --filter @multi-awe/desktop assistant:package && pnpm --filter @multi-awe/client build"
   },
   "app": {
     "windows": [
@@ -22,13 +22,14 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'self'; form-action 'self'",
+      "csp": "default-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost http://127.0.0.1:*; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'self'; form-action 'self'",
       "devCsp": null
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": ["assistant-runtime"],
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",

@@ -10,11 +10,14 @@ Windows ChatGPT 桌面应用多实例管理器。Vue 与 TypeScript 开发客户
 
 桌面界面采用可折叠侧栏、紧凑工具栏与底部状态栏。实例页以响应式卡片展示，可拖动卡片把手调整顺序，也可聚焦把手后按方向键移动。顺序保存到本机配置并同步到侧栏。见 [桌面布局说明](docs/sidebar-layout.md)。
 
+左侧「助手」使用本机 Mastra Server。选择实例、输入参数和确认操作都在对话中完成。首次使用时，在助手页配置模型。见 [助手实施方案与运行方式](docs/assistant-v1.md)。
+
 ## 目录
 
 ```text
 apps/client/          Vue 3 + Vite + TypeScript 客户端
 apps/desktop/         Tauri 薄壳与桌面装配
+apps/agent/           TypeScript Mastra Server 与助手工具声明
 packages/shared/      Rust 生成的通信类型、Valibot 表单校验、显示工具
 packages/engine/      独立 Rust 本机引擎与 Windows 平台适配
 tests/                客户端共享模型测试
@@ -24,7 +27,7 @@ tests/                客户端共享模型测试
 
 ## 开发环境
 
-- Node.js 22.12 或更高版本
+- Node.js 22.13 或更高版本
 - pnpm 12.16.1
 - 构建桌面应用需要 Rust、Windows MSVC C++ 构建工具和 WebView2
 
@@ -44,7 +47,7 @@ pnpm test:windows
 pnpm test:windows:live
 ```
 
-`pnpm dev` 启动浏览器预览，`pnpm desktop:dev` 启动 Tauri 桌面开发窗口。`pnpm build` 构建前端并检查共享包，`pnpm desktop:build` 构建桌面安装包。
+`pnpm dev` 启动浏览器预览，`pnpm desktop:dev` 启动 Tauri 桌面开发窗口。`pnpm build` 构建助手服务和前端并检查共享包，`pnpm desktop:build` 构建桌面安装包。
 
 ChatGPT 源实例通过 Windows 应用入口启动。独立实例优先使用安装包注册的 Windows 执行别名，并传入独立资料目录和代理设置。执行别名不可用时使用兼容启动路径，直接启动的进程可能无法使用 ChatGPT 内置更新。定位已有窗口无需重新启动实例。普通权限的管理器操作高权限 ChatGPT 时，Windows 可能需要再次授权。
 

@@ -15,6 +15,11 @@ export const router = createRouter({
       component: () => import('@/views/InstanceDetailView.vue'),
     },
     {
+      path: '/assistant',
+      name: 'assistant',
+      component: () => import('@/views/AssistantView.vue'),
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('@/views/SettingsView.vue'),
