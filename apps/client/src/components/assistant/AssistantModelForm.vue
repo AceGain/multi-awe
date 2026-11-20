@@ -14,7 +14,7 @@ const props = defineProps<{
   providerId?: string
   modelId?: string
   url?: string
-  api?: 'chat' | 'responses'
+  api?: 'chat' | 'responses' | 'anthropic-messages'
   profileId?: string
   profileName?: string
   temperature?: number
@@ -41,7 +41,7 @@ const saving = ref(false)
 const failure = ref('')
 const baseUrl = ref(props.url ?? '')
 const apiKey = ref('')
-const api = ref<'chat' | 'responses'>(props.api ?? 'chat')
+const api = ref<'chat' | 'responses' | 'anthropic-messages'>(props.api ?? 'chat')
 const editingProfileId = ref(props.profileId)
 const profileName = ref(props.profileName ?? '')
 const temperature = ref(props.temperature)
@@ -266,10 +266,11 @@ onMounted(async () => {
             <ToggleGroup
               type="single" variant="outline" size="sm" :model-value="api" :disabled="saving"
               aria-label="接口协议"
-              @update:model-value="value => { if (value === 'chat' || value === 'responses') api = value }"
+              @update:model-value="value => { if (value === 'chat' || value === 'responses' || value === 'anthropic-messages') api = value }"
             >
               <ToggleGroupItem value="chat">Chat Completions</ToggleGroupItem>
               <ToggleGroupItem value="responses">Responses</ToggleGroupItem>
+              <ToggleGroupItem value="anthropic-messages">Anthropic Messages</ToggleGroupItem>
             </ToggleGroup>
             <p class="text-sm text-muted-foreground">自定义地址请按服务实际支持的协议选择。</p>
           </Field>

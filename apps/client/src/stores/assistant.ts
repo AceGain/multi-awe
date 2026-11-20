@@ -21,7 +21,7 @@ export type AssistantProfile = {
   provider: string
   modelId: string
   baseUrl?: string
-  api?: 'chat' | 'responses'
+  api?: 'chat' | 'responses' | 'anthropic-messages'
   temperature?: number
   maxOutputTokens?: number
   topP?: number
@@ -43,7 +43,7 @@ export type AssistantModelSettings = {
   providerId?: string
   modelId?: string
   baseUrl?: string
-  api?: 'chat' | 'responses'
+  api?: 'chat' | 'responses' | 'anthropic-messages'
   profileId?: string
   profileName?: string
   temperature?: number
@@ -167,7 +167,7 @@ export const useAssistantStore = defineStore('assistant', () => {
       providerId: typeof body.providerId === 'string' ? body.providerId : body.provider,
       modelId: typeof body.modelId === 'string' ? body.modelId : undefined,
       baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
-      api: body.api === 'chat' || body.api === 'responses' ? body.api : undefined,
+      api: body.api === 'chat' || body.api === 'responses' || body.api === 'anthropic-messages' ? body.api : undefined,
       profileId: typeof body.profileId === 'string' ? body.profileId : undefined,
       profileName: typeof body.profileName === 'string' ? body.profileName : undefined,
       temperature: typeof body.temperature === 'number' ? body.temperature : undefined,
@@ -307,7 +307,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     providerId?: string
     modelId?: string
     url?: string
-    api?: 'chat' | 'responses'
+    api?: 'chat' | 'responses' | 'anthropic-messages'
     apiKey?: string
     temperature?: number
     maxOutputTokens?: number
