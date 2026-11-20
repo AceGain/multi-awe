@@ -34,6 +34,8 @@ MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和�
 
 在 Windows 上使用与目标安装包架构相同的 Node.js 22.13 或更新版本。运行 `pnpm install` 后，用 `pnpm desktop:dev` 启动桌面开发窗口。进入「助手」，填写 `provider/model` 格式的模型及对应密钥。界面填写的密钥保留在当次服务进程内。也可在启动桌面应用前设置 `MULTIAWE_ASSISTANT_MODEL` 和模型提供方的凭据环境变量。
 
+提交新的模型配置时，助手服务会先发送一次不带工具调用的最小验证请求。验证失败会保留当前可用配置。切换模型后，助手会提示继续当前会话或开启新会话。
+
 `pnpm desktop:build` 将 Node.js 运行时和 Mastra 生产依赖打入 Windows 安装包。已安装的应用从助手页按需启动本机服务。开发时用 `pnpm --filter @multi-awe/agent test` 验证认证、消息流和客户端工具续接。
 
 ## 对话与执行

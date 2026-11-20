@@ -99,11 +99,16 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   async function configure(settings: { model: string; apiKey?: string }) {
+    const previousModel = model.value?.model
     await readSettings({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(settings),
     })
+    return {
+      previousModel,
+      model: model.value?.model ?? settings.model,
+    }
   }
 
   const transport = new DefaultChatTransport<AssistantMessage>({
