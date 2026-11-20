@@ -50,16 +50,18 @@ impl Storage {
                 },
             });
         }
-        let read = (|| {
-            let config: Config = read_json(&path)?;
-            validate_config_at(&config, Some(&self.data))?;
-            Ok(config)
-        })();
-        read.map_err(|_: Error| Error {
+        self.read_config(&path).map_err(|_| Error {
             code: "CONFIG_CORRUPT".into(),
             message: "配置无法读取，请从备份恢复。原文件将被保留。".into(),
             backup_available: self.data.join("config.backup.json").is_file(),
         })
+    }
+    fn read_config(&self, path: &Path) -> Result<Config> {
+        let mut config: Config = read_json(path)?;
+        // Retired profiles must not block loading or validating the remaining profiles.
+        config.profiles.retain(|profile| profile.app != "opencode");
+        validate_config_at(&config, Some(&self.data))?;
+        Ok(config)
     }
     pub fn save(&self, config: &mut Config) -> Result<()> {
         validate_config_at(config, Some(&self.data))?;
@@ -74,8 +76,7 @@ impl Storage {
         )
     }
     pub fn restore(&self) -> Result<Config> {
-        let backup: Config = read_json(&self.data.join("config.backup.json"))?;
-        validate_config_at(&backup, Some(&self.data))?;
+        let backup = self.read_config(&self.data.join("config.backup.json"))?;
         let path = self.data.join("config.json");
         if path.is_file() {
             fs::copy(
@@ -127,10 +128,7 @@ pub fn write_json(path: &Path, value: &impl serde::Serialize, backup: Option<&Pa
     result
 }
 pub fn validate_profile(input: &ProfileInput) -> Result<()> {
-    require(
-        ["chatgpt", "opencode"].contains(&input.app.as_str()),
-        "应用类型无效。",
-    )?;
+    require(input.app == "chatgpt", "应用类型无效。")?;
     require(
         !input.name.trim().is_empty()
             && input.name.chars().count() <= 40
@@ -168,7 +166,7 @@ pub fn validate_config(config: &Config) -> Result<()> {
 fn validate_config_at(config: &Config, data: Option<&Path>) -> Result<()> {
     require(config.version == 1, "不支持的配置版本。")?;
     let mut ids = HashSet::new();
-    let mut defaults = HashSet::new();
+    let mut has_default = false;
     for profile in &config.profiles {
         require(
             uuid::Uuid::parse_str(&profile.id).is_ok() && ids.insert(profile.id.clone()),
@@ -176,7 +174,8 @@ fn validate_config_at(config: &Config, data: Option<&Path>) -> Result<()> {
         )?;
         validate_profile(profile)?;
         if profile.source == "default" {
-            require(defaults.insert(profile.app.clone()), "系统默认实例重复。")?;
+            require(!has_default, "系统默认实例重复。")?;
+            has_default = true;
             require(
                 profile.root.is_empty(),
                 "系统默认实例不能指定独立资料位置。",
@@ -214,19 +213,12 @@ fn validate_root_at(
     let home = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .ok_or_else(|| Error::new("用户资料路径不可用。"))?;
-    let mut reserved_paths = vec![
-        home.join(".codex"),
-        home.join(".config/opencode"),
-        home.join(".local/share/opencode"),
-        home.join(".local/state/opencode"),
-        home.join(".cache/opencode"),
-    ];
+    let mut reserved_paths = vec![home.join(".codex")];
     if let Some(data) = data {
         reserved_paths.push(data.to_owned());
     }
     if let Some(roaming) = std::env::var_os("APPDATA") {
         let roaming = PathBuf::from(roaming);
-        reserved_paths.push(roaming.join("ai.opencode.desktop"));
         reserved_paths.push(roaming.join("ChatGPT"));
         reserved_paths.push(roaming.join("Codex"));
     }
@@ -242,16 +234,6 @@ fn validate_root_at(
             reserved_paths.push(PathBuf::from(path));
         }
     }
-    for key in [
-        "XDG_DATA_HOME",
-        "XDG_CONFIG_HOME",
-        "XDG_STATE_HOME",
-        "XDG_CACHE_HOME",
-    ] {
-        if let Some(base) = std::env::var_os(key) {
-            reserved_paths.push(PathBuf::from(base).join("opencode"));
-        }
-    }
     for reserved in reserved_paths {
         require(
             !paths::overlap(&root, &paths::real(&reserved)?),
@@ -265,7 +247,7 @@ fn validate_root_at(
         )?;
     }
     let mut children: Vec<PathBuf> = Vec::new();
-    for child in profile_directories(&profile.app) {
+    for child in ["desktop-data", "codex-home"] {
         let path = root.join(child);
         if profile.source == "imported" {
             require(path.is_dir(), &format!("已有资料缺少 {child} 子目录。"))?;
@@ -287,35 +269,6 @@ fn validate_root_at(
         children.push(resolved);
     }
     Ok(root)
-}
-pub fn profile_directories(app: &str) -> &'static [&'static str] {
-    if app == "opencode" {
-        &[
-            "desktop",
-            "session",
-            "data",
-            "config",
-            "cache",
-            "state",
-            ".local/state",
-            "documents",
-        ]
-    } else {
-        &["desktop-data", "codex-home"]
-    }
-}
-pub fn initialize_app_root(app: &str, root: &Path, new_credentials: bool) -> Result<()> {
-    if app == "chatgpt" {
-        return initialize_root(root, new_credentials);
-    }
-    for child in profile_directories(app) {
-        let dir = root.join(child);
-        fs::create_dir_all(&dir)?;
-        let probe = dir.join(format!(".multiawe-write-{}", uuid::Uuid::new_v4()));
-        File::create(&probe)?;
-        fs::remove_file(probe)?;
-    }
-    Ok(())
 }
 pub fn initialize_root(root: &Path, new_credentials: bool) -> Result<()> {
     for dir in [

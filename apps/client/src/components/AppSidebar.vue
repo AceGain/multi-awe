@@ -45,14 +45,8 @@ const commandOpen = ref(false)
 const createOpen = ref(false)
 const editingId = ref<string>()
 const editingProfile = computed(() => manager.profiles.find((profile) => profile.id === editingId.value))
-const groupOpen = ref<Record<string, boolean>>({})
+const groupOpen = ref(true)
 const isIconSidebar = computed(() => !isMobile.value && state.value === 'collapsed')
-const profileGroups = computed(() =>
-  [{ id: 'chatgpt', label: 'ChatGPT' }, { id: 'opencode', label: 'OpenCode' }]
-    .map((group) => ({ ...group, profiles: manager.profiles.filter((p) => p.app === group.id) })).filter(
-    (group) => group.profiles.length > 0,
-  ),
-)
 const navigation = [
   { to: '/instances', name: 'instances', label: '实例', icon: BoxesIcon },
   { to: '/settings', name: 'settings', label: '设置', icon: SettingsIcon },
@@ -153,12 +147,11 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
         </SidebarGroupContent>
       </SidebarGroup>
       <Collapsible
-        v-for="group in profileGroups"
-        :key="group.id"
+        v-if="manager.profiles.length"
         class="group/collapsible shrink-0"
-        :open="isIconSidebar || groupOpen[group.id] !== false"
+        :open="isIconSidebar || groupOpen"
         :disabled="isIconSidebar"
-        @update:open="groupOpen[group.id] = $event"
+        @update:open="groupOpen = $event"
       >
         <SidebarGroup>
           <SidebarGroupLabel
@@ -166,7 +159,7 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
             class="text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
           >
             <CollapsibleTrigger class="w-full" :tabindex="isIconSidebar ? -1 : 0">
-              <span>{{ group.label }}</span>
+              <span>ChatGPT</span>
               <ChevronRightIcon
                 class="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90"
               />
@@ -174,8 +167,8 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
           </SidebarGroupLabel>
           <CollapsibleContent>
             <SidebarGroupContent>
-              <SidebarMenu :aria-label="group.label">
-                <SidebarContextMenu v-for="profile in group.profiles" :key="profile.id">
+              <SidebarMenu aria-label="ChatGPT">
+                <SidebarContextMenu v-for="profile in manager.profiles" :key="profile.id">
                   <SidebarMenuItem>
                     <SidebarMenuButton
                       as-child
@@ -184,7 +177,6 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
                     >
                       <RouterLink :to="`/instances/${profile.id}`" @click="navigate">
                         <ProfileIcon
-                          :app="profile.app"
                           size="sm"
                           :color="profile.source === 'default' ? undefined : profile.color"
                         />
@@ -267,16 +259,16 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
           <component :is="item.icon" /><span>{{ item.label }}</span>
         </CommandItem>
       </CommandGroup>
-      <CommandGroup v-for="group in profileGroups" :key="group.id" :heading="group.label">
+      <CommandGroup v-if="manager.profiles.length" heading="ChatGPT">
         <CommandItem
-          v-for="profile in group.profiles"
+          v-for="profile in manager.profiles"
           :key="profile.id"
           :value="profile.id"
           @select="selectCommand(`/instances/${profile.id}`)"
         >
-          <ProfileIcon :app="profile.app" size="sm" :color="profile.source === 'default' ? undefined : profile.color" />
+          <ProfileIcon size="sm" :color="profile.source === 'default' ? undefined : profile.color" />
           <span class="truncate">{{ profile.name }}</span>
-          <span class="sr-only">{{ group.label }} {{ profile.note }}</span>
+          <span class="sr-only">ChatGPT {{ profile.note }}</span>
         </CommandItem>
       </CommandGroup>
     </CommandList>

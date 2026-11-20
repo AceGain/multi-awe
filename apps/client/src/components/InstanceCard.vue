@@ -42,7 +42,7 @@ const proxy = computed(() =>
         :to="`/instances/${profile.id}`"
         class="group/link flex min-w-0 flex-1 items-center gap-3 rounded-sm focus-visible:outline-2"
       >
-        <ProfileIcon :app="profile.app" :color="profile.source === 'default' ? undefined : profile.color" />
+        <ProfileIcon :color="profile.source === 'default' ? undefined : profile.color" />
         <div class="min-w-0">
           <CardTitle class="truncate group-hover/link:underline" :title="profile.name">
             {{ profile.name }}

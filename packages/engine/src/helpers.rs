@@ -9,14 +9,6 @@ use std::{path::PathBuf, time::Duration};
 
 pub use crate::upgrade::appearance_paused;
 
-struct BackendGuard(Option<Identity>);
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        if let Some(identity) = &self.0 {
-            let _ = process::terminate(identity.pid, &identity.created_at);
-        }
-    }
-}
 fn arg(args: &[String], name: &str) -> Result<String> {
     args.windows(2)
         .find(|p| p[0] == name)
@@ -93,7 +85,7 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         let config = store.read()?;
         let profile = profiles::get(&config, &id)?;
         let mut run = store.runtime(&id);
-        let reopen_target = if reopen {
+        if reopen {
             let pid = arg(args, "--pid")?
                 .parse::<u32>()
                 .map_err(|_| Error::new("实例进程 ID 无效。"))?;
@@ -102,25 +94,24 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
                 profile.source != "default" && ["running", "unknown"].contains(&run.phase.as_str()),
                 "实例已退出或正在变更，无法重新打开窗口。",
             )?;
-            let identity = run
-                .identities
-                .iter()
-                .find(|identity| {
-                    identity.pid == pid && process::same_creation(&identity.created_at, &created)
-                })
-                .ok_or_else(|| Error::new("无法确认进程归属，未重新打开窗口。"))?;
+            require(
+                run.identities.iter().any(|identity| {
+                    identity.role == "main"
+                        && identity.pid == pid
+                        && process::same_creation(&identity.created_at, &created)
+                }),
+                "无法确认主进程归属，未重新打开窗口。",
+            )?;
             require(profiles::alive(pid, &created), "实例进程已经变化，请刷新。")?;
-            Some(identity.clone())
         } else {
             require(run.phase == "starting", "启动请求已失效。")?;
-            None
-        };
+        }
         storage::validate_root(profile, &config, &store.data, false)?;
-        let installation = installation::for_app(&profile.app)
-            .ok_or_else(|| Error::new("桌面应用安装状态已经变化。"))?;
+        let installation =
+            installation::detect().ok_or_else(|| Error::new("桌面应用安装状态已经变化。"))?;
         let executable = std::path::Path::new(&installation.path);
         let profile_root = std::path::Path::new(&profile.root);
-        let use_alias = profile.app == "chatgpt" && args.iter().any(|a| a == "--chatgpt-use-alias");
+        let use_alias = args.iter().any(|a| a == "--chatgpt-use-alias");
         let alias = if use_alias {
             installation::chatgpt_alias()?
         } else {
@@ -130,164 +121,27 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             !reopen || !use_alias || alias.is_some(),
             "ChatGPT 的 Windows 执行别名已不可用，请重试。",
         )?;
-        let mut command = if profile.app == "opencode" {
-            installation::check_opencode_isolation(&installation)?;
-            let mut command = launcher::hidden(executable);
-            // Packaged Electron builds expose this internal isolation hook. It sets userData,
-            // sessionData and all four XDG roots before acquiring the single-instance lock.
-            for (key, _) in std::env::vars_os() {
-                if key
-                    .to_string_lossy()
-                    .to_ascii_uppercase()
-                    .starts_with("OPENCODE_")
-                {
-                    command.env_remove(key);
-                }
-            }
-            command
-                .env_remove("ELECTRON_RUN_AS_NODE")
-                .env("OPENCODE_DESKTOP_TEST_ROOT", &profile.root)
-                .env("USERPROFILE", &profile.root)
-                .env("HOME", &profile.root)
-                .env("OPENCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION", "1")
-                .arg(format!(
-                    "--user-data-dir={}",
-                    PathBuf::from(&profile.root).join("desktop").display()
-                ));
-            // Set XDG roots before service discovery. USERPROFILE also isolates the Windows
-            // fallback when desktop initialization later clears XDG_STATE_HOME.
-            for (key, directory) in [
-                ("XDG_DATA_HOME", "data"),
-                ("XDG_CONFIG_HOME", "config"),
-                ("XDG_CACHE_HOME", "cache"),
-                ("XDG_STATE_HOME", ".local/state"),
-            ] {
-                command.env(key, PathBuf::from(&profile.root).join(directory));
-            }
-            launcher::configure_proxy(&mut command, run.proxy.as_deref());
-            command
-        } else {
-            launcher::chatgpt_command(
-                alias.as_deref().unwrap_or(executable),
-                executable,
-                profile_root,
-                run.proxy.as_deref(),
-            )?
-        };
-        let backend_ready = if let Some(target) = &reopen_target {
-            if target.role == "main" {
-                // In a running Electron instance, the same userData directory routes this
-                // launch to the existing process's second-instance activation handler.
-                if args.iter().any(|arg| arg == "--codex-link") {
-                    let link = arg(args, "--codex-link")?;
-                    require(
-                        profile.app == "chatgpt"
-                            && link.strip_prefix("codex://threads/").is_some_and(|thread| {
-                                thread == "new" || uuid::Uuid::parse_str(thread).is_ok()
-                            }),
-                        "会话链接无效。",
-                    )?;
-                    command.arg(link);
-                }
-                command.spawn()?;
-                return Ok(());
-            }
-            require(
-                profile.app == "opencode" && target.role == "child",
-                "实例没有可恢复窗口的后台服务。",
-            )?;
-            let cli = PathBuf::from(&installation.path)
-                .parent()
-                .unwrap()
-                .join("resources/opencode-cli.exe");
-            let registered = storage::read_json::<serde_json::Value>(
-                &PathBuf::from(&profile.root).join(".local/state/opencode/service.json"),
-            )?;
-            require(
-                registered["pid"].as_u64() == Some(target.pid as u64)
-                    && registered["url"]
-                        .as_str()
-                        .and_then(|url| url::Url::parse(url).ok())
-                        .is_some_and(|url| {
-                            url.scheme() == "http"
-                                && url.host_str() == Some("127.0.0.1")
-                                && url.port().is_some()
-                        })
-                    && process::scan()?.iter().any(|process| {
-                        process.pid == target.pid
-                            && process::same_creation(&process.created_at, &target.created_at)
-                            && crate::platform::windows::paths::same(
-                                &process.executable,
-                                &cli.to_string_lossy(),
-                            )
+        let mut command = launcher::chatgpt_command(
+            alias.as_deref().unwrap_or(executable),
+            executable,
+            profile_root,
+            run.proxy.as_deref(),
+        )?;
+        if reopen {
+            // In a running Electron instance, the same userData directory routes this
+            // launch to the existing process's second-instance activation handler.
+            if args.iter().any(|arg| arg == "--codex-link") {
+                let link = arg(args, "--codex-link")?;
+                require(
+                    link.strip_prefix("codex://threads/").is_some_and(|thread| {
+                        thread == "new" || uuid::Uuid::parse_str(thread).is_ok()
                     }),
-                "无法确认 OpenCode 独立后台归属，未重新打开窗口。",
-            )?;
-            Some(target.clone())
-        } else {
-            None
-        };
-        let mut backend_guard = BackendGuard(None);
-        let mut backend_identity = None;
-        if profile.app == "opencode" && backend_ready.is_none() {
-            // Desktop-managed services use a fixed port. Prestart this profile's service on
-            // an ephemeral port so the desktop discovers it through its isolated registry.
-            let cli = PathBuf::from(&installation.path)
-                .parent()
-                .unwrap()
-                .join("resources/opencode-cli.exe");
-            let mut backend = launcher::hidden(&cli);
-            for (key, value) in command.get_envs() {
-                if let Some(value) = value {
-                    backend.env(key, value);
-                } else {
-                    backend.env_remove(key);
-                }
+                    "会话链接无效。",
+                )?;
+                command.arg(link);
             }
-            let mut child = backend
-                .current_dir(&profile.root)
-                .args([
-                    "serve",
-                    "--service",
-                    "--hostname",
-                    "127.0.0.1",
-                    "--port",
-                    "0",
-                ])
-                .spawn()?;
-            let pid = child.id();
-            let created = unsafe {
-                let handle = OwnedHandle(OpenProcess(0x1000, 0, pid));
-                process::ticks(handle.0)
-                    .map(|(ticks, _)| process::created_at(ticks))
-                    .ok_or_else(|| Error::new("无法确认 OpenCode 后台进程身份。"))?
-            };
-            let identity = Identity {
-                pid,
-                created_at: created,
-                role: "child".into(),
-            };
-            backend_guard.0 = Some(identity.clone());
-            // Persist ownership before waiting, including the failure path.
-            run.identities = vec![identity.clone()];
-            store.write_runtime(&id, &run)?;
-            let registration =
-                PathBuf::from(&profile.root).join(".local/state/opencode/service.json");
-            let deadline = std::time::Instant::now() + Duration::from_secs(25);
-            loop {
-                if let Ok(value) = storage::read_json::<serde_json::Value>(&registration)
-                    && value["pid"].as_u64() == Some(pid as u64)
-                    && value["url"].as_str().is_some()
-                {
-                    break;
-                }
-                if child.try_wait()?.is_some() || std::time::Instant::now() >= deadline {
-                    let _ = process::terminate(pid, &identity.created_at);
-                    return Err(Error::new("OpenCode 独立后台未能启动，请检查本地日志。"));
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            backend_identity = Some(identity);
+            command.spawn()?;
+            return Ok(());
         }
         let spawned = command.spawn().or_else(|error| {
             use windows_sys::Win32::Foundation::{
@@ -317,9 +171,6 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         let child = match spawned {
             Ok(child) => child,
             Err(error) => {
-                if let Some(identity) = backend_identity {
-                    let _ = process::terminate(identity.pid, &identity.created_at);
-                }
                 return Err(Error::new(format!(
                     "无法启动桌面应用 {}：{error}",
                     installation.path
@@ -339,12 +190,8 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             created_at: created.clone(),
             role: "main".into(),
         }];
-        if let Some(identity) = backend_ready.or(backend_identity) {
-            run.identities.push(identity);
-        }
         store.write_runtime(&id, &run)?;
         // An appearance failure must not turn a successfully started application into a launch failure.
-        backend_guard.0 = None;
         if let Err(error) =
             launcher::appearance(&std::env::current_exe()?, &store.data, &id, pid, &created)
         {
@@ -393,8 +240,8 @@ fn watch(args: &[String]) -> Result<()> {
         let result: Result<()> = (|| {
             let config = store.read()?;
             let profile = profiles::get(&config, &id)?;
-            let install = installation::for_app(&profile.app)
-                .ok_or_else(|| Error::new("桌面应用安装不可用。"))?;
+            let install =
+                installation::detect().ok_or_else(|| Error::new("桌面应用安装不可用。"))?;
             let icon = icon::ensure(&store.data, profile, &install)?;
             appearance.apply(pid, profile, &icon, &std::env::current_exe()?)
         })();

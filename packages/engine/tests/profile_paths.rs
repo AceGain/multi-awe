@@ -2,12 +2,12 @@
 use multi_awe_engine::{Engine, Request, Storage, models::*, platform::windows::paths, storage};
 use std::{fs, path::Path};
 
-fn profile(root: &Path, app: &str) -> Profile {
+fn profile(root: &Path) -> Profile {
     Profile {
         id: uuid::Uuid::new_v4().to_string(),
         created_at: now(),
         input: ProfileInput {
-            app: app.into(),
+            app: default_app(),
             name: "Path fixture".into(),
             note: String::new(),
             color: "#be185d".into(),
@@ -53,52 +53,43 @@ fn dangling_directory_links_are_not_treated_as_unused_paths() {
 
 #[test]
 fn configuration_operations_reject_relinked_profile_children() {
-    for app in ["chatgpt", "opencode"] {
-        let temp = tempfile::tempdir().unwrap();
-        let store = Storage::new(temp.path().join("manager")).unwrap();
-        let mut config = store.read().unwrap();
-        let a = profile(&temp.path().join("a"), app);
-        let b = profile(&temp.path().join("b"), app);
-        storage::initialize_app_root(app, Path::new(&a.root), false).unwrap();
-        storage::initialize_app_root(app, Path::new(&b.root), false).unwrap();
-        config.profiles = vec![a.clone(), b.clone()];
-        store.save(&mut config).unwrap();
-        store.save(&mut config).unwrap(); // Also retain a structurally valid backup.
-        let child = if app == "chatgpt" {
-            "codex-home"
-        } else {
-            "data"
-        };
-        let replaced = Path::new(&a.root).join(child);
-        fs::remove_dir(&replaced).unwrap();
-        std::os::windows::fs::symlink_dir(Path::new(&b.root).join(child), &replaced).unwrap();
+    let child = "codex-home";
+    let temp = tempfile::tempdir().unwrap();
+    let store = Storage::new(temp.path().join("manager")).unwrap();
+    let mut config = store.read().unwrap();
+    let a = profile(&temp.path().join("a"));
+    let b = profile(&temp.path().join("b"));
+    storage::initialize_root(Path::new(&a.root), false).unwrap();
+    storage::initialize_root(Path::new(&b.root), false).unwrap();
+    config.profiles = vec![a.clone(), b.clone()];
+    store.save(&mut config).unwrap();
+    store.save(&mut config).unwrap(); // Also retain a structurally valid backup.
+    let replaced = Path::new(&a.root).join(child);
+    fs::remove_dir(&replaced).unwrap();
+    std::os::windows::fs::symlink_dir(Path::new(&b.root).join(child), &replaced).unwrap();
+    assert!(
+        storage::validate_config(&config).is_err(),
+        "config accepted external child"
+    );
+    assert!(store.read().is_err(), "read accepted external child");
+    assert!(
+        store.save(&mut config).is_err(),
+        "save accepted external child"
+    );
+    assert!(store.restore().is_err(), "restore accepted external child");
+    let original = fs::read(store.data.join("config.json")).unwrap();
+    let engine = Engine::new(store.data.clone(), std::env::current_exe().unwrap()).unwrap();
+    for request in [
+        Request::Start { id: a.id.clone() },
+        Request::ForceStop { id: a.id.clone() },
+        Request::Snapshot,
+    ] {
         assert!(
-            storage::validate_config(&config).is_err(),
-            "{app} config accepted external child"
+            engine.execute(request).is_err(),
+            "command accepted invalid config"
         );
-        assert!(store.read().is_err(), "{app} read accepted external child");
-        assert!(
-            store.save(&mut config).is_err(),
-            "{app} save accepted external child"
-        );
-        assert!(
-            store.restore().is_err(),
-            "{app} restore accepted external child"
-        );
-        let original = fs::read(store.data.join("config.json")).unwrap();
-        let engine = Engine::new(store.data.clone(), std::env::current_exe().unwrap()).unwrap();
-        for request in [
-            Request::Start { id: a.id.clone() },
-            Request::ForceStop { id: a.id.clone() },
-            Request::Snapshot,
-        ] {
-            assert!(
-                engine.execute(request).is_err(),
-                "{app} command accepted invalid config"
-            );
-        }
-        assert_eq!(fs::read(store.data.join("config.json")).unwrap(), original);
     }
+    assert_eq!(fs::read(store.data.join("config.json")).unwrap(), original);
 }
 
 #[test]
@@ -106,9 +97,7 @@ fn configuration_cannot_bypass_manager_directory_reservation() {
     let temp = tempfile::tempdir().unwrap();
     let store = Storage::new(temp.path().join("manager")).unwrap();
     let mut config = store.read().unwrap();
-    config
-        .profiles
-        .push(profile(&store.data.join("profile"), "chatgpt"));
+    config.profiles.push(profile(&store.data.join("profile")));
     let bytes = serde_json::to_vec(&config).unwrap();
     fs::write(store.data.join("config.json"), &bytes).unwrap();
     fs::write(store.data.join("config.backup.json"), &bytes).unwrap();
@@ -129,7 +118,7 @@ fn default_chatgpt_data_is_reserved_without_registering_default_instance() {
         local.join("Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache"),
         roaming.join("ChatGPT"),
     ] {
-        let candidate = profile(&root, "chatgpt");
+        let candidate = profile(&root);
         assert!(
             storage::validate_root(&candidate, &config, &store.data, false).is_err(),
             "accepted {}",
@@ -139,19 +128,19 @@ fn default_chatgpt_data_is_reserved_without_registering_default_instance() {
 }
 
 #[test]
-fn sibling_profiles_remain_valid_and_cross_app_aliases_are_rejected() {
+fn sibling_profiles_remain_valid_and_aliases_are_rejected() {
     let temp = tempfile::tempdir().unwrap();
     let store = Storage::new(temp.path().join("manager")).unwrap();
     let mut config = store.read().unwrap();
-    let a = profile(&temp.path().join("profile"), "chatgpt");
-    storage::initialize_app_root("chatgpt", Path::new(&a.root), false).unwrap();
+    let a = profile(&temp.path().join("profile"));
+    storage::initialize_root(Path::new(&a.root), false).unwrap();
     config.profiles.push(a.clone());
-    let sibling = profile(&temp.path().join("profile-other"), "opencode");
+    let sibling = profile(&temp.path().join("profile-other"));
     assert!(storage::validate_root(&sibling, &config, &store.data, false).is_ok());
     let alias = temp.path().join("alias");
     std::os::windows::fs::symlink_dir(&a.root, &alias).unwrap();
     for root in [alias.clone(), alias.join("nested"), temp.path().to_owned()] {
-        let b = profile(&root, "opencode");
+        let b = profile(&root);
         assert!(storage::validate_root(&b, &config, &store.data, false).is_err());
     }
     store.save(&mut config).unwrap();
@@ -161,17 +150,12 @@ fn sibling_profiles_remain_valid_and_cross_app_aliases_are_rejected() {
 #[test]
 fn inherited_default_profile_paths_are_reserved_before_creating_directories() {
     use std::{io::Write, process::Stdio};
-    for (key, suffix) in [
-        ("CODEX_HOME", ""),
-        ("CODEX_ELECTRON_USER_DATA_PATH", ""),
-        ("XDG_CONFIG_HOME", "opencode"),
-    ] {
+    for key in ["CODEX_HOME", "CODEX_ELECTRON_USER_DATA_PATH"] {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("manager");
-        let default_root = temp.path().join("default-profile");
-        let root = default_root.join(suffix);
+        let root = temp.path().join("default-profile");
         let request = Request::SaveProfile {
-            profile: profile(&root, "chatgpt").input,
+            profile: profile(&root).input,
             id: None,
         };
         // Set environment only on a fixture subprocess; never mutate the test runner's
@@ -179,7 +163,7 @@ fn inherited_default_profile_paths_are_reserved_before_creating_directories() {
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_engine-test-host"))
             .arg("--data-dir")
             .arg(&data)
-            .env(key, &default_root)
+            .env(key, &root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -207,21 +191,16 @@ fn inherited_default_profile_paths_are_reserved_before_creating_directories() {
 
 #[test]
 fn configuration_rejects_children_aliased_inside_the_same_root() {
-    for (app, source, destination) in [
-        ("chatgpt", "codex-home", "desktop-data"),
-        ("opencode", "data", "config"),
-    ] {
-        let temp = tempfile::tempdir().unwrap();
-        let store = Storage::new(temp.path().join("manager")).unwrap();
-        let mut config = store.read().unwrap();
-        let fixture = profile(&temp.path().join("profile"), app);
-        storage::initialize_app_root(app, Path::new(&fixture.root), false).unwrap();
-        config.profiles.push(fixture.clone());
-        store.save(&mut config).unwrap();
-        let replaced = Path::new(&fixture.root).join(source);
-        fs::remove_dir(&replaced).unwrap();
-        std::os::windows::fs::symlink_dir(Path::new(&fixture.root).join(destination), &replaced)
-            .unwrap();
-        assert!(store.read().is_err(), "{app} accepted overlapping children");
-    }
+    let temp = tempfile::tempdir().unwrap();
+    let store = Storage::new(temp.path().join("manager")).unwrap();
+    let mut config = store.read().unwrap();
+    let fixture = profile(&temp.path().join("profile"));
+    storage::initialize_root(Path::new(&fixture.root), false).unwrap();
+    config.profiles.push(fixture.clone());
+    store.save(&mut config).unwrap();
+    let replaced = Path::new(&fixture.root).join("codex-home");
+    fs::remove_dir(&replaced).unwrap();
+    std::os::windows::fs::symlink_dir(Path::new(&fixture.root).join("desktop-data"), &replaced)
+        .unwrap();
+    assert!(store.read().is_err(), "accepted overlapping children");
 }

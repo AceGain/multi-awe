@@ -143,7 +143,7 @@ async function remove() {
           <dd v-if="profile.note" class="break-all select-text">{{ profile.note }}</dd>
           <dt class="text-muted-foreground">资料位置</dt>
           <dd class="break-all" :class="{ 'select-text': profile.source !== 'default' }">
-            {{ profile.source === 'default' ? `由系统默认 ${profile.app === 'opencode' ? 'OpenCode' : 'ChatGPT'} 管理` : profile.root }}
+            {{ profile.source === 'default' ? '由系统默认 ChatGPT 管理' : profile.root }}
           </dd>
           <dt class="text-muted-foreground">代理配置</dt>
           <dd>
@@ -179,7 +179,7 @@ async function remove() {
             <LinkIcon data-icon="inline-start" />
             桌面快捷方式
           </Button>
-          <Button v-if="profile.app === 'chatgpt'" variant="outline" size="sm" @click="exporting = true">
+          <Button variant="outline" size="sm" @click="exporting = true">
             <DownloadIcon data-icon="inline-start" />导出实例
           </Button>
           <Button
