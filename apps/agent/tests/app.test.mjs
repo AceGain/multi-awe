@@ -11,9 +11,20 @@ const headers = {
   Origin: 'http://tauri.localhost',
   'Content-Type': 'application/json',
 }
+const probeModel = new MockLanguageModelV4({
+  doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+    { type: 'text-start', id: 'probe' },
+    { type: 'text-delta', id: 'probe', delta: 'OK' },
+    { type: 'text-end', id: 'probe' },
+    { type: 'finish', finishReason: { unified: 'stop' }, usage: {
+      inputTokens: { total: 1, noCache: 1 },
+      outputTokens: { total: 1, text: 1 },
+    } },
+  ] }) }),
+})
 
 test('assistant configuration is authenticated and scoped to the desktop origin', async () => {
-  const app = await createAssistantApp({ token })
+  const app = await createAssistantApp({ token, testModel: probeModel })
   assert.equal((await app.request('/api/assistant')).status, 401)
   assert.equal((await app.request('/api/assistant', { headers: { ...headers, Origin: 'https://example.com' } })).status, 403)
   assert.equal((await app.request('/api/agents', { headers })).status, 404)
@@ -44,6 +55,26 @@ test('assistant configuration is authenticated and scoped to the desktop origin'
   })
   assert.deepEqual(await configured.json(), { model, configured: true })
   assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), { model, configured: true })
+
+  const sameProvider = await app.request('/api/assistant', {
+    method: 'POST', headers, body: JSON.stringify({ model: 'openai/gpt-4o' }),
+  })
+  assert.deepEqual(await sameProvider.json(), { model: 'openai/gpt-4o', configured: true })
+
+  const previousAnthropicKey = process.env.ANTHROPIC_API_KEY
+  delete process.env.ANTHROPIC_API_KEY
+  try {
+    const missingCredentials = await app.request('/api/assistant', {
+      method: 'POST', headers, body: JSON.stringify({ model: 'anthropic/claude-3-5-sonnet' }),
+    })
+    assert.equal(missingCredentials.status, 400)
+    assert.deepEqual(await (await app.request('/api/assistant', { headers })).json(), {
+      model: 'openai/gpt-4o', configured: true,
+    })
+  } finally {
+    if (previousAnthropicKey === undefined) delete process.env.ANTHROPIC_API_KEY
+    else process.env.ANTHROPIC_API_KEY = previousAnthropicKey
+  }
 })
 
 test('Mastra streams a client tool call and reads its result on the next request', async () => {
@@ -72,6 +103,10 @@ test('Mastra streams a client tool call and reads its result on the next request
     },
   })
   const app = await createAssistantApp({ token, testModel: model })
+  const configured = await app.request('/api/assistant', {
+    method: 'POST', headers, body: JSON.stringify({ model: 'openai/gpt-6.1-sol', apiKey: 'fixture' }),
+  })
+  assert.deepEqual(await configured.json(), { model: 'openai/gpt-6.1-sol', configured: true })
   const user = { id: 'user-1', role: 'user', parts: [{ type: 'text', text: '查看实例列表' }] }
   const request = (messages) => app.request('/api/chat', {
     method: 'POST', headers, body: JSON.stringify({ id: 'chat-1', trigger: 'submit-message', messages }),

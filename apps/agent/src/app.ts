@@ -49,6 +49,10 @@ function credentialNames(model: string): string[] | undefined {
   return undefined
 }
 
+function modelConfig(model: string, apiKey: string) {
+  return apiKey ? { id: model as `${string}/${string}`, apiKey } : model
+}
+
 interface AssistantAppOptions {
   token: string
   initialModel?: string
@@ -60,16 +64,25 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
 
   let model = modelSchema.safeParse(initialModel).data ?? ''
   let apiKey = ''
-  const canUseModel = () => {
-    if (testModel) return true
-    const names = credentialNames(model)
-    return !!model && !!names && (!!apiKey || names.length === 0 || names.some((name) => !!process.env[name]))
+  const canUseModel = (modelName = model, key = apiKey) => {
+    const names = credentialNames(modelName)
+    return !!modelName && !!names && (!!key || names.length === 0 || names.some((name) => !!process.env[name]))
   }
   const config = () => ({ model, configured: canUseModel() })
   const assistant = createAssistant(testModel ?? (() => {
     if (!canUseModel()) throw new Error('请先在助手页面配置模型和认证。')
-    return apiKey ? { id: model as `${string}/${string}`, apiKey } : model
+    return modelConfig(model, apiKey)
   }))
+
+  async function validateModel(modelName: string, key: string) {
+    if (!canUseModel(modelName, key)) throw new Error('请提供有效的模型和 API 密钥。')
+    if (testModel) return
+    await createAssistant(modelConfig(modelName, key)).generate('Reply with OK.', {
+      maxSteps: 1,
+      toolChoice: 'none',
+      modelSettings: { maxOutputTokens: 1 },
+    })
+  }
 
   const mastra = new Mastra({
     logger: false,
@@ -112,9 +125,15 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
     const input = settingsSchema.safeParse(await context.req.json().catch(() => null))
     if (!input.success) return context.json({ error: '请提供有效的模型名称和 API 密钥。' }, 400)
     if (!credentialNames(input.data.model)) return context.json({ error: 'Mastra 未登记此模型提供方。' }, 400)
-    if (model.split('/')[0] !== input.data.model.split('/')[0]) apiKey = ''
+    const sameProvider = model.split('/')[0] === input.data.model.split('/')[0]
+    const nextApiKey = input.data.apiKey ?? (sameProvider ? apiKey : '')
+    try {
+      await validateModel(input.data.model, nextApiKey)
+    } catch (_error) {
+      return context.json({ error: '模型验证失败，请检查模型名称、API 密钥和网络。' }, 400)
+    }
     model = input.data.model
-    if (input.data.apiKey !== undefined) apiKey = input.data.apiKey
+    apiKey = nextApiKey
     return context.json(config())
   })
   app.use('/api/chat', bodyLimit({ maxSize: 2_097_152 }), async (context, next) => {
