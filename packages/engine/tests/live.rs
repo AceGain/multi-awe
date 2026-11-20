@@ -72,6 +72,36 @@ fn real_msix_launch_and_preservation() {
         .unwrap();
     let profile: Profile = serde_json::from_value(saved["profile"].clone()).unwrap();
     let id = profile.id.clone();
+    let origin = engine
+        .execute(Request::SaveProfile {
+            profile: ProfileInput {
+                name: "Rust Live Origin".into(),
+                source: "default".into(),
+                root: String::new(),
+                ..profile.input.clone()
+            },
+            id: None,
+        })
+        .unwrap();
+    let origin_id = origin["profile"]["id"].as_str().unwrap();
+    let before_launch = engine.refresh().unwrap();
+    let origin_before = before_launch
+        .profiles
+        .iter()
+        .find(|state| state.id == origin_id)
+        .unwrap();
+    let assert_origin_unchanged = |snapshot: &Snapshot| {
+        let origin = snapshot
+            .profiles
+            .iter()
+            .find(|state| state.id == origin_id)
+            .unwrap();
+        assert_eq!(
+            (origin.main_pid, &origin.started_at),
+            (origin_before.main_pid, &origin_before.started_at),
+            "an isolated ChatGPT launch changed the source instance"
+        );
+    };
     struct Cleanup(std::sync::Arc<Engine>, String);
     impl Drop for Cleanup {
         fn drop(&mut self) {
@@ -82,11 +112,13 @@ fn real_msix_launch_and_preservation() {
     let marker = PathBuf::from(&profile.root).join("codex-home/.rust-migration-marker");
     std::fs::write(&marker, b"preserve").unwrap();
     // The initiating process exits before we inspect the app, matching manager-exit behavior.
+    // Use a file so descendants inheriting stdout cannot keep the reply pipe open.
+    let response = root.join("start-result.json");
     let mut initiator = multi_awe_engine::platform::windows::launcher::hidden(&host)
         .arg("--data-dir")
         .arg(&engine.storage.data)
         .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
+        .stdout(std::fs::File::create(&response).unwrap())
         .spawn()
         .unwrap();
     initiator
@@ -99,10 +131,12 @@ fn real_msix_launch_and_preservation() {
                 .as_bytes(),
         )
         .unwrap();
-    let result = initiator.wait_with_output().unwrap();
-    let reply: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(initiator.wait().unwrap().success());
+    let reply: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(response).unwrap()).unwrap();
     assert_eq!(reply["ok"], true, "{reply}");
     let first = wait(&engine, &id, |s, p| {
+        assert_origin_unchanged(s);
         p.state == "running"
             && p.visible
             && s.processes
@@ -153,7 +187,10 @@ fn real_msix_launch_and_preservation() {
     );
     wait(&engine, &id, |_, p| p.main_pid == Some(pid) && !p.visible);
     engine.execute(Request::Focus { id: id.clone() }).unwrap();
-    wait(&engine, &id, |_, p| p.main_pid == Some(pid) && p.visible);
+    wait(&engine, &id, |snapshot, p| {
+        assert_origin_unchanged(snapshot);
+        p.main_pid == Some(pid) && p.visible
+    });
     assert!(profiles::alive(backend.pid, &backend.created_at));
     let deadline = Instant::now() + Duration::from_secs(12);
     while window::app_id(pid).unwrap_or_default() != format!("Local.MultiGPT.{id}") {
@@ -189,7 +226,10 @@ fn real_msix_launch_and_preservation() {
     assert_eq!(engine.refresh().unwrap().profiles[0].state, "stopped");
     assert!(!profiles::alive(backend.pid, &backend.created_at));
     engine.execute(Request::Restart { id: id.clone() }).unwrap();
-    let reopened = wait(&engine, &id, |_, p| p.state == "running" && p.visible);
+    let reopened = wait(&engine, &id, |snapshot, p| {
+        assert_origin_unchanged(snapshot);
+        p.state == "running" && p.visible
+    });
     assert_ne!(reopened.profiles[0].main_pid, Some(pid));
     let reopened_pid = reopened.profiles[0].main_pid.unwrap();
     assert_package_family(reopened_pid, &installation.family);
