@@ -21,8 +21,24 @@ const modelSchema = z.string().trim().max(256).regex(
   /^[a-z0-9][a-z0-9-]*\/[a-zA-Z0-9][a-zA-Z0-9._:@-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:@-]*)*$/,
   '请填写 provider/model 格式的模型名称。',
 )
+const providerSchema = z.string().trim().max(128).regex(
+  /^[a-z0-9][a-z0-9._-]*$/,
+  '供应商名称只能包含小写字母、数字、点、下划线和连字符。',
+)
+const modelIdSchema = z.string().trim().min(1).max(240).regex(
+  /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]*$/,
+  '模型名称包含无效字符。',
+)
+const baseUrlSchema = z.string().trim().max(2048).url().refine((value) => {
+  const protocol = new URL(value).protocol
+  return protocol === 'http:' || protocol === 'https:'
+}, 'API 地址必须使用 HTTP 或 HTTPS。')
 const settingsSchema = z.strictObject({
-  model: modelSchema,
+  model: z.string().trim().max(256).optional(),
+  provider: providerSchema.optional(),
+  modelId: modelIdSchema.optional(),
+  baseUrl: baseUrlSchema.optional(),
+  api: z.enum(['chat', 'responses']).optional(),
   apiKey: z.string().trim().max(8192).optional(),
 })
 
@@ -49,8 +65,44 @@ function credentialNames(model: string): string[] | undefined {
   return undefined
 }
 
-function modelConfig(model: string, apiKey: string) {
-  return apiKey ? { id: model as `${string}/${string}`, apiKey } : model
+type ApiMode = 'chat' | 'responses'
+type ModelSettings = {
+  model: string
+  provider: string
+  modelId: string
+  baseUrl?: string
+  api?: ApiMode
+}
+
+function splitModel(model: string) {
+  const separator = model.indexOf('/')
+  return { provider: model.slice(0, separator), modelId: model.slice(separator + 1) }
+}
+
+function normalizeSettings(input: z.infer<typeof settingsSchema>): ModelSettings {
+  const provider = input.provider
+  const modelId = input.modelId ?? (provider ? input.model : undefined)
+  const model = provider && modelId ? `${provider}/${modelId}` : input.model
+  const parsed = modelSchema.safeParse(model)
+  if (!parsed.success) throw new Error('请提供 provider、模型名称，或填写完整的 provider/model。')
+  const parts = splitModel(parsed.data)
+  return {
+    model: parsed.data,
+    provider: parts.provider,
+    modelId: parts.modelId,
+    baseUrl: input.baseUrl?.replace(/\/+$/, '') || undefined,
+    api: input.api,
+  }
+}
+
+function modelConfig(settings: ModelSettings, apiKey: string) {
+  if (!settings.baseUrl && !settings.api && !apiKey) return settings.model
+  return {
+    id: settings.model as `${string}/${string}`,
+    url: settings.baseUrl,
+    apiKey: apiKey || undefined,
+    api: settings.api,
+  }
 }
 
 interface AssistantAppOptions {
@@ -62,22 +114,27 @@ interface AssistantAppOptions {
 export async function createAssistantApp({ token, initialModel, testModel }: AssistantAppOptions) {
   if (!token) throw new Error('助手服务需要桌面端的认证凭据。')
 
-  let model = modelSchema.safeParse(initialModel).data ?? ''
+  const initial = modelSchema.safeParse(initialModel).data
+  let settings: ModelSettings = initial
+    ? { ...splitModel(initial), model: initial }
+    : { model: '', provider: '', modelId: '' }
   let apiKey = ''
-  const canUseModel = (modelName = model, key = apiKey) => {
-    const names = credentialNames(modelName)
-    return !!modelName && !!names && (!!key || names.length === 0 || names.some((name) => !!process.env[name]))
+  const canUseModel = (candidate = settings, key = apiKey) => {
+    if (!candidate.model) return false
+    if (candidate.baseUrl) return true
+    const names = credentialNames(candidate.model)
+    return !!names && (!!key || names.length === 0 || names.some((name) => !!process.env[name]))
   }
-  const config = () => ({ model, configured: canUseModel() })
+  const config = () => ({ ...settings, configured: canUseModel() })
   const assistant = createAssistant(testModel ?? (() => {
     if (!canUseModel()) throw new Error('请先在助手页面配置模型和认证。')
-    return modelConfig(model, apiKey)
+    return modelConfig(settings, apiKey)
   }))
 
-  async function validateModel(modelName: string, key: string) {
-    if (!canUseModel(modelName, key)) throw new Error('请提供有效的模型和 API 密钥。')
+  async function validateModel(candidate: ModelSettings, key: string) {
+    if (!canUseModel(candidate, key)) throw new Error('请提供有效的模型、API 地址和 API 密钥。')
     if (testModel) return
-    await createAssistant(modelConfig(modelName, key)).generate('Reply with OK.', {
+    await createAssistant(modelConfig(candidate, key)).generate('Reply with OK.', {
       maxSteps: 1,
       toolChoice: 'none',
       modelSettings: { maxOutputTokens: 1 },
@@ -123,16 +180,24 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
   app.get('/api/assistant', (context) => context.json(config()))
   app.post('/api/assistant', bodyLimit({ maxSize: 16_384 }), async (context) => {
     const input = settingsSchema.safeParse(await context.req.json().catch(() => null))
-    if (!input.success) return context.json({ error: '请提供有效的模型名称和 API 密钥。' }, 400)
-    if (!credentialNames(input.data.model)) return context.json({ error: 'Mastra 未登记此模型提供方。' }, 400)
-    const sameProvider = model.split('/')[0] === input.data.model.split('/')[0]
-    const nextApiKey = input.data.apiKey ?? (sameProvider ? apiKey : '')
+    if (!input.success) return context.json({ error: '请提供有效的供应商、模型、API 地址和 API 密钥。' }, 400)
+    let candidate: ModelSettings
     try {
-      await validateModel(input.data.model, nextApiKey)
+      candidate = normalizeSettings(input.data)
+    } catch (error) {
+      return context.json({ error: error instanceof Error ? error.message : '模型配置无效。' }, 400)
+    }
+    if (!candidate.baseUrl && !credentialNames(candidate.model)) {
+      return context.json({ error: '自定义供应商必须填写 API 地址。' }, 400)
+    }
+    const sameEndpoint = settings.provider === candidate.provider && settings.baseUrl === candidate.baseUrl
+    const nextApiKey = input.data.apiKey ?? (sameEndpoint ? apiKey : '')
+    try {
+      await validateModel(candidate, nextApiKey)
     } catch (_error) {
       return context.json({ error: '模型验证失败，请检查模型名称、API 密钥和网络。' }, 400)
     }
-    model = input.data.model
+    settings = candidate
     apiKey = nextApiKey
     return context.json(config())
   })
