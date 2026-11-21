@@ -1,4 +1,5 @@
 mod assistant;
+mod assistant_store;
 mod commands;
 mod lifecycle;
 mod tray;
@@ -30,6 +31,12 @@ pub fn run() {
             commands::exit_manager,
             commands::set_monitor_visible,
             assistant::assistant_endpoint,
+            assistant_store::assistant_profiles_list,
+            assistant_store::assistant_profile_save,
+            assistant_store::assistant_profile_delete,
+            assistant_store::assistant_secret_get,
+            assistant_store::assistant_secret_set,
+            assistant_store::assistant_secret_delete,
             commands::assistant_recent_codex_chats,
             commands::assistant_open_codex_thread,
             tray::set_tray_profiles
