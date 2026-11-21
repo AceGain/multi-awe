@@ -241,7 +241,7 @@ fn watch_instances(app: &AppHandle, storage: &Storage) {
                     .iter()
                     .map(|(_, pid)| *pid)
                     .collect::<HashSet<_>>();
-                let source_running = tray_profiles.source_running;
+                let source_pids = tray_profiles.source_pids;
                 let profiles = tray_profiles
                     .profiles
                     .into_iter()
@@ -250,8 +250,7 @@ fn watch_instances(app: &AppHandle, storage: &Storage) {
                 let handle = app.clone();
                 if app
                     .run_on_main_thread(move || {
-                        if let Err(error) = sync_instances(&handle, profiles, pids, source_running)
-                        {
+                        if let Err(error) = sync_instances(&handle, profiles, pids, source_pids) {
                             log::warn!("Could not synchronize instance trays: {error}");
                         }
                     })
@@ -290,7 +289,7 @@ fn sync_instances(
     app: &AppHandle,
     profiles: Vec<TrayDisplay>,
     pids: HashSet<u32>,
-    source_running: bool,
+    source_pids: HashSet<u32>,
 ) -> tauri::Result<()> {
     let state = app.state::<Mutex<TrayState>>();
     let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
@@ -336,7 +335,7 @@ fn sync_instances(
         }
         shown.insert(profile.id.clone(), display);
     }
-    state.native_chatgpt.update(&pids, source_running);
+    state.native_chatgpt.update(&pids, &source_pids);
     Ok(())
 }
 
