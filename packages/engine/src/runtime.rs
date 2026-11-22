@@ -24,16 +24,24 @@ fn is_chatgpt_main(process: &ProcessInfo) -> bool {
     process.name.eq_ignore_ascii_case("ChatGPT.exe") && !process.command.contains("--type=")
 }
 
-fn is_source_chatgpt(process: &ProcessInfo, installation: &Installation) -> bool {
+fn is_source_chatgpt(
+    process: &ProcessInfo,
+    installation: &Installation,
+    profiles: &[Profile],
+    isolated_pids: &HashSet<u32>,
+) -> bool {
     is_chatgpt_main(process)
         && paths::same(&process.executable, &installation.path)
-        && !process.command.contains("--user-data-dir")
+        && !isolated_pids.contains(&process.pid)
+        && !profiles
+            .iter()
+            .any(|profile| has_user_data(process, &isolated_user_data(profile)))
 }
 
-/// Running profiles and the presence of the shared source-instance tray owner.
+/// Running profiles and the process IDs of source-instance ChatGPT processes.
 pub struct TrayProfiles {
     pub profiles: Vec<(Profile, u32)>,
-    pub source_running: bool,
+    pub source_pids: HashSet<u32>,
 }
 
 /// Read only the process ownership needed by the independent tray process.
@@ -45,7 +53,7 @@ pub fn tray_profiles(storage: &Storage) -> Result<Vec<Profile>> {
         .collect())
 }
 
-/// Read independent profiles, their ChatGPT main processes, and source status.
+/// Read independent profiles, their ChatGPT main processes, and source PIDs.
 ///
 /// The companion tray uses the process IDs to reconcile the native ChatGPT
 /// tray icon with its per-instance replacement. Keeping the process matching
@@ -54,13 +62,9 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
     let config = storage.read()?;
     let mut profiles = config.profiles;
     profiles.retain(|profile| profile.source != "default");
+    let profiles_config = profiles.clone();
     let processes = process::scan_named(&["ChatGPT.exe"])?;
-    let source_running = installation::detect().is_some_and(|installation| {
-        processes
-            .iter()
-            .any(|process| is_source_chatgpt(process, &installation))
-    });
-    let profiles = profiles
+    let profiles: Vec<(Profile, u32)> = profiles
         .into_iter()
         .filter_map(|profile| {
             let record = storage.runtime(&profile.id);
@@ -83,9 +87,21 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
                 .map(|main| (profile, main.pid))
         })
         .collect();
+    let isolated_pids = profiles.iter().map(|(_, pid)| *pid).collect::<HashSet<_>>();
+    let source_pids = installation::detect()
+        .map(|installation| {
+            processes
+                .iter()
+                .filter(|process| {
+                    is_source_chatgpt(process, &installation, &profiles_config, &isolated_pids)
+                })
+                .map(|process| process.pid)
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(TrayProfiles {
         profiles,
-        source_running,
+        source_pids,
     })
 }
 
@@ -424,6 +440,8 @@ mod tests {
         assert!(is_source_chatgpt(
             &chatgpt_process("ChatGPT.exe", r"C:\ChatGPT\ChatGPT.exe"),
             &installation,
+            &[],
+            &HashSet::new(),
         ));
         assert!(!is_source_chatgpt(
             &chatgpt_process(
@@ -431,14 +449,20 @@ mod tests {
                 r"C:\ChatGPT\ChatGPT.exe",
             ),
             &installation,
+            &[],
+            &HashSet::from([42]),
         ));
         assert!(!is_source_chatgpt(
             &chatgpt_process("ChatGPT.exe --type=renderer", r"C:\ChatGPT\ChatGPT.exe",),
             &installation,
+            &[],
+            &HashSet::new(),
         ));
         assert!(!is_source_chatgpt(
             &chatgpt_process("ChatGPT.exe", r"C:\Other\ChatGPT.exe"),
             &installation,
+            &[],
+            &HashSet::new(),
         ));
     }
 
