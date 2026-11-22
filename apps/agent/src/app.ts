@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto'
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
@@ -43,7 +44,7 @@ const settingsSchema = z.strictObject({
   provider: providerSchema.optional(),
   modelId: modelIdSchema.optional(),
   baseUrl: baseUrlSchema.optional(),
-  api: z.enum(['chat', 'responses']).optional(),
+  api: z.enum(['chat', 'responses', 'anthropic-messages']).optional(),
   apiKey: z.string().trim().max(8192).optional(),
   temperature: temperatureSchema.optional(),
   maxOutputTokens: z.number().int().min(1).max(131072).optional(),
@@ -81,7 +82,7 @@ function credentialNames(model: string): string[] | undefined {
   return undefined
 }
 
-type ApiMode = 'chat' | 'responses'
+type ApiMode = 'chat' | 'responses' | 'anthropic-messages'
 type ModelSettings = {
   model: string
   provider: string
@@ -138,6 +139,13 @@ function normalizeSettings(input: z.infer<typeof settingsSchema>): ModelSettings
 }
 
 function modelConfig(settings: ModelSettings, apiKey: string) {
+  if (settings.api === 'anthropic-messages') {
+    return createAnthropic({
+      apiKey: apiKey || undefined,
+      baseURL: settings.baseUrl,
+      name: `${settings.provider}.messages`,
+    }).messages(settings.modelId)
+  }
   if (!settings.baseUrl && !settings.api && !apiKey) return settings.model
   return {
     id: settings.model as `${string}/${string}`,
