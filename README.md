@@ -71,7 +71,7 @@ ChatGPT 需要传入代理设置或独立资料目录时，优先使用安装包
 
 安装 Windows 版 Antigravity 桌面应用后，在「设置 → 本机环境」可查看安装版本和路径。在「实例 → 新增」选择 Antigravity，可创建独立实例、接入已有独立资料，或接入使用原应用资料的源实例。每种应用可接入一个源实例。
 
-独立实例使用资料根目录下的 `desktop-data` 保存桌面资料，使用 `home/.gemini` 保存本地后端资料。接入历史实例时，选择包含 `desktop-data` 和 `home` 的根目录。独立实例启动本地后端，支持手动代理、直连、固定系统代理、窗口外观和桌面快捷方式。迁移包和 Codex 会话属于 ChatGPT 功能。
+独立实例使用资料根目录下的 `desktop-data` 保存桌面资料，使用 `home/.gemini` 保存本地后端资料。接入历史实例时，选择包含 `desktop-data` 和 `home` 的根目录。独立实例启动本地后端，支持手动代理、直连、固定系统代理、窗口外观和桌面快捷方式。
 
 运行 `cargo test -p multi-awe-engine --test antigravity_live -- --ignored` 可用两套临时资料验证真实 Antigravity 的启动、隔离、定位、重启和停止。验证使用 Antigravity 2.35.2。
 
@@ -120,6 +120,8 @@ npx @astryxdesign/cli theme add neutral
 
 升级后，旧配置和备份中的 OpenCode 实例条目会被跳过，原有资料目录继续保留。
 
-## ChatGPT 实例迁移
+## 实例迁移
 
-在 ChatGPT 源实例或独立实例详情选择“导出”，可加密导出登录状态，或同时打包实例资料。在目标电脑的实例列表选择“添加实例”，将实例来源设为“导入实例”，选择 `.mawemig` 包并输入迁移密码，即可新建实例。导入范围可选“按迁移包内容”或“仅登录状态”。登录状态支持文件存储和 keyring 加密 secrets 存储，也可导入旧版登录状态包。见 [实例迁移说明](docs/login-migration.md)。
+ChatGPT、Antigravity 和 Claude Desktop 均可从实例详情导出加密的 `.mawemig` 包。要恢复资料，在实例列表选择「添加实例」，选中与迁移包相同的应用，将实例来源设为「导入实例」，选择包并输入迁移密码。
+
+三款应用均可选择「仅凭证」或「凭证和数据」，也可用同一账号的包在原实例「更新凭证」。更新时核对账号并保留原有资料和配置。ChatGPT 兼容文件存储、keyring 加密 secrets 存储和旧版登录状态包。Antigravity 和 Claude Desktop 的仅凭证导入及更新凭证需使用新版含凭证的迁移包。见 [实例迁移说明](docs/login-migration.md)。
