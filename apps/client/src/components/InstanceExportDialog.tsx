@@ -8,7 +8,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { FolderOpen } from 'lucide-react'
 import type { Profile, Request } from '@multi-awe/shared'
-import { native } from '@/services/native'
+import { native, nativeMessage, type NativeMessage } from '@/services/native'
 import { translate as t, useTranslate } from '@/i18n'
 
 export type ExportScope = NonNullable<Extract<Request, { action: 'exportInstance' }>['scope']>
@@ -25,7 +25,7 @@ function errorStatus(errors: (string | undefined)[]) {
 
 export default function InstanceExportDialog({ profile, onExported, close }: {
   profile: Profile
-  onExported: (scope: ExportScope) => void
+  onExported: (scope: ExportScope, message?: string) => void
   close: () => void
 }) {
   const t = useTranslate()
@@ -40,8 +40,10 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
       pending.current = true
       setBusy(true)
       setError('')
+      let message: string | undefined
       try {
-        await native({ action: 'exportInstance', id: profile.id, path, password, scope })
+        const response = await native<NativeMessage | null>({ action: 'exportInstance', id: profile.id, path, password, scope })
+        message = response ? nativeMessage(response) : undefined
       } catch (reason) {
         if (mounted.current) setError(reason instanceof Error ? reason.message : t('migration.exportFailed'))
         return
@@ -51,7 +53,7 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
         pending.current = false
         if (mounted.current) setBusy(false)
       }
-      onExported(scope)
+      onExported(scope, message)
       if (mounted.current) close()
     },
   })

@@ -8,6 +8,7 @@ const text = z.string().trim().min(1)
 const target = text.optional().describe('实例名称或本机工具查得的实例 ID')
 const name = text.optional().describe('实例或快捷方式名称')
 const path = text.optional().describe('用户明确给出的迁移包路径')
+const app = z.enum(['chatgpt', 'antigravity', 'claude']).optional().describe('ChatGPT、Antigravity 或 Claude 桌面应用类型')
 const proxyFields = {
   proxyMode: z.enum(['system', 'manual', 'direct']).optional().describe('跟随系统、手动代理或直连'),
   proxyAddress: text.optional().describe('无认证的 HTTP 代理地址。只填地址时使用手动代理'),
@@ -94,7 +95,7 @@ const desktopToolDefinitions = {
       },
       createInstance: {
         ...newProfileFields,
-        app: z.enum(['chatgpt', 'antigravity', 'claude']).optional().describe('ChatGPT、Antigravity 或 Claude 桌面应用类型'),
+        app,
         source: z.enum(['default', 'managed', 'imported']).optional().describe('接入系统默认、新建独立实例或接入已有资料目录'),
       },
       editInstance: { target, ...profileFields },
@@ -107,15 +108,15 @@ const desktopToolDefinitions = {
     },
   ),
   multi_awe_migration: defineDesktopTool(
-    '导出或导入 ChatGPT 实例迁移包，或从本机备份恢复管理器配置。路径可通过本机文件选择器补齐，迁移包密码由本机表单收集。',
+    '导出或导入 ChatGPT、Antigravity 或 Claude Desktop 实例迁移包，或从本机备份恢复管理器配置。路径可通过本机文件选择器补齐，迁移包密码由本机表单收集。',
     {
       exportInstance: { target, path, scope: z.enum(['login', 'instance']).optional() },
-      importInstance: { ...newProfileFields, path, scope: z.enum(['login', 'package']).optional() },
+      importInstance: { ...newProfileFields, app, path, scope: z.enum(['login', 'package']).optional() },
       restoreConfig: {},
     },
     {
       scope: z.enum(['login', 'instance', 'package']).optional().describe(
-        'exportInstance 支持 login（仅登录状态）和 instance（登录状态和资料）。importInstance 支持 login 和 package（按迁移包内容）',
+        'exportInstance 用 instance 导出实例资料，importInstance 用 package 按迁移包内容导入。三款应用均支持 login（仅凭证）。',
       ),
     },
   ),

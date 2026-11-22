@@ -75,7 +75,7 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
       try {
         if (importing) {
           await importProfile({
-            action: 'importInstance', path: path.trim(), root: value.root, name: value.name,
+            action: 'importInstance', app: value.app, path: path.trim(), root: value.root, name: value.name,
             note: value.note || undefined, color: value.color !== defaults.color ? value.color : undefined,
             proxy: value.proxy, password, scope: importInstance ? 'package' : 'login',
           }, launchAfter)
@@ -157,7 +157,8 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
               <SegmentedControl id="profile-app" label={t('instances.appType')} value={app} isDisabled={busy}
                 onChange={next => {
                   if (is(ProfileAppSchema, next)) {
-                    updateSelection(next, source === 'migration' && next !== 'chatgpt' ? 'managed' : source)
+                    updateSelection(next, source)
+                    setPath('')
                     setPassword('')
                   }
                 }}>
@@ -167,11 +168,11 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
           )}
           {!editing && (
             <Field label={t('profile.source')} isGroupLabel inputID="profile-source"
-              labelTooltip={t('profile.sourceHelp', { importHelp: app === 'chatgpt' ? t('migration.importSourceHelp') : '' })}>
+              labelTooltip={t('profile.sourceHelp', { importHelp: t('migration.importSourceHelp') })}>
               <SegmentedControl id="profile-source" label={t('profile.source')} value={source} onChange={next => updateSelection(app, next as EditorSource)} isDisabled={busy}>
                 <SegmentedControlItem value="managed" label={t('instances.create')} />
                 <SegmentedControlItem value="imported" label={t('profile.existing')} />
-                {app === 'chatgpt' && <SegmentedControlItem value="migration" label={t('migration.import')} />}
+                <SegmentedControlItem value="migration" label={t('migration.import')} />
                 <SegmentedControlItem value="default" label={t('profile.original')} />
               </SegmentedControl>
             </Field>
@@ -207,7 +208,8 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
               </Field>
               <div className="flex items-end gap-2">
                 <TextInput id="migration-path" label={t('migration.package')} placeholder={t('migration.filePlaceholder')} width="100%"
-                  description={t('migration.supportedPackage')} value={path} onChange={setPath}
+                  description={t('migration.supportedPackage', { app: appLabels[app] })}
+                  value={path} onChange={setPath}
                   status={!path.trim() && error ? { type: 'error' } : undefined} isDisabled={busy} />
                 <Button label={t('migration.browseImport')} isIconOnly icon={<FolderOpen size={16} />}
                   isDisabled={busy} onClick={choosePackage} />

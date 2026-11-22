@@ -41,7 +41,9 @@ export default function ProfileEditor({ profile, app = 'chatgpt', source, initia
     manager.config = parseConfig(result.config)
     if (launch && !(await manager.action(result.profile.id, 'start'))) {
       notify.warning(t('profile.importedStartFailed'), { id: 'manager-error', description: manager.error, duration: 8000 })
-    } else notify.success(t('profile.imported'))
+    } else {
+      notify.success(t('profile.imported'))
+    }
     void manager.refreshLogs().catch(() => {})
     void manager.refresh()
     imported?.(result.profile.id)
