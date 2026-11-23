@@ -239,7 +239,7 @@ onUnmounted(() => window.removeEventListener('keydown', commandShortcut))
     <SidebarFooter>
       <SidebarMenu>
         <SidebarMenuItem>
-          <SidebarMenuButton as-child :is-active="route.name === 'settings'" tooltip="设置">
+          <SidebarMenuButton as-child :is-active="route.matched.some(record => record.name === 'settings')" tooltip="设置">
             <RouterLink to="/settings" @click="navigate"
               ><SettingsIcon /><span>设置</span></RouterLink
             >

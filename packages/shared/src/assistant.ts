@@ -1,5 +1,24 @@
 import * as v from 'valibot'
 
+export function supportsAssistantReasoning({ provider, modelId, baseUrl, api }: {
+  provider: string
+  modelId: string
+  baseUrl?: string
+  api?: 'chat' | 'responses' | 'anthropic-messages'
+}) {
+  const model = modelId.trim().toLowerCase()
+  const hasCustomUrl = !!baseUrl?.trim()
+  if (api === 'anthropic-messages' || (!api && !hasCustomUrl && provider === 'anthropic')) {
+    return /^claude-(?:opus-(?:4-[678]|5)|sonnet-(?:4-6|5)|haiku-5-5|fable-5)(?:-|$)/.test(model)
+  }
+  if ((api === 'responses' && (hasCustomUrl || provider === 'openai')) ||
+      (!api && !hasCustomUrl && provider === 'openai')) {
+    return (/^gpt-[56](?:\.\d+)?(?:-|$)/.test(model) && !/-(?:chat|pro)(?:-|$)/.test(model)) ||
+      /^(?:o1|o3(?:-mini)?|o4-mini)(?:-\d{4}-\d{2}-\d{2})?$/.test(model)
+  }
+  return false
+}
+
 export const assistantActions = [
   'listInstances', 'inspectInstance', 'readLogs', 'refresh',
   'getSettings', 'updateSettings', 'createInstance', 'editInstance', 'reorderInstances', 'removeInstance',

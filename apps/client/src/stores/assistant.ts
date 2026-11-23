@@ -22,6 +22,7 @@ export type AssistantProfile = {
   modelId: string
   baseUrl?: string
   api?: 'chat' | 'responses' | 'anthropic-messages'
+  reasoningEffort?: 'low' | 'medium' | 'high'
   temperature?: number
   maxOutputTokens?: number
   topP?: number
@@ -36,6 +37,8 @@ export type AssistantProfile = {
   createdAt?: number
   updatedAt?: number
 }
+type AssistantConnection = Pick<AssistantProfile, 'provider' | 'baseUrl' | 'api'> & { id?: string }
+export type AssistantCatalogModel = { id: string; label?: string }
 export type AssistantModelSettings = {
   configured: boolean
   model: string
@@ -46,6 +49,7 @@ export type AssistantModelSettings = {
   api?: 'chat' | 'responses' | 'anthropic-messages'
   profileId?: string
   profileName?: string
+  reasoningEffort?: 'low' | 'medium' | 'high'
   temperature?: number
   maxOutputTokens?: number
   topP?: number
@@ -60,6 +64,15 @@ export type AssistantModelSettings = {
 }
 type Result = Extract<AssistantPlan, { kind: 'result' }>
 type Card = { busy: boolean; revision: number; plan?: AssistantPlan; error?: string }
+
+class AssistantRequestError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
 
 function messageFor(error: unknown) {
   if (typeof error === 'string') return error
@@ -119,7 +132,14 @@ export const useAssistantStore = defineStore('assistant', () => {
   const manager = useManagerStore()
   const endpoint = shallowRef<Endpoint>()
   const model = shallowRef<AssistantModelSettings>()
+  const modelChange = shallowRef<{ previousModel: string; model: string }>()
   const profiles = ref<AssistantProfile[]>([])
+  const activeProfileId = ref(localStorage.getItem(activeProfileStorageKey) ?? undefined)
+  const savedProfile = computed(() =>
+    profiles.value.find(profile => profile.id === activeProfileId.value) ??
+    profiles.value.find(profile => profile.id === model.value?.profileId) ??
+    [...profiles.value].sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))[0],
+  )
   const profilesLoading = ref(false)
   const profilesError = ref('')
   const connectionError = ref('')
@@ -148,8 +168,9 @@ export const useAssistantStore = defineStore('assistant', () => {
     }
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => undefined)
-      if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') throw new Error(body.error)
-      throw new Error(`助手服务请求失败（HTTP ${response.status}）。`)
+      const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
+        ? body.error : `助手服务请求失败（HTTP ${response.status}）。`
+      throw new AssistantRequestError(message, response.status)
     }
     return response
   }
@@ -170,6 +191,8 @@ export const useAssistantStore = defineStore('assistant', () => {
       api: body.api === 'chat' || body.api === 'responses' || body.api === 'anthropic-messages' ? body.api : undefined,
       profileId: typeof body.profileId === 'string' ? body.profileId : undefined,
       profileName: typeof body.profileName === 'string' ? body.profileName : undefined,
+      reasoningEffort: body.reasoningEffort === 'low' || body.reasoningEffort === 'medium' || body.reasoningEffort === 'high'
+        ? body.reasoningEffort : undefined,
       temperature: typeof body.temperature === 'number' ? body.temperature : undefined,
       maxOutputTokens: typeof body.maxOutputTokens === 'number' ? body.maxOutputTokens : undefined,
       topP: typeof body.topP === 'number' ? body.topP : undefined,
@@ -223,17 +246,6 @@ export const useAssistantStore = defineStore('assistant', () => {
     return saved
   }
 
-  async function deleteProfile(profileId: string) {
-    if (desktop) {
-      await invoke('assistant_profile_delete', { id: profileId })
-      await invoke('assistant_secret_delete', { id: profileId }).catch(() => undefined)
-    }
-    profiles.value = profiles.value.filter(profile => profile.id !== profileId)
-    browserSecrets.delete(profileId)
-    if (localStorage.getItem(activeProfileStorageKey) === profileId) localStorage.removeItem(activeProfileStorageKey)
-    if (!desktop) localStorage.setItem('multi-awe.assistant.profiles.v1', JSON.stringify(profiles.value))
-  }
-
   async function getProfileSecret(profileId: string) {
     if (!desktop) return browserSecrets.get(profileId)
     return invoke<string | null>('assistant_secret_get', { id: profileId })
@@ -241,26 +253,54 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   async function activateProfile(profile: AssistantProfile) {
     const secret = await getProfileSecret(profile.id)
-    return configure({
-      profileId: profile.id,
-      profileName: profile.name,
-      providerId: profile.provider,
-      modelId: profile.modelId,
-      url: profile.baseUrl,
-      api: profile.api,
-      apiKey: secret ?? undefined,
-      temperature: profile.temperature,
-      maxOutputTokens: profile.maxOutputTokens,
-      topP: profile.topP,
-      topK: profile.topK,
-      presencePenalty: profile.presencePenalty,
-      frequencyPenalty: profile.frequencyPenalty,
-      stopSequences: profile.stopSequences,
-      seed: profile.seed,
-      timeoutMs: profile.timeoutMs,
-      maxSteps: profile.maxSteps,
-      maxRetries: profile.maxRetries,
+    await configureProfile(profile, secret ?? undefined)
+  }
+
+  async function credentialForDraft(config: AssistantConnection, secret?: string) {
+    const existing = profiles.value.find(item => item.id === config.id)
+    const sameEndpoint = existing?.provider === config.provider && existing.baseUrl === config.baseUrl
+    return {
+      requestKey: secret ?? (sameEndpoint ? (await getProfileSecret(existing.id)) ?? undefined : undefined),
+      storedKey: secret ?? (existing && !sameEndpoint ? '' : undefined),
+    }
+  }
+
+  async function listModels(config: AssistantConnection, secret: string | undefined, signal: AbortSignal) {
+    const { requestKey } = await credentialForDraft(config, secret)
+    signal.throwIfAborted()
+    const response = await assistantFetch('/api/assistant/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: config.provider, baseUrl: config.baseUrl, api: config.api, apiKey: requestKey, profileId: config.id }),
+      signal,
+    }).catch((error: unknown) => {
+      if (error instanceof AssistantRequestError && error.status === 404) {
+        throw new Error('当前助手服务缺少模型列表接口。请退出 MultiAWE 并重新启动后再试。', { cause: error })
+      }
+      throw error
     })
+    const body = await response.json() as { models?: AssistantCatalogModel[] }
+    if (!Array.isArray(body.models)) throw new Error('助手服务未返回模型列表。')
+    return body.models
+  }
+
+  async function testProfile(profile: AssistantProfile, secret?: string) {
+    const { requestKey } = await credentialForDraft(profile, secret)
+    await assistantFetch('/api/assistant/test', profileRequest(profile, requestKey))
+  }
+
+  async function saveAndActivateProfile(profile: AssistantProfile, secret?: string) {
+    const { requestKey, storedKey } = await credentialForDraft(profile, secret)
+    await configureProfile(profile, requestKey)
+    let saved: AssistantProfile
+    try {
+      saved = await saveProfile(profile, storedKey)
+    } catch (error) {
+      throw new Error(`模型已启用，但未能保存供应商配置。${messageFor(error)}`, { cause: error })
+    }
+    localStorage.setItem(activeProfileStorageKey, saved.id)
+    activeProfileId.value = saved.id
+    return saved
   }
 
   async function connect(force = false) {
@@ -278,13 +318,12 @@ export const useAssistantStore = defineStore('assistant', () => {
         await readSettings()
         if (!model.value?.configured) {
           await loadProfiles()
-          const activeId = localStorage.getItem(activeProfileStorageKey)
-          const activeProfile = activeId ? profiles.value.find(profile => profile.id === activeId) : undefined
+          const activeProfile = profiles.value.find(profile => profile.id === activeProfileId.value)
           if (activeProfile) {
             try {
               await activateProfile(activeProfile)
             } catch {
-              // The assistant page will show the configuration form when a saved profile needs attention.
+              // The user can update saved profiles in AI provider settings.
             }
           }
         }
@@ -300,62 +339,42 @@ export const useAssistantStore = defineStore('assistant', () => {
     return connection
   }
 
-  async function configure(settings: {
-    model?: string
-    profileId?: string
-    profileName?: string
-    providerId?: string
-    modelId?: string
-    url?: string
-    api?: 'chat' | 'responses' | 'anthropic-messages'
-    apiKey?: string
-    temperature?: number
-    maxOutputTokens?: number
-    topP?: number
-    topK?: number
-    presencePenalty?: number
-    frequencyPenalty?: number
-    stopSequences?: string[]
-    seed?: number
-    timeoutMs?: number
-    maxSteps?: number
-    maxRetries?: number
-  }) {
-    const previousModel = model.value?.model
-    const legacyModel = settings.model?.trim() ?? ''
-    const separator = legacyModel.indexOf('/')
-    const providerId = settings.providerId?.trim() || (separator > 0 ? legacyModel.slice(0, separator) : '')
-    const modelId = settings.modelId?.trim() || (separator > 0 ? legacyModel.slice(separator + 1) : legacyModel)
-    const modelName = providerId && modelId ? `${providerId}/${modelId}` : legacyModel
-    const baseUrl = settings.url?.trim() || undefined
-    await readSettings({
+  function profileRequest(profile: AssistantProfile, apiKey?: string): RequestInit {
+    return {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        provider: providerId,
-        model: modelId,
-        baseUrl,
-        api: settings.api,
-        apiKey: settings.apiKey,
-        profileId: settings.profileId,
-        profileName: settings.profileName,
-        temperature: settings.temperature,
-        maxOutputTokens: settings.maxOutputTokens,
-        topP: settings.topP,
-        topK: settings.topK,
-        presencePenalty: settings.presencePenalty,
-        frequencyPenalty: settings.frequencyPenalty,
-        stopSequences: settings.stopSequences,
-        seed: settings.seed,
-        timeoutMs: settings.timeoutMs,
-        maxSteps: settings.maxSteps,
-        maxRetries: settings.maxRetries,
+        provider: profile.provider,
+        model: profile.modelId,
+        baseUrl: profile.baseUrl,
+        api: profile.api,
+        apiKey,
+        profileId: profile.id,
+        profileName: profile.name,
+        reasoningEffort: profile.reasoningEffort,
+        temperature: profile.temperature,
+        maxOutputTokens: profile.maxOutputTokens,
+        topP: profile.topP,
+        topK: profile.topK,
+        presencePenalty: profile.presencePenalty,
+        frequencyPenalty: profile.frequencyPenalty,
+        stopSequences: profile.stopSequences,
+        seed: profile.seed,
+        timeoutMs: profile.timeoutMs,
+        maxSteps: profile.maxSteps,
+        maxRetries: profile.maxRetries,
       }),
-    })
-    if (settings.profileId) localStorage.setItem(activeProfileStorageKey, settings.profileId)
-    return {
-      previousModel,
-      model: model.value?.model ?? modelName,
+    }
+  }
+
+  async function configureProfile(profile: AssistantProfile, apiKey?: string) {
+    const previousModel = model.value?.model
+    await readSettings(profileRequest(profile, apiKey))
+    if (!model.value?.configured) throw new Error('请填写模型供应商的 API 密钥。')
+    const nextModel = model.value.model
+    if (previousModel && nextModel && previousModel !== nextModel && (chat.messages.value.length || localIds.value.length)) {
+      const conversationModel = modelChange.value?.previousModel ?? previousModel
+      modelChange.value = nextModel === conversationModel ? undefined : { previousModel: conversationModel, model: nextModel }
     }
   }
 
@@ -541,6 +560,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   function reset() {
     if (busy.value) return
+    modelChange.value = undefined
     for (const id of Object.keys(cards)) delete cards[id]
     localIds.value = []
     draft.value = ''
@@ -552,9 +572,9 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   return {
-    cards, localIds, draft, model, profiles, profilesLoading, profilesError, connectionError, connecting, generating, hasPendingAction, busy,
+    cards, localIds, draft, model, modelChange, savedProfile, profilesLoading, profilesError, connectionError, connecting, generating, hasPendingAction, busy,
     messages: chat.messages, error: computed(() => continuationError.value ?? chat.error.value), stop: chat.stop,
-    connect, configure, send, retry, reset, submit, cancel, localAction,
-    loadProfiles, saveProfile, deleteProfile, getProfileSecret, activateProfile,
+    connect, send, retry, reset, submit, cancel, localAction,
+    loadProfiles, saveAndActivateProfile, testProfile, listModels,
   }
 })

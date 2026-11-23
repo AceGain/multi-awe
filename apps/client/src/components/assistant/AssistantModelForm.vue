@@ -1,390 +1,520 @@
 <script setup lang="ts">
-import { onMounted, ref, useId } from 'vue'
-import { LoaderCircleIcon } from '@lucide/vue'
+import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
+import { CheckIcon, ChevronDownIcon, LoaderCircleIcon, PlugIcon, RefreshCwIcon } from '@lucide/vue'
+import { supportsAssistantReasoning } from '@multi-awe/shared/assistant'
 import { useForm } from '@tanstack/vue-form'
+import { toast } from 'vue-sonner'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Separator } from '@/components/ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { useAssistantStore } from '@/stores/assistant'
+import { useAssistantStore, type AssistantCatalogModel, type AssistantModelSettings, type AssistantProfile } from '@/stores/assistant'
 
-const props = defineProps<{
-  model: string
-  providerId?: string
-  modelId?: string
-  url?: string
-  api?: 'chat' | 'responses' | 'anthropic-messages'
-  profileId?: string
-  profileName?: string
-  temperature?: number
-  maxOutputTokens?: number
-  topP?: number
-  topK?: number
-  presencePenalty?: number
-  frequencyPenalty?: number
-  stopSequences?: string[]
-  seed?: number
-  timeoutMs?: number
-  maxSteps?: number
-  maxRetries?: number
-  canCancel?: boolean
-}>()
-const emit = defineEmits<{
-  close: []
-  configured: [{ previousModel?: string; model: string }]
-}>()
+type Protocol = NonNullable<AssistantProfile['api']>
+type Draft = Omit<AssistantProfile, 'id' | 'name' | 'createdAt' | 'updatedAt' | 'baseUrl' | 'timeoutMs'> & {
+  baseUrl: string
+  apiKey: string
+  timeoutSeconds?: number
+}
+
+const { settings } = defineProps<{ settings: AssistantModelSettings }>()
 const assistant = useAssistantStore()
 const formId = useId()
-const providerInput = ref<{ focus: () => void }>()
-const saving = ref(false)
+const operation = ref<'test' | 'save'>()
+const submitting = ref<'test' | 'save'>('save')
 const failure = ref('')
-const baseUrl = ref(props.url ?? '')
-const apiKey = ref('')
-const api = ref<'chat' | 'responses' | 'anthropic-messages'>(props.api ?? 'chat')
-const editingProfileId = ref(props.profileId)
-const profileName = ref(props.profileName ?? '')
-const temperature = ref(props.temperature)
-const maxOutputTokens = ref(props.maxOutputTokens)
-const topP = ref(props.topP)
-const topK = ref(props.topK)
-const presencePenalty = ref(props.presencePenalty)
-const frequencyPenalty = ref(props.frequencyPenalty)
-const stopSequences = ref(props.stopSequences?.join(', ') ?? '')
-const seed = ref(props.seed)
-const timeoutMs = ref(props.timeoutMs)
-const maxSteps = ref(props.maxSteps)
-const maxRetries = ref(props.maxRetries)
-const separator = props.model.indexOf('/')
-const parsedProviderId = separator > 0 ? props.model.slice(0, separator) : ''
-const parsedModelId = separator > 0 ? props.model.slice(separator + 1) : props.model
+const testPassed = ref(false)
+const ready = ref(false)
+const disabled = computed(() => !!operation.value || !ready.value || !!assistant.profilesError)
+const models = ref<AssistantCatalogModel[]>([])
+const modelsLoading = ref(false)
+const modelsError = ref('')
+const choosingModel = ref(false)
+const manualModel = ref(false)
+const editingConnection = ref(false)
+let pendingCatalog: ReturnType<typeof setTimeout> | undefined
+let catalogRequest: AbortController | undefined
+let openCatalogOnSuccess = false
+const providerNamePattern = /^[a-z0-9][a-z0-9-]*$/i
+const protocols: { value: Protocol; label: string }[] = [
+  { value: 'chat', label: 'Chat Completions' },
+  { value: 'responses', label: 'Responses' },
+  { value: 'anthropic-messages', label: 'Messages' },
+]
+const reasoningOptions = [
+  { value: 'default', label: '模型默认' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+] as const
+const runtimeFields = [
+  { name: 'timeoutSeconds', label: '请求超时（秒）', placeholder: '服务默认', min: 1, max: 600, step: 0.001 },
+  { name: 'maxRetries', label: '失败重试次数', placeholder: 'SDK 默认', min: 0, max: 10, step: 1 },
+  { name: 'maxSteps', label: '最大工具步骤', placeholder: '服务默认', min: 1, max: 50, step: 1 },
+] as const
+const legacyFields = [
+  { name: 'temperature', label: 'Temperature' },
+  { name: 'topP', label: 'Top P' },
+  { name: 'topK', label: 'Top K' },
+  { name: 'presencePenalty', label: 'Presence Penalty' },
+  { name: 'frequencyPenalty', label: 'Frequency Penalty' },
+  { name: 'stopSequences', label: '停止序列' },
+  { name: 'seed', label: '随机种子' },
+] as const
+
+function makeDraft(profile?: AssistantProfile): Draft {
+  return {
+    provider: profile?.provider ?? '',
+    modelId: profile?.modelId ?? '',
+    api: profile?.api,
+    baseUrl: profile?.baseUrl ?? '',
+    apiKey: '',
+    reasoningEffort: profile?.reasoningEffort,
+    maxOutputTokens: profile?.maxOutputTokens,
+    temperature: profile?.temperature,
+    topP: profile?.topP,
+    topK: profile?.topK,
+    presencePenalty: profile?.presencePenalty,
+    frequencyPenalty: profile?.frequencyPenalty,
+    stopSequences: profile?.stopSequences?.length ? [...profile.stopSequences] : undefined,
+    seed: profile?.seed,
+    maxRetries: profile?.maxRetries,
+    maxSteps: profile?.maxSteps,
+    timeoutSeconds: profile?.timeoutMs === undefined ? undefined : profile.timeoutMs / 1000,
+  }
+}
+
+function connection(draft: Draft) {
+  return {
+    provider: draft.provider.trim().toLowerCase(),
+    modelId: draft.modelId.trim(),
+    baseUrl: draft.baseUrl.trim().replace(/\/+$/, '') || undefined,
+    api: draft.api,
+  }
+}
+
+function toProfile(draft: Draft): AssistantProfile {
+  const { apiKey, timeoutSeconds, ...values } = draft
+  const endpoint = connection(draft)
+  return {
+    ...values,
+    ...endpoint,
+    id: assistant.savedProfile?.id ?? crypto.randomUUID(),
+    name: (endpoint.provider + '/' + endpoint.modelId).slice(0, 128),
+    reasoningEffort: supportsAssistantReasoning(endpoint) ? draft.reasoningEffort : undefined,
+    timeoutMs: timeoutSeconds === undefined ? undefined : Math.round(timeoutSeconds * 1000),
+    createdAt: assistant.savedProfile?.createdAt ?? Date.now(),
+    updatedAt: Date.now(),
+  }
+}
+
 const form = useForm({
-  defaultValues: {
-    providerId: props.providerId ?? parsedProviderId,
-    modelId: props.modelId ?? parsedModelId,
-  },
+  defaultValues: makeDraft(),
   onSubmit: async ({ value }) => {
-    if (saving.value) return
-    saving.value = true
+    if (disabled.value) return
+    const action = submitting.value
+    operation.value = action
     failure.value = ''
+    testPassed.value = false
     try {
-      const profileId = editingProfileId.value ?? (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`)
-      const profileNameValue = profileName.value.trim() || `${value.providerId.trim()}/${value.modelId.trim()}`
-      const profileCreatedAt = assistant.profiles.find(profile => profile.id === profileId)?.createdAt ?? Date.now()
-      const configured = await assistant.configure({
-        profileId,
-        profileName: profileNameValue,
-        providerId: value.providerId.trim(),
-        modelId: value.modelId.trim(),
-        url: baseUrl.value.trim() || undefined,
-        api: baseUrl.value.trim() ? api.value : undefined,
-        apiKey: apiKey.value.trim() || undefined,
-        temperature: temperature.value,
-        maxOutputTokens: maxOutputTokens.value,
-        topP: topP.value,
-        topK: topK.value,
-        presencePenalty: presencePenalty.value,
-        frequencyPenalty: frequencyPenalty.value,
-        stopSequences: stopSequences.value.split(',').map(value => value.trim()).filter(Boolean),
-        seed: seed.value,
-        timeoutMs: timeoutMs.value,
-        maxSteps: maxSteps.value,
-        maxRetries: maxRetries.value,
-      })
-      if (!assistant.model?.configured) throw new Error('请填写模型提供方的 API 密钥。')
-      const profile = {
-        id: profileId,
-        name: profileNameValue,
-        provider: value.providerId.trim(),
-        modelId: value.modelId.trim(),
-        baseUrl: baseUrl.value.trim() || undefined,
-        api: baseUrl.value.trim() ? api.value : undefined,
-        temperature: temperature.value,
-        maxOutputTokens: maxOutputTokens.value,
-        topP: topP.value,
-        topK: topK.value,
-        presencePenalty: presencePenalty.value,
-        frequencyPenalty: frequencyPenalty.value,
-        stopSequences: stopSequences.value.split(',').map(value => value.trim()).filter(Boolean),
-        seed: seed.value,
-        timeoutMs: timeoutMs.value,
-        maxSteps: maxSteps.value,
-        maxRetries: maxRetries.value,
-        updatedAt: Date.now(),
-        createdAt: profileCreatedAt,
+      const profile = toProfile(value)
+      const key = value.apiKey.trim() || undefined
+      if (action === 'test') {
+        await assistant.testProfile(profile, key)
+        testPassed.value = true
+      } else {
+        const saved = await assistant.saveAndActivateProfile(profile, key)
+        form.reset(makeDraft(saved))
+        toast.success('配置已保存并启用')
       }
-      await assistant.saveProfile(profile, apiKey.value.trim() || undefined)
-      apiKey.value = ''
-      emit('configured', configured)
-      emit('close')
     } catch (error) {
-      failure.value = error instanceof Error ? error.message : '无法配置模型。'
+      failure.value = error instanceof Error ? error.message : '供应商请求失败。'
     } finally {
-      saving.value = false
+      operation.value = undefined
     }
   },
 })
-
-async function activateProfile(profile: typeof assistant.profiles[number]) {
-  failure.value = ''
+const draft = form.useStore(state => state.values)
+watch(draft, () => { testPassed.value = false })
+const reasoningSupported = computed(() => supportsAssistantReasoning(connection(draft.value)))
+const providerName = computed(() => connection(draft.value).provider)
+const previousConnection = computed(() => assistant.savedProfile && providerName.value === assistant.savedProfile.provider &&
+  connection(draft.value).baseUrl === assistant.savedProfile.baseUrl)
+const defaultAddress = computed(() => providerName.value === 'openai' ? 'https://api.openai.com/v1'
+  : providerName.value === 'anthropic' ? 'https://api.anthropic.com/v1' : undefined)
+const selectedModelLabel = computed(() => models.value.find(item => item.id === draft.value.modelId)?.label ?? draft.value.modelId)
+const catalogInputError = computed(() => {
+  const { provider, baseUrl } = connection(draft.value)
+  if (!providerNamePattern.test(provider)) return '请填写有效的供应商名称。'
+  if (!baseUrl) return defaultAddress.value ? '' : '请先填写供应商的 API 地址。'
   try {
-    const configured = await assistant.activateProfile(profile)
-    if (!assistant.model?.configured) throw new Error('此配置缺少可用的 API 密钥。')
-    emit('configured', configured)
-    emit('close')
-  } catch (error) {
-    failure.value = error instanceof Error ? error.message : '无法切换供应商配置。'
-    editingProfileId.value = profile.id
-    form.setFieldValue('providerId', profile.provider)
-    form.setFieldValue('modelId', profile.modelId)
-    baseUrl.value = profile.baseUrl ?? ''
-    api.value = profile.api ?? 'chat'
-    temperature.value = profile.temperature
-    maxOutputTokens.value = profile.maxOutputTokens
-    topP.value = profile.topP
-    topK.value = profile.topK
-    presencePenalty.value = profile.presencePenalty
-    frequencyPenalty.value = profile.frequencyPenalty
-    stopSequences.value = profile.stopSequences?.join(', ') ?? ''
-    seed.value = profile.seed
-    timeoutMs.value = profile.timeoutMs
-    maxSteps.value = profile.maxSteps
-    maxRetries.value = profile.maxRetries
+    const url = new URL(baseUrl)
+    if (url.username || url.password) return '请在 API 密钥字段填写凭据。'
+    if (!['http:', 'https:'].includes(url.protocol)) return 'API 地址必须以 http:// 或 https:// 开头。'
+    return ''
+  } catch {
+    return '请输入完整的 API 地址，例如 https://api.example.com/v1。'
   }
-}
-
-function startNewProfile() {
-  editingProfileId.value = undefined
-  form.setFieldValue('providerId', '')
-  form.setFieldValue('modelId', '')
-  profileName.value = ''
-  baseUrl.value = ''
-  apiKey.value = ''
-  api.value = 'chat'
-  temperature.value = undefined
-  maxOutputTokens.value = undefined
-  topP.value = undefined
-  topK.value = undefined
-  presencePenalty.value = undefined
-  frequencyPenalty.value = undefined
-  stopSequences.value = ''
-  seed.value = undefined
-  timeoutMs.value = undefined
-  maxSteps.value = undefined
-  maxRetries.value = undefined
-  failure.value = ''
-  providerInput.value?.focus()
-}
-
-async function removeProfile(profile: typeof assistant.profiles[number]) {
-  if (!window.confirm(`删除已保存的「${profile.name}」配置？`)) return
-  try {
-    await assistant.deleteProfile(profile.id)
-  } catch (error) {
-    failure.value = error instanceof Error ? error.message : '无法删除供应商配置。'
-  }
-}
-
-onMounted(async () => {
-  providerInput.value?.focus()
-  await assistant.loadProfiles()
 })
+const legacySettings = computed(() => legacyFields.filter(({ name }) => draft.value[name] !== undefined))
+const clearLegacySettings = () => {
+  for (const { name } of legacyFields) form.setFieldValue(name, undefined)
+}
+
+function updateProvider(value: string | number) {
+  const name = String(value)
+  if (!draft.value.baseUrl.trim() && defaultAddress.value && name.trim().toLowerCase() !== providerName.value) {
+    form.setFieldValue('apiKey', '')
+  }
+  form.setFieldValue('provider', name)
+}
+
+function updateProtocol(value: unknown) {
+  const option = protocols.find(protocol => protocol.value === value)
+  if (option) form.setFieldValue('api', option.value)
+}
+
+function updateReasoning(value: unknown) {
+  if (value === 'default') form.setFieldValue('reasoningEffort', undefined)
+  if (value === 'low' || value === 'medium' || value === 'high') form.setFieldValue('reasoningEffort', value)
+}
+
+async function submit(event: SubmitEvent) {
+  if (disabled.value) return
+  submitting.value = event.submitter instanceof HTMLButtonElement && event.submitter.value === 'test' ? 'test' : 'save'
+  await form.handleSubmit()
+}
+
+function cancelCatalog() {
+  clearTimeout(pendingCatalog)
+  catalogRequest?.abort()
+  catalogRequest = undefined
+  openCatalogOnSuccess = false
+}
+
+async function fetchModels(openPicker = false) {
+  if (catalogRequest && openPicker) {
+    openCatalogOnSuccess = true
+    return
+  }
+  cancelCatalog()
+  if (disabled.value) return
+  if (catalogInputError.value) {
+    if (openPicker) reportCatalogFailure(catalogInputError.value, true)
+    return
+  }
+  const request = new AbortController()
+  catalogRequest = request
+  openCatalogOnSuccess = openPicker
+  modelsLoading.value = true
+  modelsError.value = ''
+  const { provider, baseUrl, api } = connection(draft.value)
+  try {
+    const result = await assistant.listModels(
+      { id: assistant.savedProfile?.id, provider, baseUrl, api },
+      draft.value.apiKey.trim() || undefined,
+      request.signal,
+    )
+    if (catalogRequest === request) {
+      models.value = result
+      if (!result.length) {
+        reportCatalogFailure('供应商没有返回模型。')
+      } else if (openCatalogOnSuccess) {
+        manualModel.value = false
+        choosingModel.value = true
+      }
+    }
+  } catch (error) {
+    if (catalogRequest === request) {
+      models.value = []
+      reportCatalogFailure(error instanceof Error ? error.message : '无法获取模型列表。')
+    }
+  } finally {
+    if (catalogRequest === request) {
+      modelsLoading.value = false
+      catalogRequest = undefined
+      openCatalogOnSuccess = false
+    }
+  }
+}
+
+function reportCatalogFailure(message: string, notify = openCatalogOnSuccess) {
+  modelsError.value = message
+  if (notify) toast.error('获取模型失败', { description: message })
+}
+
+function scheduleCatalog() {
+  if (editingConnection.value || disabled.value || catalogInputError.value ||
+      !(previousConnection.value || draft.value.baseUrl.trim() || draft.value.apiKey.trim() || assistant.model?.configured)) return
+  clearTimeout(pendingCatalog)
+  pendingCatalog = setTimeout(() => { if (!editingConnection.value) void fetchModels() }, 150)
+}
+
+watch([
+  ready,
+  () => draft.value.provider,
+  () => draft.value.baseUrl,
+  () => draft.value.api,
+  () => draft.value.apiKey,
+], () => {
+  cancelCatalog()
+  models.value = []
+  modelsError.value = ''
+  choosingModel.value = false
+  modelsLoading.value = false
+  scheduleCatalog()
+})
+watch(editingConnection, focused => {
+  if (!focused && !models.value.length && !modelsError.value && !modelsLoading.value) scheduleCatalog()
+})
+
+function chooseModel(id: string) {
+  form.setFieldValue('modelId', id)
+  choosingModel.value = false
+  manualModel.value = false
+}
+
+async function loadConfiguration() {
+  ready.value = false
+  await assistant.loadProfiles()
+  if (assistant.savedProfile) {
+    form.reset(makeDraft(assistant.savedProfile))
+  } else if (settings.model) {
+    const model = settings.model.split('/')
+    const builtIn = makeDraft({
+      ...settings,
+      id: '',
+      name: settings.profileName ?? '',
+      provider: settings.providerId || model[0] || '',
+      modelId: settings.modelId || model.slice(1).join('/'),
+    })
+    form.reset(builtIn)
+  }
+  ready.value = true
+}
+
+onMounted(loadConfiguration)
+onUnmounted(cancelCatalog)
 </script>
 
 <template>
-  <form class="w-full max-w-xl" @submit.prevent="form.handleSubmit()">
-    <Card size="sm">
-      <CardHeader>
-        <CardTitle>连接模型</CardTitle>
-        <CardDescription>填写供应商和模型。已登记供应商可直接使用，自定义供应商需要填写兼容 OpenAI 的 API 地址。</CardDescription>
-        <div v-if="assistant.profiles.length" class="flex flex-wrap gap-2 pt-2" aria-label="已保存的供应商配置">
-          <div v-for="profile in assistant.profiles" :key="profile.id" class="flex items-center gap-1">
-            <Button
-              type="button" variant="outline" size="sm" :disabled="saving || profile.id === editingProfileId"
-              @click="activateProfile(profile)"
-            >{{ profile.name }}</Button>
-            <Button
-              type="button" variant="ghost" size="icon-sm" :disabled="saving"
-              :aria-label="`删除 ${profile.name}`" @click="removeProfile(profile)"
-            >×</Button>
+  <div class="min-w-0">
+    <p v-if="assistant.profilesLoading" class="text-sm text-muted-foreground" role="status">正在读取配置…</p>
+    <Alert v-else-if="assistant.profilesError" variant="destructive">
+      <AlertTitle>无法读取供应商配置</AlertTitle>
+      <AlertDescription class="flex flex-col items-start gap-2">
+        <p class="break-words">{{ assistant.profilesError }}</p>
+        <Button type="button" size="sm" variant="outline" @click="loadConfiguration">重新读取</Button>
+      </AlertDescription>
+    </Alert>
+    <form v-else-if="ready" class="min-w-0" @submit.prevent="submit">
+      <Card class="min-w-0 overflow-visible pb-0">
+        <CardHeader v-if="assistant.model?.configured">
+          <CardTitle class="break-words">当前模型</CardTitle>
+          <p class="break-all text-sm text-muted-foreground">{{ assistant.model.model }}</p>
+        </CardHeader>
+        <CardContent class="flex flex-col gap-5">
+          <FieldSet :disabled="disabled">
+            <FieldLegend>连接</FieldLegend>
+            <FieldGroup class="gap-4">
+              <form.Field
+                v-slot="{ field }" name="provider"
+                :validators="{ onSubmit: ({ value }) => providerNamePattern.test(value.trim()) ? undefined : '请填写由字母、数字和连字符组成的供应商名称。' }"
+              >
+                <Field :data-invalid="field.state.meta.errors.length > 0">
+                  <FieldLabel :for="formId + '-provider'">供应商名称</FieldLabel>
+                  <Input
+                    :id="formId + '-provider'" :model-value="field.state.value" maxlength="128" placeholder="例如 OpenAI、Anthropic 或 OpenRouter"
+                    :aria-invalid="field.state.meta.errors.length > 0" @update:model-value="updateProvider"
+                    @focus="editingConnection = true" @blur="editingConnection = false"
+                  />
+                  <FieldError v-if="field.state.meta.errors.length" :errors="field.state.meta.errors" />
+                </Field>
+              </form.Field>
+              <Field>
+                <FieldLabel :for="formId + '-url'">API 地址</FieldLabel>
+                <Input
+                  :id="formId + '-url'" type="url" maxlength="2048" :model-value="draft.baseUrl" :placeholder="defaultAddress ?? 'https://api.example.com/v1'"
+                  @update:model-value="(value: string | number) => form.setFieldValue('baseUrl', String(value))"
+                  @focus="editingConnection = true" @blur="editingConnection = false"
+                />
+                <FieldDescription>填写 API 基础地址，例如 https://api.example.com/v1。已登记供应商可留空。</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel :id="formId + '-protocol'">接口协议</FieldLabel>
+                <ToggleGroup
+                  type="single" variant="outline" size="sm" class="max-w-full flex-wrap"
+                  :model-value="draft.api ?? ''" :disabled="disabled" :aria-labelledby="formId + '-protocol'"
+                  @update:model-value="updateProtocol"
+                >
+                  <ToggleGroupItem v-for="protocol in protocols" :key="protocol.value" :value="protocol.value">{{ protocol.label }}</ToggleGroupItem>
+                </ToggleGroup>
+                <FieldDescription v-if="!draft.api">留空时使用供应商默认协议。</FieldDescription>
+              </Field>
+              <form.Field v-slot="{ field }" name="apiKey">
+                <Field>
+                  <FieldLabel :for="formId + '-key'">API 密钥</FieldLabel>
+                  <Input
+                    :id="formId + '-key'" type="password" maxlength="8192" autocomplete="new-password"
+                    :model-value="field.state.value" :placeholder="previousConnection ? '留空以保留现有凭据' : '输入供应商 API 密钥'"
+                    @update:model-value="value => field.handleChange(String(value))"
+                    @focus="editingConnection = true" @blur="editingConnection = false"
+                  />
+                  <FieldDescription v-if="!previousConnection">使用环境变量或无需认证的本地服务时可留空。</FieldDescription>
+                </Field>
+              </form.Field>
+            </FieldGroup>
+          </FieldSet>
+
+          <Separator />
+
+          <FieldSet :disabled="disabled">
+            <FieldLegend>模型</FieldLegend>
+            <FieldGroup class="grid gap-4 @min-[48rem]/workspace:grid-cols-2">
+              <form.Field
+                v-slot="{ field }" name="modelId"
+                :validators="{ onSubmit: ({ value }) => /^[a-zA-Z0-9][a-zA-Z0-9._:@-]*(\/[a-zA-Z0-9][a-zA-Z0-9._:@-]*)*$/.test(value.trim()) ? undefined : '请输入供应商提供的模型 ID。' }"
+              >
+                <Field class="@min-[48rem]/workspace:col-span-2" :data-invalid="field.state.meta.errors.length > 0">
+                  <FieldLabel :for="formId + '-model'">模型</FieldLabel>
+                  <div class="flex min-w-0 flex-wrap items-center gap-2">
+                    <Button
+                      v-if="models.length && !manualModel"
+                      :id="formId + '-model'" type="button" variant="outline" class="min-w-0 flex-1 justify-between"
+                      aria-haspopup="dialog" :aria-expanded="choosingModel" :aria-invalid="field.state.meta.errors.length > 0"
+                      @click="choosingModel = true"
+                    >
+                      <span class="truncate">{{ selectedModelLabel || '选择模型' }}</span>
+                      <ChevronDownIcon data-icon="inline-end" class="shrink-0" />
+                    </Button>
+                    <Input
+                      v-else :id="formId + '-model'" class="min-w-40 flex-1" :model-value="field.state.value"
+                      maxlength="240" placeholder="输入模型 ID"
+                      :aria-invalid="field.state.meta.errors.length > 0" @update:model-value="value => field.handleChange(String(value))"
+                    />
+                    <Button v-if="models.length" type="button" size="sm" variant="ghost" @click="manualModel = !manualModel">
+                      {{ manualModel ? '使用列表' : '手动输入' }}
+                    </Button>
+                    <Button
+                      type="button" size="sm" variant="outline" :disabled="disabled"
+                      :aria-busy="modelsLoading" @click="fetchModels(true)"
+                    >
+                      <LoaderCircleIcon v-if="modelsLoading" class="animate-spin" data-icon="inline-start" />
+                      <RefreshCwIcon v-else data-icon="inline-start" />
+                      {{ modelsLoading ? '正在获取…' : models.length ? '刷新模型' : '获取模型' }}
+                    </Button>
+                  </div>
+                  <FieldDescription v-if="modelsError" role="status">{{ modelsError }}</FieldDescription>
+                  <FieldDescription v-else-if="models.length" class="break-all" role="status">
+                    已获取 {{ models.length }} 个模型<span v-if="!manualModel && selectedModelLabel !== draft.modelId"> · {{ draft.modelId }}</span>
+                  </FieldDescription>
+                  <FieldDescription v-else-if="providerName && !defaultAddress && !draft.baseUrl">填写 API 地址后可获取模型列表。</FieldDescription>
+                  <FieldError v-if="field.state.meta.errors.length" :errors="field.state.meta.errors" />
+                </Field>
+              </form.Field>
+              <Field v-if="reasoningSupported">
+                <FieldLabel>推理强度</FieldLabel>
+                <ToggleGroup
+                  type="single" variant="outline" size="sm" :model-value="draft.reasoningEffort ?? 'default'" :disabled="disabled"
+                  aria-label="推理强度" @update:model-value="updateReasoning"
+                >
+                  <ToggleGroupItem v-for="option in reasoningOptions" :key="option.value" :value="option.value">{{ option.label }}</ToggleGroupItem>
+                </ToggleGroup>
+                <FieldDescription>较高的强度通常需要更长的响应时间和更多 Token。</FieldDescription>
+              </Field>
+              <form.Field v-slot="{ field }" name="maxOutputTokens">
+                <Field>
+                  <FieldLabel :for="formId + '-output'">输出 Token 上限</FieldLabel>
+                  <Input
+                    :id="formId + '-output'" type="number" min="1" max="200000" step="1"
+                    :model-value="field.state.value" placeholder="模型默认"
+                    @update:model-value="value => field.handleChange(value === '' ? undefined : Number(value))"
+                  />
+                </Field>
+              </form.Field>
+            </FieldGroup>
+          </FieldSet>
+
+          <Separator />
+
+          <Collapsible>
+            <CollapsibleTrigger as-child>
+              <Button type="button" variant="ghost" class="group -ml-2">
+                助手运行设置 <ChevronDownIcon data-icon="inline-end" class="group-data-[state=open]:rotate-180" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent class="pt-3">
+              <FieldSet :disabled="disabled">
+                <FieldGroup class="grid gap-4 @min-[48rem]/workspace:grid-cols-3">
+                  <form.Field v-for="item in runtimeFields" :key="item.name" v-slot="{ field }" :name="item.name">
+                    <Field>
+                      <FieldLabel :for="formId + '-' + item.name">{{ item.label }}</FieldLabel>
+                      <Input
+                        :id="formId + '-' + item.name" type="number" :min="item.min" :max="item.max" :step="item.step"
+                        :model-value="field.state.value" :placeholder="item.placeholder"
+                        @update:model-value="value => field.handleChange(value === '' ? undefined : Number(value))"
+                      />
+                    </Field>
+                  </form.Field>
+                </FieldGroup>
+              </FieldSet>
+            </CollapsibleContent>
+          </Collapsible>
+
+          <Alert v-if="legacySettings.length">
+            <AlertTitle>已有兼容参数</AlertTitle>
+            <AlertDescription class="flex flex-col items-start gap-2">
+              <p>这些选项来自已保存的配置。模型拒绝时，可清除后重新测试。</p>
+              <dl class="flex flex-wrap gap-x-4 gap-y-1">
+                <div v-for="item in legacySettings" :key="item.name" class="flex min-w-0 gap-1">
+                  <dt class="shrink-0">{{ item.label }}</dt>
+                  <dd class="min-w-0 break-all font-mono">{{ Array.isArray(draft[item.name]) ? JSON.stringify(draft[item.name]) : draft[item.name] }}</dd>
+                </div>
+              </dl>
+              <Button type="button" size="sm" variant="outline" :disabled="disabled" @click="clearLegacySettings">清除兼容参数</Button>
+            </AlertDescription>
+          </Alert>
+          <Alert v-if="failure" variant="destructive">
+            <AlertTitle>操作未完成</AlertTitle>
+            <AlertDescription class="break-words">{{ failure }}</AlertDescription>
+          </Alert>
+          <p v-if="testPassed" class="flex items-center gap-2 text-sm" role="status">
+            <CheckIcon class="size-4" aria-hidden="true" /> 连接验证通过
+          </p>
+        </CardContent>
+        <CardFooter class="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 rounded-b-xl border-t bg-card py-3">
+          <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <Button type="submit" size="sm" :disabled="disabled">
+              <LoaderCircleIcon v-if="operation === 'save'" class="animate-spin" data-icon="inline-start" />
+              {{ operation === 'save' ? '正在保存…' : '保存并启用' }}
+            </Button>
+            <Button type="submit" size="sm" variant="outline" value="test" class="order-first" :disabled="disabled">
+              <LoaderCircleIcon v-if="operation === 'test'" class="animate-spin" data-icon="inline-start" />
+              <PlugIcon v-else data-icon="inline-start" />
+              {{ operation === 'test' ? '正在测试…' : '测试连接' }}
+            </Button>
           </div>
-          <Button type="button" variant="outline" size="sm" :disabled="saving" @click="startNewProfile">新增配置</Button>
-        </div>
-        <p v-if="assistant.profilesError" class="text-sm text-destructive" role="alert">{{ assistant.profilesError }}</p>
-      </CardHeader>
-      <CardContent>
-        <FieldGroup class="gap-3">
-          <form.Field
-            v-slot="{ field }" name="providerId"
-            :validators="{ onSubmit: ({ value }) => value.trim() && !value.includes('/') ? undefined : '请填写不含斜杠的供应商标识。' }"
-          >
-            <Field :data-invalid="field.state.meta.errors.length > 0">
-              <FieldLabel :for="`${formId}-provider`">供应商</FieldLabel>
-              <Input
-                :id="`${formId}-provider`" placeholder="openai、anthropic 或自定义标识"
-                ref="providerInput" :model-value="field.state.value"
-                :aria-invalid="field.state.meta.errors.length > 0" :disabled="saving"
-                @update:model-value="value => field.handleChange(String(value))"
-              />
-              <FieldError v-if="field.state.meta.errors.length" :errors="field.state.meta.errors" />
-            </Field>
-          </form.Field>
-          <form.Field
-            v-slot="{ field }" name="modelId"
-            :validators="{ onSubmit: ({ value }) => value.trim() ? undefined : '请填写模型名称。' }"
-          >
-            <Field :data-invalid="field.state.meta.errors.length > 0">
-              <FieldLabel :for="`${formId}-model`">模型</FieldLabel>
-              <Input
-                :id="`${formId}-model`" placeholder="模型名称，例如 gpt-4o"
-                :model-value="field.state.value" :aria-invalid="field.state.meta.errors.length > 0" :disabled="saving"
-                @update:model-value="value => field.handleChange(String(value))"
-              />
-              <FieldError v-if="field.state.meta.errors.length" :errors="field.state.meta.errors" />
-            </Field>
-          </form.Field>
-          <Field>
-            <FieldLabel :for="`${formId}-profile-name`">配置名称</FieldLabel>
-            <Input
-              :id="`${formId}-profile-name`" placeholder="例如 公司 OpenAI"
-              :model-value="profileName" :disabled="saving"
-              @update:model-value="(value: unknown) => { profileName = String(value) }"
-            />
-            <p class="text-sm text-muted-foreground">用于区分已保存的供应商配置。</p>
-          </Field>
-          <Field>
-            <FieldLabel :for="`${formId}-url`">API 地址</FieldLabel>
-            <Input
-              :id="`${formId}-url`" type="url" placeholder="已登记供应商可留空，例如 https://api.example.com/v1"
-              :model-value="baseUrl" :disabled="saving"
-              @update:model-value="(value: unknown) => { baseUrl = String(value) }"
-            />
-            <p class="text-sm text-muted-foreground">用于自定义供应商或兼容 OpenAI API 的中转服务。</p>
-          </Field>
-          <Field>
-            <FieldLabel>接口协议</FieldLabel>
-            <ToggleGroup
-              type="single" variant="outline" size="sm" :model-value="api" :disabled="saving"
-              aria-label="接口协议"
-              @update:model-value="value => { if (value === 'chat' || value === 'responses' || value === 'anthropic-messages') api = value }"
-            >
-              <ToggleGroupItem value="chat">Chat Completions</ToggleGroupItem>
-              <ToggleGroupItem value="responses">Responses</ToggleGroupItem>
-              <ToggleGroupItem value="anthropic-messages">Anthropic Messages</ToggleGroupItem>
-            </ToggleGroup>
-            <p class="text-sm text-muted-foreground">自定义地址请按服务实际支持的协议选择。</p>
-          </Field>
-          <details class="rounded-md border px-3 py-2">
-            <summary class="cursor-pointer text-sm font-medium">高级参数</summary>
-            <div class="mt-3 grid gap-3 sm:grid-cols-2">
-              <Field>
-                <FieldLabel :for="`${formId}-temperature`">Temperature</FieldLabel>
-                <Input
-                  :id="`${formId}-temperature`" type="number" min="0" max="2" step="0.1"
-                  placeholder="默认" :model-value="temperature" :disabled="saving"
-                  @update:model-value="(value: unknown) => { temperature = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-              <Field>
-                <FieldLabel :for="`${formId}-max-output`">最大输出 Token</FieldLabel>
-                <Input
-                  :id="`${formId}-max-output`" type="number" min="1" max="131072" step="1"
-                  placeholder="默认" :model-value="maxOutputTokens" :disabled="saving"
-                  @update:model-value="(value: unknown) => { maxOutputTokens = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-              <Field>
-                <FieldLabel :for="`${formId}-top-p`">Top P</FieldLabel>
-                <Input
-                  :id="`${formId}-top-p`" type="number" min="0" max="1" step="0.05"
-                  placeholder="默认" :model-value="topP" :disabled="saving"
-                  @update:model-value="(value: unknown) => { topP = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-              <Field>
-                <FieldLabel :for="`${formId}-top-k`">Top K</FieldLabel>
-                <Input
-                  :id="`${formId}-top-k`" type="number" min="0" max="10000" step="1"
-                  placeholder="默认" :model-value="topK" :disabled="saving"
-                  @update:model-value="(value: unknown) => { topK = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-              <Field>
-                <FieldLabel :for="`${formId}-presence-penalty`">Presence Penalty</FieldLabel>
-                <Input
-                  :id="`${formId}-presence-penalty`" type="number" min="-2" max="2" step="0.1"
-                  placeholder="默认" :model-value="presencePenalty" :disabled="saving"
-                  @update:model-value="(value: unknown) => { presencePenalty = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-              <Field>
-                <FieldLabel :for="`${formId}-frequency-penalty`">Frequency Penalty</FieldLabel>
-                <Input
-                  :id="`${formId}-frequency-penalty`" type="number" min="-2" max="2" step="0.1"
-                  placeholder="默认" :model-value="frequencyPenalty" :disabled="saving"
-                  @update:model-value="(value: unknown) => { frequencyPenalty = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-              <Field>
-                <FieldLabel :for="`${formId}-seed`">随机种子</FieldLabel>
-                <Input
-                  :id="`${formId}-seed`" type="number" min="0" max="2147483647" step="1"
-                  placeholder="默认" :model-value="seed" :disabled="saving"
-                  @update:model-value="(value: unknown) => { seed = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-              <Field class="sm:col-span-2">
-                <FieldLabel :for="`${formId}-stop-sequences`">停止序列</FieldLabel>
-                <Input
-                  :id="`${formId}-stop-sequences`" placeholder="用逗号分隔，例如 END,###"
-                  :model-value="stopSequences" :disabled="saving"
-                  @update:model-value="(value: unknown) => { stopSequences = String(value) }"
-                />
-              </Field>
-              <Field>
-                <FieldLabel :for="`${formId}-timeout`">请求超时（毫秒）</FieldLabel>
-                <Input
-                  :id="`${formId}-timeout`" type="number" min="1000" max="300000" step="1000"
-                  placeholder="默认" :model-value="timeoutMs" :disabled="saving"
-                  @update:model-value="(value: unknown) => { timeoutMs = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-              <Field>
-                <FieldLabel :for="`${formId}-steps`">最大工具步骤</FieldLabel>
-                <Input
-                  :id="`${formId}-steps`" type="number" min="1" max="32" step="1"
-                  placeholder="6" :model-value="maxSteps" :disabled="saving"
-                  @update:model-value="(value: unknown) => { maxSteps = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-              <Field>
-                <FieldLabel :for="`${formId}-retries`">失败重试次数</FieldLabel>
-                <Input
-                  :id="`${formId}-retries`" type="number" min="0" max="8" step="1"
-                  placeholder="默认" :model-value="maxRetries" :disabled="saving"
-                  @update:model-value="(value: unknown) => { maxRetries = value === '' ? undefined : Number(value) }"
-                />
-              </Field>
-            </div>
-          </details>
-          <Field>
-            <FieldLabel :for="`${formId}-api-key`">API 密钥</FieldLabel>
-            <Input
-              :id="`${formId}-api-key`" type="password" placeholder="已设置环境凭据时可留空"
-              :model-value="apiKey" :disabled="saving"
-              @update:model-value="(value: unknown) => { apiKey = String(value) }"
-            />
-          </Field>
-          <FieldError v-if="failure">{{ failure }}</FieldError>
-        </FieldGroup>
-      </CardContent>
-      <CardFooter class="justify-end gap-2">
-        <Button v-if="canCancel" type="button" variant="outline" size="sm" :disabled="saving" @click="emit('close')">取消</Button>
-        <Button type="submit" size="sm" :disabled="saving">
-          <LoaderCircleIcon v-if="saving" class="animate-spin" data-icon="inline-start" />
-          {{ saving ? '正在连接…' : '使用此模型' }}
-        </Button>
-      </CardFooter>
-    </Card>
-  </form>
+        </CardFooter>
+      </Card>
+    </form>
+    <CommandDialog v-model:open="choosingModel" title="选择模型" description="搜索供应商返回的模型。">
+      <CommandInput placeholder="搜索模型…" aria-label="搜索模型" />
+      <CommandList>
+        <CommandEmpty>没有匹配的模型</CommandEmpty>
+        <CommandGroup>
+          <CommandItem v-for="entry in models" :key="entry.id" :value="entry.id" @select="chooseModel(entry.id)">
+            <span class="flex min-w-0 flex-col">
+              <span class="truncate">{{ entry.label ?? entry.id }}</span>
+              <span v-if="entry.label && entry.label !== entry.id" class="truncate text-xs text-muted-foreground">{{ entry.id }}</span>
+            </span>
+          </CommandItem>
+        </CommandGroup>
+      </CommandList>
+    </CommandDialog>
+  </div>
 </template>

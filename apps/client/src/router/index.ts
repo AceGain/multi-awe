@@ -23,6 +23,13 @@ export const router = createRouter({
       path: '/settings',
       name: 'settings',
       component: () => import('@/views/SettingsView.vue'),
+      children: [
+        {
+          path: 'assistant',
+          name: 'assistant-settings',
+          component: () => import('@/views/AssistantSettingsView.vue'),
+        },
+      ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/instances' },
   ],

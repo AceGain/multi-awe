@@ -8,6 +8,7 @@ import { chatRoute } from '@mastra/ai-sdk'
 import { Mastra } from '@mastra/core'
 import { getProviderConfig } from '@mastra/core/llm'
 import { MastraServer, type HonoBindings, type HonoVariables } from '@mastra/hono'
+import { supportsAssistantReasoning } from '@multi-awe/shared/assistant'
 import { createAssistant, type AssistantRuntimeOptions } from './agent.ts'
 
 const allowedOrigins = new Set([
@@ -37,6 +38,8 @@ const baseUrlSchema = z.string().trim().max(2048).url().refine((value) => {
 const temperatureSchema = z.number().finite().min(0).max(2)
 const probabilitySchema = z.number().finite().min(0).max(1)
 const penaltySchema = z.number().finite().min(-2).max(2)
+const apiSchema = z.enum(['chat', 'responses', 'anthropic-messages'])
+const apiKeySchema = z.string().trim().max(8192)
 const settingsSchema = z.strictObject({
   profileId: z.string().uuid().optional(),
   profileName: z.string().trim().max(128).optional(),
@@ -44,10 +47,11 @@ const settingsSchema = z.strictObject({
   provider: providerSchema.optional(),
   modelId: modelIdSchema.optional(),
   baseUrl: baseUrlSchema.optional(),
-  api: z.enum(['chat', 'responses', 'anthropic-messages']).optional(),
-  apiKey: z.string().trim().max(8192).optional(),
+  api: apiSchema.optional(),
+  apiKey: apiKeySchema.optional(),
   temperature: temperatureSchema.optional(),
-  maxOutputTokens: z.number().int().min(1).max(131072).optional(),
+  maxOutputTokens: z.number().int().min(1).max(200_000).optional(),
+  reasoningEffort: z.enum(['low', 'medium', 'high']).optional(),
   topP: probabilitySchema.optional(),
   topK: z.number().int().min(0).max(10000).optional(),
   presencePenalty: penaltySchema.optional(),
@@ -58,6 +62,31 @@ const settingsSchema = z.strictObject({
   timeoutMs: z.number().int().min(1000).max(600_000).optional(),
   maxSteps: z.number().int().min(1).max(50).optional(),
 })
+
+const modelCatalogSchema = z.strictObject({
+  profileId: z.string().uuid().optional(),
+  provider: providerSchema,
+  baseUrl: baseUrlSchema.optional(),
+  api: apiSchema.optional(),
+  apiKey: apiKeySchema.optional(),
+})
+const modelPageSchema = z.object({
+  data: z.array(z.unknown()),
+  has_more: z.boolean().optional(),
+  last_id: z.string().max(512).nullish(),
+})
+const catalogModelSchema = z.object({
+  id: modelIdSchema,
+  display_name: z.unknown().optional(),
+  name: z.unknown().optional(),
+})
+const catalogDefaults = new Map([
+  ['openai', { baseUrl: 'https://api.openai.com/v1', envKey: 'OPENAI_API_KEY' }],
+  ['anthropic', { baseUrl: 'https://api.anthropic.com/v1', envKey: 'ANTHROPIC_API_KEY' }],
+])
+const catalogError = '无法读取供应商的模型列表，可手动填写模型 ID。'
+const catalogTimeout = '读取模型列表超时，请检查网络后重试，或手动填写模型 ID。'
+const catalogLimit = 500
 
 const chatRequestSchema = z.strictObject({
   id: z.string().max(256).optional(),
@@ -93,6 +122,7 @@ type ModelSettings = {
   api?: ApiMode
   temperature?: number
   maxOutputTokens?: number
+  reasoningEffort?: 'low' | 'medium' | 'high'
   topP?: number
   topK?: number
   presencePenalty?: number
@@ -126,6 +156,7 @@ function normalizeSettings(input: z.infer<typeof settingsSchema>): ModelSettings
     api: input.api,
     temperature: input.temperature,
     maxOutputTokens: input.maxOutputTokens,
+    reasoningEffort: input.reasoningEffort,
     topP: input.topP,
     topK: input.topK,
     presencePenalty: input.presencePenalty,
@@ -138,8 +169,86 @@ function normalizeSettings(input: z.infer<typeof settingsSchema>): ModelSettings
   }
 }
 
+function isAnthropicMessages(settings: ModelSettings) {
+  return settings.api === 'anthropic-messages' || (!settings.api && !settings.baseUrl && settings.provider === 'anthropic')
+}
+
+async function readModelPage(response: Response) {
+  const reader = response.body?.getReader()
+  if (!reader) return undefined
+  const decoder = new TextDecoder()
+  let body = ''
+  let bytes = 0
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    bytes += value.byteLength
+    if (bytes > 1_048_576) {
+      await reader.cancel()
+      return undefined
+    }
+    body += decoder.decode(value, { stream: true })
+  }
+  return modelPageSchema.safeParse(JSON.parse(body + decoder.decode())).data
+}
+
+function catalogResponseError(status: number) {
+  switch (status) {
+    case 401:
+    case 403:
+      return '供应商拒绝了模型列表请求，请检查 API 密钥和访问权限。'
+    case 404:
+      return '供应商的模型列表接口不存在，请检查 API 基础地址，或手动填写模型 ID。'
+    case 429:
+      return '供应商已达到请求或额度限制，请稍后重试，或手动填写模型 ID。'
+    default:
+      return catalogError
+  }
+}
+
+async function fetchModelCatalog(url: URL, provider: string, anthropic: boolean, key: string): Promise<
+  { models: { id: string; label?: string }[] } | { error: string }
+> {
+  const headers = new Headers({ Accept: 'application/json' })
+  if (anthropic) {
+    headers.set('anthropic-version', '2023-06-01')
+    if (key) headers.set('x-api-key', key)
+    url.searchParams.set('limit', '100')
+  } else if (key) {
+    headers.set('Authorization', 'Bearer ' + key)
+  }
+  const signal = AbortSignal.timeout(10_000)
+  const models = new Map<string, { id: string; label?: string }>()
+  const cursors = new Set<string>()
+  const maxPages = anthropic ? 3 : 1
+  for (let pageNumber = 0; pageNumber < maxPages && models.size < catalogLimit; pageNumber++) {
+    const response = await fetch(url, { headers, signal, redirect: 'error' }).catch(() => undefined)
+    if (!response) {
+      return { error: signal.aborted ? catalogTimeout : '无法连接供应商，请检查网络和 API 基础地址。' }
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      return { error: catalogResponseError(response.status) }
+    }
+    const page = await readModelPage(response).catch(() => undefined)
+    if (!page) return { error: signal.aborted ? catalogTimeout : catalogError }
+    for (const item of page.data) {
+      const model = catalogModelSchema.safeParse(item).data
+      if (!model || models.has(model.id) || !modelSchema.safeParse(provider + '/' + model.id).success) continue
+      const name = model.display_name ?? model.name
+      const label = typeof name === 'string' ? name.trim().slice(0, 128) : ''
+      models.set(model.id, { id: model.id, label: label || undefined })
+      if (models.size >= catalogLimit) break
+    }
+    if (!anthropic || !page.has_more || !page.last_id || cursors.has(page.last_id)) break
+    cursors.add(page.last_id)
+    url.searchParams.set('after_id', page.last_id)
+  }
+  return { models: [...models.values()] }
+}
+
 function modelConfig(settings: ModelSettings, apiKey: string) {
-  if (settings.api === 'anthropic-messages') {
+  if (settings.api === 'anthropic-messages' || (settings.reasoningEffort && isAnthropicMessages(settings))) {
     return createAnthropic({
       apiKey: apiKey || undefined,
       baseURL: settings.baseUrl,
@@ -156,8 +265,15 @@ function modelConfig(settings: ModelSettings, apiKey: string) {
 }
 
 function runtimeOptions(settings: ModelSettings): AssistantRuntimeOptions {
+  const effort = settings.reasoningEffort
+  const providerOptions = effort && supportsAssistantReasoning(settings)
+    ? isAnthropicMessages(settings)
+      ? { anthropic: { effort, thinking: { type: 'adaptive' as const } } }
+      : { openai: { reasoningEffort: effort } }
+    : undefined
   return {
     maxSteps: settings.maxSteps,
+    providerOptions,
     modelSettings: {
       temperature: settings.temperature,
       maxOutputTokens: settings.maxOutputTokens,
@@ -195,17 +311,25 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
   }
   const config = () => ({ ...settings, configured: canUseModel() })
   const assistant = createAssistant(testModel ?? (() => {
-    if (!canUseModel()) throw new Error('请先在助手页面配置模型和认证。')
+    if (!canUseModel()) throw new Error('请先在「设置 → AI 供应商」中配置模型和 API 密钥。')
     return modelConfig(settings, apiKey)
   }), () => runtimeOptions(settings))
 
   async function validateModel(candidate: ModelSettings, key: string) {
     if (!canUseModel(candidate, key)) throw new Error('请提供有效的模型、API 地址和 API 密钥。')
     if (testModel) return
+    const options = runtimeOptions(candidate)
     await createAssistant(modelConfig(candidate, key)).generate('Reply with OK.', {
       maxSteps: 1,
+      activeTools: [],
       toolChoice: 'none',
-      modelSettings: { maxOutputTokens: 1 },
+      providerOptions: options.providerOptions,
+      modelSettings: {
+        ...options.modelSettings,
+        maxOutputTokens: Math.min(candidate.maxOutputTokens ?? 128, 128),
+        maxRetries: 0,
+        timeout: { totalMs: Math.min(candidate.timeoutMs ?? 30_000, 30_000) },
+      },
     })
   }
 
@@ -241,11 +365,41 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
     }
     const { method, path } = context.req
     if ((path === '/api/assistant' && (method === 'GET' || method === 'POST')) ||
+        (path === '/api/assistant/test' && method === 'POST') ||
+        (path === '/api/assistant/models' && method === 'POST') ||
         (path === '/api/chat' && method === 'POST')) return next()
     return context.json({ error: '助手服务没有此接口。' }, 404)
   })
   app.get('/api/assistant', (context) => context.json(config()))
-  app.post('/api/assistant', bodyLimit({ maxSize: 16_384 }), async (context) => {
+  app.post('/api/assistant/models', bodyLimit({ maxSize: 16_384 }), async (context) => {
+    const input = modelCatalogSchema.safeParse(await context.req.json().catch(() => null)).data
+    if (!input) return context.json({ error: '请检查供应商、API 地址和 API 密钥。' }, 400)
+    const baseUrl = input.baseUrl?.replace(/\/+$/, '')
+    const official = baseUrl ? undefined : catalogDefaults.get(input.provider)
+    const endpoint = input.baseUrl ?? official?.baseUrl
+    if (!endpoint) return context.json({ error: '请填写供应商的 API 地址，或手动填写模型 ID。' }, 400)
+    const url = new URL(endpoint)
+    if (url.username || url.password) {
+      return context.json({ error: '请在 API 密钥字段填写凭据。' }, 400)
+    }
+    url.pathname = url.pathname.replace(/\/+$/, '') + '/models'
+    url.hash = ''
+    const anthropic = baseUrl ? input.api === 'anthropic-messages' : input.provider === 'anthropic'
+    const sameEndpoint = settings.profileId === input.profileId && settings.provider === input.provider &&
+      settings.baseUrl === baseUrl && isAnthropicMessages(settings) === anthropic
+    const activeKey = sameEndpoint ? apiKey : ''
+    const envKey = official ? process.env[official.envKey] : undefined
+    const key = input.apiKey ?? (activeKey || envKey || '')
+    if (official && !key) return context.json({ error: '请填写供应商的 API 密钥。' }, 400)
+    try {
+      const catalog = await fetchModelCatalog(url, input.provider, anthropic, key)
+      if ('error' in catalog) return context.json(catalog, 502)
+      return context.json(catalog)
+    } catch {
+      return context.json({ error: catalogError }, 502)
+    }
+  })
+  app.on('POST', ['/api/assistant', '/api/assistant/test'], bodyLimit({ maxSize: 16_384 }), async (context) => {
     const input = settingsSchema.safeParse(await context.req.json().catch(() => null))
     if (!input.success) return context.json({ error: '请提供有效的供应商、模型、API 地址和 API 密钥。' }, 400)
     let candidate: ModelSettings
@@ -257,20 +411,24 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
     if (!candidate.baseUrl && !credentialNames(candidate.model)) {
       return context.json({ error: '自定义供应商必须填写 API 地址。' }, 400)
     }
+    if (candidate.reasoningEffort && !supportsAssistantReasoning(candidate)) {
+      return context.json({ error: '当前模型和 API 协议不支持设置推理强度。' }, 400)
+    }
     const sameProfile = settings.profileId === candidate.profileId
     const sameEndpoint = sameProfile && settings.provider === candidate.provider && settings.baseUrl === candidate.baseUrl
     const nextApiKey = input.data.apiKey ?? (sameEndpoint ? apiKey : '')
     try {
       await validateModel(candidate, nextApiKey)
     } catch (_error) {
-      return context.json({ error: '模型验证失败，请检查模型名称、API 密钥和网络。' }, 400)
+      return context.json({ error: '模型验证失败，请检查模型名称、API 密钥、网络和高级参数。' }, 400)
     }
+    if (context.req.path === '/api/assistant/test') return context.json({ ok: true })
     settings = candidate
     apiKey = nextApiKey
     return context.json(config())
   })
   app.use('/api/chat', bodyLimit({ maxSize: 2_097_152 }), async (context, next) => {
-    if (!canUseModel()) return context.json({ error: '请先在助手页面配置模型和认证。' }, 409)
+    if (!canUseModel()) return context.json({ error: '请先在「设置 → AI 供应商」中配置模型和 API 密钥。' }, 409)
     const input = chatRequestSchema.safeParse(await context.req.raw.clone().json().catch(() => null))
     if (!input.success) return context.json({ error: '对话消息无效或超出长度限制。' }, 400)
     return next()
