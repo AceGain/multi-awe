@@ -38,7 +38,6 @@ tests/                客户端共享模型测试
 ```sh
 pnpm install
 pnpm dev
-pnpm desktop:dev
 pnpm typecheck
 pnpm build
 pnpm desktop:build
@@ -47,7 +46,7 @@ pnpm test:windows
 pnpm test:windows:live
 ```
 
-`pnpm dev` 启动浏览器预览，`pnpm desktop:dev` 启动 Tauri 桌面开发窗口。`pnpm build` 构建助手服务和前端并检查共享包，`pnpm desktop:build` 构建桌面安装包。
+`pnpm dev` 启动 Tauri 桌面开发窗口，Tauri 会自动启动 Vite。在开发窗口中按 `F12` 打开 WebView2 开发者工具。`pnpm build` 构建助手服务和前端并检查共享包，`pnpm desktop:build` 构建桌面安装包。
 
 ChatGPT 源实例通过 Windows 应用入口启动。独立实例优先使用安装包注册的 Windows 执行别名，并传入独立资料目录和代理设置。执行别名不可用时使用兼容启动路径，直接启动的进程可能无法使用 ChatGPT 内置更新。定位已有窗口无需重新启动实例。普通权限的管理器操作高权限 ChatGPT 时，Windows 可能需要再次授权。
 

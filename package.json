@@ -9,9 +9,8 @@
     "test:windows": "cargo test -p multi-awe-engine --test windows -- --test-threads=1",
     "test:engine": "cargo test -p multi-awe-engine",
     "test:windows:live": "cargo test -p multi-awe-engine --test live -- --ignored --test-threads=1",
-    "desktop:dev": "pnpm --filter @multi-awe/desktop tauri dev",
     "desktop:build": "pnpm --filter @multi-awe/desktop tauri build",
-    "dev": "pnpm --filter @multi-awe/client dev",
+    "dev": "pnpm --filter @multi-awe/desktop dev",
     "test": "node --experimental-strip-types --test tests/shared.test.mjs",
     "types:generate": "cargo test -p multi-awe-engine --lib models::bindings::export_types"
   }
