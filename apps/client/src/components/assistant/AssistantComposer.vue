@@ -72,54 +72,57 @@ function keydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <form @submit.prevent="emit('send')">
+  <form class="@container/composer min-w-0" @submit.prevent="emit('send')">
     <input ref="picker" type="file" hidden multiple :accept="attachmentAccept" @change="pickFiles">
-    <InputGroup>
-      <InputGroupAddon v-if="assistant.attachments.length" align="block-start" class="flex-wrap">
+    <InputGroup class="rounded-[0.5rem] bg-card shadow-md/8 dark:bg-card">
+      <InputGroupAddon v-if="assistant.attachments.length" align="block-start" class="max-h-24 flex-wrap overflow-y-auto px-3">
         <AssistantAttachmentChip
           v-for="file in assistant.attachments" :key="file.id" :file="file" removable :disabled="locked"
           @remove="assistant.removeAttachment(file.id)"
         />
       </InputGroupAddon>
       <InputGroupTextarea
-        v-model="assistant.draft" aria-label="发给助手的指令" class="max-h-40 min-h-14 resize-none"
+        v-model="assistant.draft" rows="1" aria-label="发给助手的指令" class="max-h-40 min-h-11 px-3.5 pt-3 pb-1"
         :placeholder="assistant.hasPendingAction ? '请先完成对话中的操作' : '发给助手的指令'"
         :disabled="!assistant.model?.configured" @keydown="keydown"
       />
-      <InputGroupAddon align="block-end" class="flex-wrap gap-x-1 gap-y-2">
-        <InputGroupButton type="button" :disabled="locked" aria-label="添加附件" @click="picker?.click()">
-          <LoaderCircleIcon v-if="assistant.uploading" class="animate-spin" /><PlusIcon v-else /> 附件
-        </InputGroupButton>
-        <NativeSelect
-          size="sm" aria-label="权限" :model-value="assistant.permission" :disabled="locked" @click.stop
-          @update:model-value="value => assistant.selectPermission(value as PermissionMode)"
-        >
-          <NativeSelectOption v-for="item in permissions" :key="item.id" :value="item.id">{{ item.label }}</NativeSelectOption>
-        </NativeSelect>
-        <div class="ml-auto flex min-w-0 items-center gap-1">
-          <InputGroupButton
-            type="button" size="sm" class="min-w-0 shrink" :title="assistant.activeModelId" :disabled="locked"
-            aria-label="切换模型" aria-haspopup="dialog" :aria-expanded="modelOpen" @click="openModels"
-          >
-            <span class="max-w-40 truncate">{{ assistant.activeModelId || '模型' }}</span><ChevronDownIcon />
+      <InputGroupAddon align="block-end" class="flex-wrap gap-1 px-2 pt-0 pb-2">
+        <div class="flex items-center gap-0.5">
+          <InputGroupButton type="button" class="h-8 gap-1 rounded-[0.25rem]" :disabled="locked" aria-label="添加附件" title="添加附件" @click="picker?.click()">
+            <LoaderCircleIcon v-if="assistant.uploading" class="animate-spin" /><PlusIcon v-else />
+            <span class="hidden @min-[28rem]/composer:inline">附件</span>
           </InputGroupButton>
           <NativeSelect
-            size="sm" aria-label="思考强度" :model-value="assistant.activeEffort"
+            size="sm" class="composer-select" aria-label="权限" :model-value="assistant.permission" :disabled="locked" @click.stop
+            @update:model-value="value => assistant.selectPermission(value as PermissionMode)"
+          >
+            <NativeSelectOption v-for="item in permissions" :key="item.id" :value="item.id">{{ item.label }}</NativeSelectOption>
+          </NativeSelect>
+        </div>
+        <div class="ml-auto flex min-w-0 max-w-full items-center gap-0.5">
+          <InputGroupButton
+            type="button" class="h-8 min-w-0 shrink gap-1 rounded-[0.25rem] text-[0.8125rem]" :title="assistant.activeModelId" :disabled="locked"
+            aria-label="切换模型" aria-haspopup="dialog" :aria-expanded="modelOpen" @click="openModels"
+          >
+            <span class="max-w-[clamp(4rem,23cqi,12rem)] truncate">{{ assistant.activeModelId || '模型' }}</span><ChevronDownIcon />
+          </InputGroupButton>
+          <NativeSelect
+            size="sm" class="composer-select shrink-0" aria-label="思考强度" :model-value="assistant.activeEffort"
             :disabled="locked || !assistant.reasoningSupported" :title="assistant.reasoningSupported ? '思考强度' : '当前模型未提供思考强度设置'"
             @click.stop @update:model-value="value => assistant.selectEffort(value as Effort)"
           >
             <NativeSelectOption v-for="item in effortOptions" :key="item.id" :value="item.id">思考 · {{ item.label }}</NativeSelectOption>
           </NativeSelect>
-          <InputGroupButton v-if="assistant.canStop" type="button" variant="outline" size="icon-sm" :aria-label="assistant.generating ? '停止生成' : '停止本机操作'" @click="assistant.stop()">
+          <InputGroupButton v-if="assistant.canStop" type="button" variant="outline" size="icon-sm" class="ml-1 rounded-[0.25rem]" :aria-label="assistant.generating ? '停止生成' : '停止本机操作'" @click="assistant.stop()">
             <SquareIcon />
           </InputGroupButton>
-          <InputGroupButton v-else type="submit" variant="default" size="icon-sm" aria-label="发送" :disabled="!assistant.canSend">
+          <InputGroupButton v-else type="submit" variant="default" size="icon-sm" class="ml-1 rounded-[0.25rem] disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" aria-label="发送" :disabled="!assistant.canSend">
             <ArrowUpIcon />
           </InputGroupButton>
         </div>
       </InputGroupAddon>
     </InputGroup>
-    <p v-if="assistant.uploadError || assistant.storageError" role="alert" class="mt-2 text-sm text-destructive">
+    <p v-if="assistant.uploadError || assistant.storageError" role="alert" class="mt-1 max-h-16 overflow-auto rounded-[0.25rem] bg-background px-2 py-1 text-sm text-destructive">
       {{ assistant.uploadError || assistant.storageError }}
     </p>
   </form>
@@ -141,3 +144,30 @@ function keydown(event: KeyboardEvent) {
     </CommandList>
   </CommandDialog>
 </template>
+
+<style scoped>
+.composer-select :deep(select) {
+  cursor: pointer;
+  border-color: transparent;
+  border-radius: 0.25rem;
+  background: transparent;
+  padding-inline: 0.375rem 1.25rem;
+  font-size: 0.8125rem;
+  box-shadow: none;
+}
+
+.composer-select :deep(select:hover:enabled) {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.composer-select :deep(select:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.composer-select :deep([data-slot=native-select-icon]) {
+  width: 0.875rem;
+  right: 0.25rem;
+}
+</style>

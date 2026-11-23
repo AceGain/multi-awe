@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useElementSize } from '@vueuse/core'
 import { ArrowDownIcon, LoaderCircleIcon, MessageCircleIcon, PlusIcon, Settings2Icon } from '@lucide/vue'
 import AssistantAttachmentChip from '@/components/assistant/AssistantAttachmentChip.vue'
 import AssistantComposer from '@/components/assistant/AssistantComposer.vue'
@@ -19,6 +20,8 @@ import { useManagerStore } from '@/stores/manager'
 const assistant = useAssistantStore()
 const manager = useManagerStore()
 const scroll = ref<HTMLElement>()
+const composer = ref<HTMLElement>()
+const { height: composerHeight } = useElementSize(composer, { width: 0, height: 0 }, { box: 'border-box' })
 const atEnd = ref(true)
 const newChatOpen = ref(false)
 const hasContent = computed(() => !!(assistant.messages.length || assistant.localIds.length || assistant.draft || assistant.attachments.length))
@@ -55,7 +58,7 @@ function continueModelChange() {
   assistant.modelChange = undefined
 }
 
-watch(() => [assistant.messages.length, assistant.messages.at(-1)?.parts.map(part => part.type === 'text' ? part.text.length : part.type).join(','), ...Object.values(assistant.cards)], () => {
+watch(() => [composerHeight.value, assistant.messages.length, assistant.messages.at(-1)?.parts.map(part => part.type === 'text' ? part.text.length : part.type).join(','), ...Object.values(assistant.cards)], () => {
   if (atEnd.value) scrollToLatest()
 }, { flush: 'post' })
 onMounted(() => {
@@ -65,122 +68,126 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="flex min-h-0 flex-1 flex-col" aria-label="MultiAWE 助手对话">
-    <div v-if="desktop" class="flex shrink-0 justify-end gap-1 border-b px-3 py-1.5">
-      <Button as-child variant="ghost" size="sm">
-        <RouterLink :to="{ name: 'assistant-settings' }">
-          <Settings2Icon data-icon="inline-start" /> AI 供应商
+  <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="MultiAWE 助手对话">
+    <Teleport v-if="desktop" to="#page-actions">
+      <Button as-child variant="ghost" size="sm" class="workspace-action">
+        <RouterLink :to="{ name: 'assistant-settings' }" aria-label="AI 供应商" title="AI 供应商">
+          <Settings2Icon data-icon="inline-start" /> <span class="action-label">AI 供应商</span>
         </RouterLink>
       </Button>
       <Button
-        variant="ghost" size="sm" :disabled="assistant.busy || !hasContent"
+        variant="ghost" size="sm" class="workspace-action" aria-label="新对话" title="新对话" :disabled="assistant.busy || !hasContent"
         @click="openNewChat"
       >
-        <PlusIcon data-icon="inline-start" /> 新对话
+        <PlusIcon data-icon="inline-start" /> <span class="action-label">新对话</span>
       </Button>
-    </div>
+    </Teleport>
 
-    <div ref="scroll" class="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]" @scroll.passive="updateScroll">
-      <div class="mx-auto flex min-h-full max-w-3xl flex-col gap-4 px-4 py-5 sm:px-6">
-        <Alert v-if="canRecover" variant="destructive">
-          <AlertTitle>配置读取失败</AlertTitle>
-          <AlertDescription class="flex flex-col gap-2">
-            <p class="break-words">{{ manager.error }}</p>
-            <div class="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" size="sm" :disabled="assistant.busy || manager.loading" @click="assistant.localAction('refresh')">重新读取</Button>
-              <Button
-                v-if="manager.backupAvailable" type="button" variant="outline" size="sm"
-                :disabled="assistant.busy || manager.loading" @click="assistant.localAction('restoreConfig')"
-              >从备份恢复</Button>
-            </div>
-          </AlertDescription>
-        </Alert>
+    <div ref="scroll" class="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
+      :style="{ scrollPaddingBottom: (composerHeight + 12) + 'px' }" @scroll.passive="updateScroll"
+    >
+      <div class="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 sm:px-5">
+        <div class="flex min-w-0 flex-1 flex-col gap-4 pt-5 pb-6 sm:pt-8">
+          <Alert v-if="canRecover" variant="destructive">
+            <AlertTitle>配置读取失败</AlertTitle>
+            <AlertDescription class="flex flex-col gap-2">
+              <p class="break-words">{{ manager.error }}</p>
+              <div class="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm" :disabled="assistant.busy || manager.loading" @click="assistant.localAction('refresh')">重新读取</Button>
+                <Button
+                  v-if="manager.backupAvailable" type="button" variant="outline" size="sm"
+                  :disabled="assistant.busy || manager.loading" @click="assistant.localAction('restoreConfig')"
+                >从备份恢复</Button>
+              </div>
+            </AlertDescription>
+          </Alert>
 
-        <Empty v-if="!desktop" class="m-auto">
-          <EmptyHeader>
-            <EmptyMedia variant="icon"><MessageCircleIcon /></EmptyMedia>
-            <EmptyTitle>请在桌面应用中打开助手</EmptyTitle>
-            <EmptyDescription>助手使用本机实例、设置和托盘会话。</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-        <p v-else-if="assistant.connecting" class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-          <LoaderCircleIcon class="size-4 animate-spin" aria-hidden="true" /> 正在连接助手服务…
-        </p>
-        <Alert v-else-if="assistant.connectionError" variant="destructive">
-          <AlertTitle>无法连接助手服务</AlertTitle>
-          <AlertDescription class="flex flex-col items-start gap-2">
-            <p class="break-words">{{ assistant.connectionError }}</p>
-            <Button variant="outline" size="sm" @click="assistant.connect(true)">重新连接</Button>
-          </AlertDescription>
-        </Alert>
-        <Empty v-else-if="assistant.model && !assistant.model.configured" class="m-auto">
-          <EmptyHeader>
-            <EmptyMedia variant="icon"><Settings2Icon /></EmptyMedia>
-            <EmptyTitle>尚未配置 AI 供应商</EmptyTitle>
-            <EmptyDescription>配置供应商、模型和 API 密钥后，即可开始对话。</EmptyDescription>
-          </EmptyHeader>
-          <Button as-child size="sm">
-            <RouterLink :to="{ name: 'assistant-settings' }">配置 AI 供应商</RouterLink>
-          </Button>
-        </Empty>
-        <Empty v-else-if="assistant.model?.configured && !assistant.messages.length && !assistant.localIds.length && !canRecover" class="m-auto">
-          <EmptyHeader>
-            <EmptyMedia variant="icon"><MessageCircleIcon /></EmptyMedia>
-            <EmptyTitle>你想让助手做什么？</EmptyTitle>
-            <EmptyDescription>可以从「查看运行中的实例」或「导出 B 的登录状态」开始。</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+          <Empty v-if="!desktop" class="m-auto">
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><MessageCircleIcon /></EmptyMedia>
+              <EmptyTitle>请在桌面应用中打开助手</EmptyTitle>
+              <EmptyDescription>助手使用本机实例、设置和托盘会话。</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+          <p v-else-if="assistant.connecting" class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+            <LoaderCircleIcon class="size-4 animate-spin" aria-hidden="true" /> 正在连接助手服务…
+          </p>
+          <Alert v-else-if="assistant.connectionError" variant="destructive">
+            <AlertTitle>无法连接助手服务</AlertTitle>
+            <AlertDescription class="flex flex-col items-start gap-2">
+              <p class="break-words">{{ assistant.connectionError }}</p>
+              <Button variant="outline" size="sm" @click="assistant.connect(true)">重新连接</Button>
+            </AlertDescription>
+          </Alert>
+          <Empty v-else-if="assistant.model && !assistant.model.configured" class="m-auto">
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><Settings2Icon /></EmptyMedia>
+              <EmptyTitle>尚未配置 AI 供应商</EmptyTitle>
+              <EmptyDescription>配置供应商、模型和 API 密钥后，即可开始对话。</EmptyDescription>
+            </EmptyHeader>
+            <Button as-child size="sm">
+              <RouterLink :to="{ name: 'assistant-settings' }">配置 AI 供应商</RouterLink>
+            </Button>
+          </Empty>
+          <Empty v-else-if="assistant.model?.configured && !assistant.messages.length && !assistant.localIds.length && !canRecover" class="m-auto">
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><MessageCircleIcon /></EmptyMedia>
+              <EmptyTitle>你想让助手做什么？</EmptyTitle>
+              <EmptyDescription>可以从「查看运行中的实例」或「导出 B 的登录状态」开始。</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
 
-        <div v-if="assistant.messages.length" class="flex flex-col gap-5" role="log" aria-label="聊天记录" :aria-busy="assistant.generating">
-          <article
-            v-for="message in assistant.messages" :key="message.id"
-            class="flex min-w-0 flex-col gap-2"
-            :class="message.role === 'user' ? 'max-w-[85%] self-end rounded-xl bg-muted px-3 py-2' : 'self-stretch'"
-          >
-            <span class="sr-only">{{ message.role === 'user' ? '你' : '助手' }}</span>
-            <template v-for="(part, index) in message.parts" :key="`${message.id}-${index}`">
-              <p v-if="part.type === 'text'" class="break-words whitespace-pre-wrap text-sm leading-relaxed">{{ part.text }}</p>
-              <AssistantAttachmentChip v-else-if="part.type === 'attachment'" :file="part.file" />
-              <template v-else-if="part.type === 'tool'">
-                <AssistantActionCard
-                  v-if="assistant.cards[part.toolCallId]"
-                  v-bind="assistant.cards[part.toolCallId]"
-                  @submit="assistant.submit(part.toolCallId, $event)" @cancel="assistant.cancel(part.toolCallId)"
-                />
-                <p v-else-if="assistant.generating" class="text-sm text-muted-foreground" role="status">
-                  正在准备操作…
-                </p>
+          <div v-if="assistant.messages.length" class="flex flex-col gap-6 select-text sm:gap-8" role="log" aria-label="聊天记录" :aria-busy="assistant.generating">
+            <article
+              v-for="message in assistant.messages" :key="message.id"
+              class="flex min-w-0 flex-col gap-2"
+              :class="message.role === 'user' ? 'max-w-[85%] self-end rounded-[0.5rem] bg-muted px-3.5 py-2' : 'self-stretch'"
+            >
+              <span class="sr-only">{{ message.role === 'user' ? '你' : '助手' }}</span>
+              <template v-for="(part, index) in message.parts" :key="`${message.id}-${index}`">
+                <p v-if="part.type === 'text'" class="break-words whitespace-pre-wrap text-sm leading-relaxed">{{ part.text }}</p>
+                <AssistantAttachmentChip v-else-if="part.type === 'attachment'" :file="part.file" />
+                <template v-else-if="part.type === 'tool'">
+                  <AssistantActionCard
+                    v-if="assistant.cards[part.toolCallId]"
+                    v-bind="assistant.cards[part.toolCallId]"
+                    @submit="assistant.submit(part.toolCallId, $event)" @cancel="assistant.cancel(part.toolCallId)"
+                  />
+                  <p v-else-if="assistant.generating" class="text-sm text-muted-foreground" role="status">
+                    正在准备操作…
+                  </p>
+                </template>
               </template>
-            </template>
-          </article>
+            </article>
+          </div>
+
+          <div v-if="assistant.localIds.length" class="flex flex-col gap-3">
+            <AssistantActionCard
+              v-for="id in assistant.localIds" :key="id" v-bind="assistant.cards[id] ?? {}"
+              @submit="assistant.submit(id, $event)" @cancel="assistant.cancel(id)"
+            />
+          </div>
+
+          <Alert v-if="assistant.error" variant="destructive">
+            <AlertTitle>助手未能完成回复</AlertTitle>
+            <AlertDescription class="flex flex-col items-start gap-2">
+              <p class="break-words">{{ assistant.error.message }}</p>
+              <div v-if="assistant.pending" class="flex gap-2">
+                <Button variant="outline" size="sm" :disabled="assistant.busy || assistant.connecting" @click="assistant.retry()">重试回复</Button>
+                <Button v-if="assistant.pending.input.type === 'message'" variant="ghost" size="sm" :disabled="assistant.busy" @click="assistant.editFailedMessage()">返回编辑</Button>
+              </div>
+            </AlertDescription>
+          </Alert>
         </div>
 
-        <div v-if="assistant.localIds.length" class="flex flex-col gap-3">
-          <AssistantActionCard
-            v-for="id in assistant.localIds" :key="id" v-bind="assistant.cards[id] ?? {}"
-            @submit="assistant.submit(id, $event)" @cancel="assistant.cancel(id)"
-          />
+        <div v-if="desktop" ref="composer" class="pointer-events-none sticky bottom-0 shrink-0 bg-linear-to-b from-transparent to-background to-85% pb-3 sm:pb-4">
+          <Button
+            v-if="!atEnd" type="button" variant="outline" size="icon-sm"
+            class="pointer-events-auto absolute bottom-full left-1/2 mb-2 -translate-x-1/2 rounded-full bg-background shadow-sm dark:bg-background"
+            aria-label="跳到最新消息" title="跳到最新消息" @click="scrollToLatest()"
+          ><ArrowDownIcon /></Button>
+          <div class="pointer-events-auto"><AssistantComposer @send="send" /></div>
         </div>
-
-        <Alert v-if="assistant.error" variant="destructive">
-          <AlertTitle>助手未能完成回复</AlertTitle>
-          <AlertDescription class="flex flex-col items-start gap-2">
-            <p class="break-words">{{ assistant.error.message }}</p>
-            <div v-if="assistant.pending" class="flex gap-2">
-              <Button variant="outline" size="sm" :disabled="assistant.busy || assistant.connecting" @click="assistant.retry()">重试回复</Button>
-              <Button v-if="assistant.pending.input.type === 'message'" variant="ghost" size="sm" :disabled="assistant.busy" @click="assistant.editFailedMessage()">返回编辑</Button>
-            </div>
-          </AlertDescription>
-        </Alert>
-      </div>
-    </div>
-
-    <div v-if="desktop" class="shrink-0 border-t bg-background px-4 py-3 sm:px-6">
-      <div class="mx-auto max-w-3xl">
-        <div v-if="!atEnd" class="mb-2 flex justify-center">
-          <Button variant="outline" size="sm" @click="scrollToLatest()"><ArrowDownIcon data-icon="inline-start" /> 跳到最新消息</Button>
-        </div>
-        <AssistantComposer @send="send" />
       </div>
     </div>
 
