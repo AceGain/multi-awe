@@ -1,6 +1,6 @@
 {
   "name": "multi-awe",
-  "version": "1.3.0",
+  "version": "1.4.1",
   "private": true,
   "packageManager": "pnpm@12.16.1",
   "scripts": {
@@ -11,7 +11,7 @@
     "test:windows:live": "cargo test -p multi-awe-engine --test live -- --ignored --test-threads=1",
     "desktop:build": "pnpm --filter @multi-awe/desktop tauri build",
     "dev": "pnpm --filter @multi-awe/desktop dev",
-    "test": "node --experimental-strip-types --test tests/shared.test.mjs",
+    "test": "node --experimental-strip-types --test tests/shared.test.mjs && pnpm --filter @multi-awe/client test && pnpm --filter @multi-awe/agent test",
     "types:generate": "cargo test -p multi-awe-engine --lib models::bindings::export_types"
   }
 }

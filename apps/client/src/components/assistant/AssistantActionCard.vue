@@ -35,8 +35,11 @@ const statuses = {
         </Badge>
       </CardTitle>
     </CardHeader>
-    <CardContent v-if="plan.details">
-      <details>
+    <CardContent v-if="plan.details || plan.output.approval?.approved" class="flex flex-col gap-2">
+      <p v-if="plan.output.approval?.approved" class="break-words text-sm text-muted-foreground">
+        AI 已批准 · {{ plan.output.approval.reason }}
+      </p>
+      <details v-if="plan.details">
         <summary class="cursor-pointer text-sm text-muted-foreground">查看详细结果</summary>
         <p class="mt-2 max-h-60 overflow-y-auto break-words whitespace-pre-wrap text-sm">{{ plan.details }}</p>
       </details>

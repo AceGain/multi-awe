@@ -24,7 +24,7 @@ const valuesSchema = z.object({
   folder: z.enum(['profile', 'logs', 'data']).optional().describe('实例目录、日志目录或管理器数据目录'),
 })
 
-const multiAwe = createTool({
+const desktopToolDefinition = {
   id: 'multiAwe',
   description: '在 MultiAWE 桌面客户端查询和操作 ChatGPT 实例、日志、运行状态、迁移包和设置。客户端负责操作卡和本机执行。',
   inputSchema: z.object({
@@ -32,6 +32,25 @@ const multiAwe = createTool({
     target: z.string().optional().describe('用户提供的实例名称，或本机工具查得的实例 ID'),
     values: valuesSchema.optional().describe('仅填写用户已经给出的操作参数'),
   }),
+}
+
+export const desktopResultSchema = z.object({
+  status: z.enum(['ok', 'pending', 'error', 'cancelled']),
+  message: z.string().max(32_000),
+  data: z.unknown().optional(),
+  approval: z.object({ approved: z.boolean(), reason: z.string().max(2000) }).optional(),
+})
+
+const multiAwe = createTool(desktopToolDefinition)
+const desktopOperation = createTool({
+  ...desktopToolDefinition,
+  resumeSchema: desktopResultSchema,
+  execute: async (input, context) => {
+    const run = context?.agent
+    if (run?.resumeData) return desktopResultSchema.parse(run.resumeData)
+    if (!run?.suspend) throw new Error('桌面操作需要活动会话。')
+    return await run.suspend(input)
+  },
 })
 
 export type AssistantRuntimeOptions = {
@@ -57,6 +76,7 @@ export type AssistantRuntimeOptions = {
 export function createAssistant(
   model: NonNullable<ConstructorParameters<typeof Agent>[0]['model']>,
   runtime?: () => AssistantRuntimeOptions,
+  nativeSession?: { stepComplete: () => boolean },
 ) {
   return new Agent({
     id: 'multi-awe-assistant',
@@ -64,11 +84,17 @@ export function createAssistant(
     model,
     instructions: `你是 MultiAWE 桌面助手。使用用户的语言简洁回答。处理 MultiAWE 任务时遵守 multi-awe 技能。需要本机数据或动作时，一次调用一个 multiAwe 工具并等待结果。缺失参数由本机操作卡收集。取消之后等待用户的新指令。请勿要求用户把密码或 API 密钥发成聊天消息。`,
     skills: [multiAweSkill],
-    tools: { multiAwe },
+    tools: { multiAwe: nativeSession ? desktopOperation : multiAwe },
     defaultOptions: runtime
       ? () => {
         const options = runtime()
-        return { maxSteps: options.maxSteps, modelSettings: options.modelSettings, providerOptions: options.providerOptions }
+        const maxSteps = options.maxSteps
+        return {
+          maxSteps,
+          stopWhen: nativeSession?.stepComplete,
+          modelSettings: options.modelSettings,
+          providerOptions: options.providerOptions,
+        }
       }
       : undefined,
   })

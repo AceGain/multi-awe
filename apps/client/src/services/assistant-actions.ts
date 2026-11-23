@@ -28,6 +28,18 @@ export type AssistantToolOutput = {
   status: 'ok' | 'pending' | 'error' | 'cancelled'
   message: string
   data?: unknown
+  approval?: { approved: boolean; reason: string }
+}
+
+export type AssistantApprovalRequest = {
+  action: AssistantAction
+  targetId?: string
+  parameters: Record<string, string | boolean | number>
+}
+
+export type AssistantApprovalPolicy = {
+  mode: 'manual' | 'auto' | 'full'
+  review: (request: AssistantApprovalRequest) => Promise<{ approved: boolean; reason: string }>
 }
 
 type Result = { kind: 'result'; output: AssistantToolOutput; details?: string }
@@ -40,6 +52,8 @@ type Form = {
   values: Values
   action: AssistantAction
   targetId?: string
+  targetResolution?: 'matched-request' | 'selected-by-user'
+  ready?: boolean
   details?: string
   data?: {
     input?: AssistantToolInput
@@ -196,6 +210,7 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
       fields: fields.filter(({ name }) => ['name', 'note'].includes(name)),
       values: { name: prefill?.name ?? profile.name, note: prefill?.note ?? profile.note },
       targetId: profile.id,
+      ready: prefill?.name !== undefined || prefill?.note !== undefined,
       data: { configRevision: config.revision, input },
       submitLabel: '保存',
     })
@@ -203,6 +218,9 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
   return form(input.action, profile ? `编辑 ${profile.name}` : input.action === 'importInstance' ? '导入实例' : '添加实例', {
     description: '新建或导入时，留空资料目录可使用默认位置。',
     targetId: profile?.id,
+    ready: profile
+      ? Object.keys(prefill ?? {}).some(name => ['name', 'note', 'color', 'proxyMode', 'proxyAddress'].includes(name))
+      : !!prefill?.name?.trim() && (source !== 'imported' || !!prefill.root?.trim()),
     data: { configRevision: config.revision, input },
     values: {
       source,
@@ -224,6 +242,7 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
 function settingsForm(input: AssistantToolInput, config: Config): Form {
   const settings = config.settings
   return form(input.action, '修改全局设置', {
+    ready: Object.keys(input.values ?? {}).some(name => ['theme', 'closeBehavior', 'defaultRoot', 'proxyMode', 'proxyAddress'].includes(name)),
     fields: [
       options('theme', '界面主题', themes),
       options('closeBehavior', '关闭窗口时', closeBehaviors),
@@ -396,6 +415,7 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
       const proposed = prefill?.ids
       const order = proposed?.length === ids.length && new Set(proposed).size === ids.length && proposed.every(id => ids.includes(id)) ? proposed : ids
       return form(action, '调整实例顺序', {
+        ready: order === proposed,
         fields: [{ name: 'ids', label: '实例顺序', kind: 'order', options: instances(config.profiles) }],
         values: { ids: order }, submitLabel: '保存顺序',
       })
@@ -411,7 +431,9 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
         })],
         values: { folder: 'logs' }, submitLabel: '打开',
       })
-      if (folder !== 'profile') return openFolder(folder)
+      if (folder !== 'profile') return form(action, `打开${folders.find(item => item.value === folder)?.label}`, {
+        values: { folder }, submitLabel: '打开目录',
+      })
       break
     }
     case 'checkProxy':
@@ -420,7 +442,7 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
     case 'enableIoSampling':
       return confirmation(action, '启用磁盘和网络采样', '启用采样', 'Windows 可能需要一次管理员授权。')
     case 'retryIoSampling':
-      return ioSampling('retryIoSampling')
+      return confirmation(action, '重试磁盘和网络采样', '重试采样', '重新请求 Windows 采样服务。')
   }
 
   const profile = targetFor(input, config.profiles)
@@ -437,20 +459,23 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
     case 'startInstance':
     case 'focusInstance':
     case 'applyAppearance':
-      return executeLifecycle(action, profile)
+      return form(action, `${lifecycle[action].label} ${profile.name}`, { submitLabel: lifecycle[action].label, targetId: profile.id })
     case 'stopInstance':
     case 'forceStopInstance':
     case 'restartInstance':
       return confirmation(action, `${lifecycle[action].label} ${profile.name}`, lifecycle[action].label,
         '正在进行的 ChatGPT 或 Codex 任务可能中断。', profile.id)
     case 'openFolder':
-      return openFolder('profile', profile.id)
+      return form(action, `打开 ${profile.name} 的资料目录`, {
+        values: { folder: 'profile' }, submitLabel: '打开目录', targetId: profile.id,
+      })
     case 'checkProxy':
-      return prefill?.proxyMode || prefill?.proxyAddress ? proxyForm(input, profile.proxy, profile) : checkProxy(profile.proxy)
+      return proxyForm(input, profile.proxy, profile)
     case 'createShortcut':
       return form(action, `为 ${profile.name} 创建快捷方式`, {
         fields: [{ name: 'name', label: '快捷方式名称', kind: 'text', required: true }],
         values: { name: prefill?.name ?? profile.name },
+        ready: !!prefill?.name?.trim(),
         targetId: profile.id,
         submitLabel: '创建快捷方式',
       })
@@ -481,22 +506,25 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
           value: id, label: project ? `${title} · ${project}` : title,
         })))],
         values: thread ? { threadId: thread.id } : {},
+        ready: !!thread,
         targetId: profile.id, submitLabel: '打开会话',
       })
     }
     case 'newCodexChat':
-      return openCodex(profile, null)
+      return form(action, `在 ${profile.name} 中新建 Codex 会话`, { submitLabel: '新建会话', targetId: profile.id })
     default:
       return result('当前操作需要一个受支持的工具。', undefined, undefined, 'error')
   }
 }
 
-export async function prepareAssistantAction(input: unknown): Promise<AssistantPlan> {
+export async function prepareAssistantAction(input: unknown, policy?: AssistantApprovalPolicy): Promise<AssistantPlan> {
   if (!desktop) return result('请在 MultiAWE 桌面应用中使用本机管理功能。', undefined, undefined, 'error')
   const parsed = v.safeParse(assistantToolInputSchema, input)
   if (!parsed.success) return result('助手收到的操作参数无效。', undefined, undefined, 'error')
   try {
-    return await prepare(parsed.output)
+    const plan = await prepare(parsed.output)
+    if (plan.kind === 'form' && plan.targetId) plan.targetResolution = 'matched-request'
+    return await dispatch(plan, policy)
   } catch (reason) {
     const error = readableError(reason)
     return result('本机操作未完成。', { diagnostic: diagnosticSummary(error) }, error, 'error')
@@ -505,6 +533,7 @@ export async function prepareAssistantAction(input: unknown): Promise<AssistantP
 
 function proxyForm(input: AssistantToolInput, proxy: ProxyConfig, profile?: Profile) {
   return form(input.action, profile ? `检查 ${profile.name} 的代理` : '检查代理连接', {
+    ready: !!profile || !!input.values?.proxyMode || !!input.values?.proxyAddress,
     fields: proxyFields(), values: proxyValues(proxy, input.values), targetId: profile?.id, submitLabel: '开始检查',
   })
 }
@@ -567,22 +596,131 @@ async function saveProfile(plan: Form, values: Values, current?: Profile): Promi
   return result(`${saved} ${profile.name}。`, { instanceId: profile.id })
 }
 
-export async function submitAssistantAction(plan: Form, values: Values): Promise<AssistantPlan> {
+function fieldError(plan: Form, values: Values): string | undefined {
+  for (const field of plan.fields) {
+    if (field.visibleWhen && !field.visibleWhen.values.includes(String(values[field.visibleWhen.name]))) continue
+    const value = values[field.name]
+    if (field.required && (value === undefined || (typeof value === 'string' && !value.trim()))) {
+      return `请填写或选择${field.label}。`
+    }
+    if (field.kind === 'options' && value && !field.options?.some(option => option.value === value)) {
+      return `请重新选择${field.label}。`
+    }
+    if (field.kind === 'order' && (!Array.isArray(value) || value.length !== field.options?.length ||
+        new Set(value).size !== value.length || !value.every(id => field.options?.some(option => option.value === id)))) {
+      return '请选择完整的实例顺序。'
+    }
+  }
+}
+
+// Only categorical settings and presence flags may leave the desktop for review.
+function approvalRequest(plan: Form, values: Values): AssistantApprovalRequest {
+  const parameters: AssistantApprovalRequest['parameters'] = {}
+  for (const [key, choices] of Object.entries({
+    source: sourceOptions, scope: [...exportScopes, ...importScopes], proxyMode: proxyOptions,
+    folder: folders, theme: themes, closeBehavior: closeBehaviors,
+  })) {
+    const value = values[key]
+    if (typeof value === 'string' && choices.some(option => option.value === value)) parameters[key] = value
+  }
+  if (typeof values.launchAfter === 'boolean') parameters.launchAfter = values.launchAfter
+  if (plan.action === 'createShortcut') parameters.replace = !!plan.data?.shortcutName
+  if (Array.isArray(values.ids)) parameters.instanceCount = values.ids.length
+  for (const key of ['path', 'root', 'defaultRoot', 'candidateRoot', 'proxyAddress', 'name', 'note', 'threadId']) {
+    if (values[key]) parameters[`has${key[0]!.toUpperCase()}${key.slice(1)}`] = true
+  }
+  if (plan.action === 'editInstance') {
+    const profile = useManagerStore().profiles.find(item => item.id === plan.targetId)
+    if (profile) {
+      parameters.changesName = values.name !== profile.name
+      parameters.changesNote = values.note !== profile.note
+      if (profile.source !== 'default') {
+        parameters.changesColor = values.color !== profile.color
+        parameters.changesProxy = values.proxyMode !== profile.proxy.mode ||
+          (values.proxyMode === 'manual' && values.proxyAddress !== profile.proxy.url)
+      }
+    }
+  }
+  if (plan.action === 'updateSettings') {
+    const settings = useManagerStore().config?.settings
+    if (settings) {
+      parameters.changesDefaultRoot = values.defaultRoot !== settings.defaultRoot
+      parameters.changesProxy = values.proxyMode !== settings.defaultProxy.mode ||
+        (values.proxyMode === 'manual' && values.proxyAddress !== settings.defaultProxy.url)
+    }
+  }
+  const selected = values.folder === 'profile' && typeof values.selectedId === 'string' ? values.selectedId : undefined
+  if (plan.targetResolution) parameters.targetResolution = plan.targetResolution
+  else if (selected) parameters.targetResolution = 'selected-by-user'
+  return { action: plan.action, targetId: plan.targetId ?? selected, parameters }
+}
+
+async function dispatch(plan: AssistantPlan, policy?: AssistantApprovalPolicy): Promise<AssistantPlan> {
+  if (plan.kind === 'result' || !policy || policy.mode === 'manual') return plan
+  if (plan.fields.length && (!plan.ready || fieldError(plan, plan.values))) return plan
+  return submitAssistantAction(plan, plan.values, policy)
+}
+
+export async function submitAssistantAction(plan: Form, submitted: Values, policy?: AssistantApprovalPolicy): Promise<AssistantPlan> {
   const manager = useManagerStore()
-  const action = plan.action
+  // A decision applies to this snapshot, including any values edited in the local form.
+  const values: Values = Object.fromEntries(Object.entries(plan.fields.length ? { ...plan.values, ...submitted } : plan.values)
+    .map(([key, value]) => [key, Array.isArray(value) ? [...value] : value]))
+  const invalid = fieldError(plan, values)
+  if (invalid) throw new Error(invalid)
   if (plan.fields.some(({ name }) => name === 'selectedId') && plan.data?.input) {
     const target = text(values, 'selectedId', '目标实例')
     if (!manager.profiles.some(({ id }) => id === target)) throw new Error('所选实例已变化，请重新选择。')
-    return prepare({ ...plan.data.input, target })
+    const resolved = await prepare({ ...plan.data.input, target })
+    if (resolved.kind === 'form') resolved.targetResolution = 'selected-by-user'
+    return dispatch(resolved, policy)
   }
-  const profile = plan.targetId ? manager.profiles.find(({ id }) => id === plan.targetId) : undefined
-  if (plan.targetId && !profile) throw new Error('实例不存在，可能已被移除。')
   if (plan.data?.configRevision !== undefined && manager.config?.revision !== plan.data.configRevision && plan.data.input) {
     const refreshed = await prepare(plan.data.input)
-    if (refreshed.kind === 'form') refreshed.details = '配置已发生变化，请核对最新参数后提交。'
+    if (refreshed.kind === 'form') {
+      refreshed.details = '配置已发生变化，请核对最新参数后提交。'
+      refreshed.targetResolution = plan.targetResolution
+    }
     return refreshed
   }
+  const request = approvalRequest(plan, values)
+  const profile = request.targetId ? manager.profiles.find(({ id }) => id === request.targetId) : undefined
+  if (request.targetId && !profile) throw new Error('实例不存在，可能已被移除。')
+  const revision = manager.config?.revision
+  let approval: AssistantToolOutput['approval']
+  if (policy?.mode === 'auto') {
+    try {
+      const decision = await policy.review(request)
+      if (typeof decision?.approved !== 'boolean' || typeof decision.reason !== 'string' || !decision.reason.trim()) {
+        throw new Error('模型未返回有效的审批决定。')
+      }
+      approval = { approved: decision.approved, reason: decision.reason.trim() }
+    } catch (error) {
+      return result('自动审批失败，本次操作已停止。', undefined, readableError(error), 'error')
+    }
+    if (!approval.approved) {
+      const denied = result(`AI 拒绝了本次操作：${approval.reason}`, undefined, undefined, 'cancelled')
+      denied.output.approval = approval
+      return denied
+    }
+    if (manager.config?.revision !== revision) {
+      return result('审批期间配置已变更，请按最新配置重新发起操作。', undefined, undefined, 'cancelled')
+    }
+  } else if (policy && policy.mode !== 'manual' && policy.mode !== 'full') {
+    return result('无法识别当前审批模式。', undefined, undefined, 'error')
+  }
+  const next = await execute(plan, values, profile)
+  if (next.kind === 'form') {
+    next.targetResolution = plan.targetResolution
+    return dispatch(next, policy)
+  }
+  if (approval) next.output.approval = approval
+  return next
+}
 
+async function execute(plan: Form, values: Values, profile?: Profile): Promise<AssistantPlan> {
+  const manager = useManagerStore()
+  const action = plan.action
   switch (action) {
     case 'restoreConfig':
       if (!manager.backupAvailable) throw new Error('当前没有可恢复的配置备份。')
@@ -607,6 +745,9 @@ export async function submitAssistantAction(plan: Form, values: Values): Promise
     case 'removeInstance':
       acceptConfig(await native<Config>({ action: 'removeProfile', id: profile!.id }))
       return result(`已移除 ${profile!.name} 的管理记录，原资料已保留。`)
+    case 'startInstance':
+    case 'focusInstance':
+    case 'applyAppearance':
     case 'stopInstance':
     case 'forceStopInstance':
     case 'restartInstance':
@@ -630,7 +771,7 @@ export async function submitAssistantAction(plan: Form, values: Values): Promise
     }
     case 'openFolder': {
       const target = v.parse(v.picklist(['profile', 'data', 'logs']), values.folder)
-      return openFolder(target, target === 'profile' ? text(values, 'selectedId', '目标实例') : null)
+      return openFolder(target, target === 'profile' ? profile?.id ?? text(values, 'selectedId', '目标实例') : null)
     }
     case 'exportInstance': {
       const response = await native<NativeMessage>({
@@ -640,6 +781,7 @@ export async function submitAssistantAction(plan: Form, values: Values): Promise
       void manager.refreshLogs().catch(() => {})
       return result('实例已导出。', { instanceId: profile!.id }, response.path ?? response.message)
     }
+    case 'retryIoSampling':
     case 'enableIoSampling':
       return ioSampling(action)
     case 'openCodexChat': {
@@ -648,6 +790,8 @@ export async function submitAssistantAction(plan: Form, values: Values): Promise
       if (!field?.options?.some(({ value }) => value === threadId)) throw new Error('请选择列表中的会话。')
       return openCodex(profile!, threadId)
     }
+    case 'newCodexChat':
+      return openCodex(profile!, null)
     case 'exitManager':
       await invoke('exit_manager')
       return result('已提交退出请求。')

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { ArrowDownIcon, ArrowUpIcon, LoaderCircleIcon, MessageCircleIcon, PlusIcon, Settings2Icon, SquareIcon } from '@lucide/vue'
-import { getToolName, isToolUIPart } from 'ai'
+import { ArrowDownIcon, LoaderCircleIcon, MessageCircleIcon, PlusIcon, Settings2Icon } from '@lucide/vue'
+import AssistantAttachmentChip from '@/components/assistant/AssistantAttachmentChip.vue'
+import AssistantComposer from '@/components/assistant/AssistantComposer.vue'
 import { RouterLink } from 'vue-router'
 import AssistantActionCard from '@/components/assistant/AssistantActionCard.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -11,7 +12,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
 import { desktop } from '@/services/native'
 import { useAssistantStore } from '@/stores/assistant'
 import { useManagerStore } from '@/stores/manager'
@@ -21,6 +21,7 @@ const manager = useManagerStore()
 const scroll = ref<HTMLElement>()
 const atEnd = ref(true)
 const newChatOpen = ref(false)
+const hasContent = computed(() => !!(assistant.messages.length || assistant.localIds.length || assistant.draft || assistant.attachments.length))
 const canRecover = computed(() => !!manager.error && (!manager.config || manager.errorCode === 'CONFIG_CORRUPT'))
 
 function updateScroll() {
@@ -41,7 +42,7 @@ async function send() {
 }
 
 function openNewChat() {
-  if (assistant.busy || (!assistant.messages.length && !assistant.localIds.length)) return
+  if (assistant.busy || !hasContent.value) return
   newChatOpen.value = true
 }
 
@@ -54,13 +55,7 @@ function continueModelChange() {
   assistant.modelChange = undefined
 }
 
-function handleKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
-  event.preventDefault()
-  void send()
-}
-
-watch(() => [assistant.messages, ...Object.values(assistant.cards)], () => {
+watch(() => [assistant.messages.length, assistant.messages.at(-1)?.parts.map(part => part.type === 'text' ? part.text.length : part.type).join(','), ...Object.values(assistant.cards)], () => {
   if (atEnd.value) scrollToLatest()
 }, { flush: 'post' })
 onMounted(() => {
@@ -78,7 +73,7 @@ onMounted(() => {
         </RouterLink>
       </Button>
       <Button
-        variant="ghost" size="sm" :disabled="assistant.busy || (!assistant.messages.length && !assistant.localIds.length)"
+        variant="ghost" size="sm" :disabled="assistant.busy || !hasContent"
         @click="openNewChat"
       >
         <PlusIcon data-icon="inline-start" /> 新对话
@@ -145,13 +140,14 @@ onMounted(() => {
             <span class="sr-only">{{ message.role === 'user' ? '你' : '助手' }}</span>
             <template v-for="(part, index) in message.parts" :key="`${message.id}-${index}`">
               <p v-if="part.type === 'text'" class="break-words whitespace-pre-wrap text-sm leading-relaxed">{{ part.text }}</p>
-              <template v-else-if="isToolUIPart(part) && getToolName(part) === 'multiAwe'">
+              <AssistantAttachmentChip v-else-if="part.type === 'attachment'" :file="part.file" />
+              <template v-else-if="part.type === 'tool'">
                 <AssistantActionCard
                   v-if="assistant.cards[part.toolCallId]"
                   v-bind="assistant.cards[part.toolCallId]"
                   @submit="assistant.submit(part.toolCallId, $event)" @cancel="assistant.cancel(part.toolCallId)"
                 />
-                <p v-else-if="assistant.generating && (part.state === 'input-streaming' || part.state === 'input-available')" class="text-sm text-muted-foreground" role="status">
+                <p v-else-if="assistant.generating" class="text-sm text-muted-foreground" role="status">
                   正在准备操作…
                 </p>
               </template>
@@ -170,7 +166,10 @@ onMounted(() => {
           <AlertTitle>助手未能完成回复</AlertTitle>
           <AlertDescription class="flex flex-col items-start gap-2">
             <p class="break-words">{{ assistant.error.message }}</p>
-            <Button variant="outline" size="sm" :disabled="assistant.busy || assistant.connecting" @click="assistant.retry()">重试回复</Button>
+            <div v-if="assistant.pending" class="flex gap-2">
+              <Button variant="outline" size="sm" :disabled="assistant.busy || assistant.connecting" @click="assistant.retry()">重试回复</Button>
+              <Button v-if="assistant.pending.input.type === 'message'" variant="ghost" size="sm" :disabled="assistant.busy" @click="assistant.editFailedMessage()">返回编辑</Button>
+            </div>
           </AlertDescription>
         </Alert>
       </div>
@@ -181,26 +180,7 @@ onMounted(() => {
         <div v-if="!atEnd" class="mb-2 flex justify-center">
           <Button variant="outline" size="sm" @click="scrollToLatest()"><ArrowDownIcon data-icon="inline-start" /> 跳到最新消息</Button>
         </div>
-        <form @submit.prevent="send()">
-          <InputGroup class="items-end">
-            <InputGroupTextarea
-              aria-label="发给助手的指令" class="max-h-40 min-h-12 resize-none"
-              :placeholder="assistant.hasPendingAction ? '请先完成对话中的操作' : '发给助手的指令'"
-              :model-value="assistant.draft" :disabled="!assistant.model?.configured"
-              @update:model-value="(value: unknown) => { assistant.draft = String(value) }" @keydown="handleKeydown"
-            />
-            <InputGroupAddon align="inline-end" class="self-end">
-              <InputGroupButton
-                v-if="assistant.generating" type="button" variant="outline" size="icon-sm" aria-label="停止生成"
-                @click="assistant.stop()"
-              ><SquareIcon /></InputGroupButton>
-              <InputGroupButton
-                v-else type="submit" variant="default" size="icon-sm" aria-label="发送"
-                :disabled="!assistant.model?.configured || assistant.busy || !assistant.draft.trim()"
-              ><ArrowUpIcon /></InputGroupButton>
-            </InputGroupAddon>
-          </InputGroup>
-        </form>
+        <AssistantComposer @send="send" />
       </div>
     </div>
 
@@ -223,12 +203,12 @@ onMounted(() => {
           <AlertDialogTitle>模型已切换</AlertDialogTitle>
           <AlertDialogDescription>
             已从 {{ assistant.modelChange?.previousModel }} 切换到 {{ assistant.modelChange?.model }}。
-            当前对话中的消息和操作结果会在继续发送时交给新模型。你可以保留当前对话，或开启新对话。
+            继续对话会将历史消息、附件和操作结果交给新模型。你也可以开启新对话。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel @click="continueModelChange">继续当前对话</AlertDialogCancel>
-          <AlertDialogAction @click="assistant.reset()">开启新对话</AlertDialogAction>
+          <AlertDialogAction @click="assistant.reset(true)">开启新对话</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

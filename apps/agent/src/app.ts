@@ -3,6 +3,7 @@ import { createAnthropic } from '@ai-sdk/anthropic'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
+import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { chatRoute } from '@mastra/ai-sdk'
 import { Mastra } from '@mastra/core'
@@ -10,6 +11,8 @@ import { getProviderConfig } from '@mastra/core/llm'
 import { MastraServer, type HonoBindings, type HonoVariables } from '@mastra/hono'
 import { supportsAssistantReasoning } from '@multi-awe/shared/assistant'
 import { createAssistant, type AssistantRuntimeOptions } from './agent.ts'
+import { createAttachmentStore, isAttachmentRoute } from './attachments.ts'
+import { createTurnRoutes } from './turns.ts'
 
 const allowedOrigins = new Set([
   'http://tauri.localhost',
@@ -293,9 +296,10 @@ interface AssistantAppOptions {
   token: string
   initialModel?: string
   testModel?: Parameters<typeof createAssistant>[0]
+  attachmentRoot?: string
 }
 
-export async function createAssistantApp({ token, initialModel, testModel }: AssistantAppOptions) {
+export async function createAssistantApp({ token, initialModel, testModel, attachmentRoot }: AssistantAppOptions) {
   if (!token) throw new Error('助手服务需要桌面端的认证凭据。')
 
   const initial = modelSchema.safeParse(initialModel).data
@@ -347,6 +351,7 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
   })
 
   const app = new Hono<{ Bindings: HonoBindings; Variables: HonoVariables }>()
+  const attachments = createAttachmentStore(attachmentRoot)
   const authorization = Buffer.from(`Bearer ${token}`)
   app.use('*', async (context, next) => {
     const origin = context.req.header('Origin')
@@ -356,7 +361,7 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
   })
   app.use('*', cors({
     origin: (origin) => allowedOrigins.has(origin) ? origin : undefined,
-    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Authorization', 'Content-Type'],
   }))
   app.use('*', async (context, next) => {
@@ -367,9 +372,23 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
     if ((path === '/api/assistant' && (method === 'GET' || method === 'POST')) ||
         (path === '/api/assistant/test' && method === 'POST') ||
         (path === '/api/assistant/models' && method === 'POST') ||
-        (path === '/api/chat' && method === 'POST')) return next()
+        (method === 'POST' && ['/api/assistant/turn', '/api/assistant/turn/abort', '/api/assistant/turn/reset', '/api/assistant/turn/review', '/api/chat'].includes(path)) ||
+        isAttachmentRoute(path, method)) return next()
     return context.json({ error: '助手服务没有此接口。' }, 404)
   })
+  app.route('/api/assistant/attachments', attachments.routes)
+  app.route('/api/assistant/turn', createTurnRoutes((selection) => {
+    if (!canUseModel()) throw new HTTPException(409, { message: '请先在设置中配置 AI 供应商。' })
+    const modelId = selection.modelId ?? settings.modelId
+    if (!modelIdSchema.safeParse(modelId).success || !modelSchema.safeParse(settings.provider + '/' + modelId).success) {
+      throw new HTTPException(400, { message: '模型标识无效。' })
+    }
+    const candidate = { ...settings, modelId, model: settings.provider + '/' + modelId }
+    candidate.reasoningEffort = selection.reasoningEffort === 'default' ? undefined
+      : selection.reasoningEffort ?? (supportsAssistantReasoning(candidate) ? settings.reasoningEffort : undefined)
+    if (candidate.reasoningEffort && !supportsAssistantReasoning(candidate)) throw new HTTPException(400, { message: '当前模型或协议不支持设置推理强度。' })
+    return { settings: candidate, model: testModel ?? modelConfig(candidate, apiKey), options: runtimeOptions(candidate) }
+  }, attachments))
   app.get('/api/assistant', (context) => context.json(config()))
   app.post('/api/assistant/models', bodyLimit({ maxSize: 16_384 }), async (context) => {
     const input = modelCatalogSchema.safeParse(await context.req.json().catch(() => null)).data
@@ -433,7 +452,9 @@ export async function createAssistantApp({ token, initialModel, testModel }: Ass
     if (!input.success) return context.json({ error: '对话消息无效或超出长度限制。' }, 400)
     return next()
   })
-  app.onError((_error, context) => context.json({ error: '助手服务处理请求失败。' }, 500))
+  app.onError((error, context) => error instanceof HTTPException
+    ? context.json({ error: error.message }, error.status)
+    : context.json({ error: '助手服务处理请求失败。' }, 500))
 
   await new MastraServer({ app, mastra, prefix: '/mastra-internal' }).init()
   return app
