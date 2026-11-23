@@ -1,14 +1,17 @@
 import type { AssistantToolInput } from '@multi-awe/shared/assistant'
+import { isLocalComputerInput, type LocalComputerInput } from '@multi-awe/shared/assistant-local'
 import type { AssistantApprovalPolicy, AssistantToolOutput } from './assistant-actions'
 import type { AssistantAttachment } from './assistant-attachments'
 import * as v from 'valibot'
 
 export type Effort = 'default' | 'low' | 'medium' | 'high'
 export type PermissionMode = AssistantApprovalPolicy['mode']
+export type LocalDecision = 'approve' | 'confirm' | 'decline'
+export type LocalRequest = { input: LocalComputerInput; decision?: LocalDecision }
 export type MessagePart =
   | { type: 'text'; text: string }
   | { type: 'attachment'; file: AssistantAttachment }
-  | { type: 'tool'; toolCallId: string; output?: AssistantToolOutput }
+  | { type: 'tool'; toolCallId: string; output?: AssistantToolOutput; local?: LocalRequest }
 export type Message = { id: string; role: 'user' | 'assistant'; parts: MessagePart[] }
 
 export type TurnInput =
@@ -23,6 +26,7 @@ export type PendingTurn = {
   input: TurnInput
   modelId?: string
   reasoningEffort: Effort
+  permission?: PermissionMode
   retryGeneration?: boolean
 }
 export type Conversation = {
@@ -48,15 +52,24 @@ const toolOutput = v.object({
   status: v.picklist(['ok', 'pending', 'error', 'cancelled']), message: v.string(), data: v.optional(v.unknown()),
   approval: v.optional(v.object({ approved: v.boolean(), reason: nonempty })),
 })
+export function parseLocalOutput(value: unknown): AssistantToolOutput {
+  const parsed = v.safeParse(toolOutput, value)
+  if (!parsed.success) throw new Error('助手服务未返回有效的本机操作结果。')
+  return parsed.output
+}
+const localRequest = v.object({
+  input: v.custom<LocalComputerInput>(isLocalComputerInput),
+  decision: v.optional(v.picklist(['approve', 'confirm', 'decline'])),
+})
 const messagePart = v.variant('type', [
   v.object({ type: v.literal('text'), text: v.string() }),
   v.object({ type: v.literal('attachment'), file }),
-  v.object({ type: v.literal('tool'), toolCallId: nonempty, output: v.optional(toolOutput) }),
+  v.object({ type: v.literal('tool'), toolCallId: nonempty, output: v.optional(toolOutput), local: v.optional(localRequest) }),
 ])
 const storedMessage = v.object({ id: nonempty, role: v.picklist(['user', 'assistant']), parts: v.array(v.unknown()) })
 const pendingTurn = v.object({
   requestId: uuid, responseId: uuid, historyEnd: v.optional(nonempty), modelId: v.optional(nonempty),
-  reasoningEffort: effort, retryGeneration: v.optional(v.boolean()),
+  reasoningEffort: effort, permission: v.optional(v.picklist(['manual', 'auto', 'full'])), retryGeneration: v.optional(v.boolean()),
   input: v.variant('type', [
     v.object({ type: v.literal('message'), text: v.string(), attachmentIds: v.array(uuid) }),
     v.object({ type: v.literal('tool-result'), toolCallId: nonempty, output: toolOutput }),
@@ -206,7 +219,7 @@ export function turnHistory(messages: Message[], endId?: string) {
 
 export type TurnEvent =
   | { type: 'text'; text: string }
-  | { type: 'tool'; toolCallId: string; input: AssistantToolInput }
+  | { type: 'tool'; toolCallId: string; input: AssistantToolInput | LocalComputerInput; requiresConfirmation?: boolean }
   | { type: 'done' }
 
 export class GenerationError extends Error {}

@@ -372,7 +372,7 @@ export async function createAssistantApp({ token, initialModel, testModel, attac
     if ((path === '/api/assistant' && (method === 'GET' || method === 'POST')) ||
         (path === '/api/assistant/test' && method === 'POST') ||
         (path === '/api/assistant/models' && method === 'POST') ||
-        (method === 'POST' && ['/api/assistant/turn', '/api/assistant/turn/abort', '/api/assistant/turn/reset', '/api/assistant/turn/review', '/api/chat'].includes(path)) ||
+        (method === 'POST' && ['/api/assistant/turn', '/api/assistant/turn/abort', '/api/assistant/turn/reset', '/api/assistant/turn/review', '/api/assistant/turn/local', '/api/chat'].includes(path)) ||
         isAttachmentRoute(path, method)) return next()
     return context.json({ error: '助手服务没有此接口。' }, 404)
   })

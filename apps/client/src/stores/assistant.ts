@@ -2,9 +2,10 @@ import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
 import { supportsAssistantReasoning, type AssistantAction } from '@multi-awe/shared/assistant'
+import { isLocalComputerInput } from '@multi-awe/shared/assistant-local'
 import {
-  GenerationError, newConversation, readConversation, saveConversation, turnEvents, turnHistory,
-  type Effort, type Message, type PendingTurn, type PermissionMode, type TurnEvent, type TurnInput,
+  GenerationError, newConversation, parseLocalOutput, readConversation, saveConversation, turnEvents, turnHistory,
+  type Effort, type LocalDecision, type LocalRequest, type Message, type PendingTurn, type PermissionMode, type TurnEvent, type TurnInput,
 } from '@/services/assistant-conversation'
 import {
   clearAttachments, deleteAttachment, loadAttachmentPreview, uploadAttachment, maxAttachmentsPerMessage, maxAttachmentBytesPerMessage, type AssistantAttachment,
@@ -65,7 +66,7 @@ export type AssistantModelSettings = {
   maxRetries?: number
 }
 type Result = Extract<AssistantPlan, { kind: 'result' }>
-type Card = { busy: boolean; revision: number; plan?: AssistantPlan; error?: string }
+type Card = { busy: boolean; revision: number; plan?: AssistantPlan; error?: string; local?: LocalRequest }
 
 class AssistantRequestError extends Error {
   readonly status: number
@@ -122,7 +123,9 @@ export const useAssistantStore = defineStore('assistant', () => {
   const uploading = ref(false)
   const generating = ref(false)
   const stopping = ref(false)
-  const hasPendingAction = computed(() => Object.values(cards).some(card => card.busy || card.plan?.kind === 'form'))
+  const hasPendingAction = computed(() => Object.values(cards).some(card =>
+    card.busy || card.plan?.kind === 'form' || (card.local && !card.plan),
+  ))
   const busy = computed(() => generating.value || stopping.value || uploading.value || hasPendingAction.value)
   const canSend = computed(() => model.value?.configured && !busy.value && !session.value.pending && !modelChange.value &&
     !!(draft.value.trim() || session.value.attachments.length))
@@ -133,10 +136,17 @@ export const useAssistantStore = defineStore('assistant', () => {
   const activeEffort = computed<Effort>(() => reasoningSupported.value ? session.value.effort ?? model.value?.reasoningEffort ?? 'default' : 'default')
   let connection: Promise<void> | undefined
   let streaming: AbortController | undefined
+  const runningLocal = shallowRef<{ stopped: boolean }>()
+  const canStop = computed(() => generating.value || !!runningLocal.value)
 
   for (const message of messages.value) {
     for (const part of message.parts) {
       if (part.type !== 'tool') continue
+      if (part.local && !part.output) {
+        cards[part.toolCallId] = { busy: false, revision: 0, local: part.local,
+          error: part.local.decision ? '上次请求的结果尚未收到。可以核对同一次调用的执行结果。' : undefined }
+        continue
+      }
       // An interrupted desktop command may already have taken effect. Never dispatch it again on hydration.
       if (!part.output) {
         part.output = { status: 'cancelled', message: '上次会话中断，请核对本机状态后再发起操作。' }
@@ -144,7 +154,7 @@ export const useAssistantStore = defineStore('assistant', () => {
           session.value.pending = makeTurn({ type: 'tool-result', toolCallId: part.toolCallId, output: part.output })
         }
       }
-      cards[part.toolCallId] = { busy: false, revision: 0, plan: { kind: 'result', output: part.output } }
+      cards[part.toolCallId] = { busy: false, revision: 0, local: part.local, plan: { kind: 'result', output: part.output } }
     }
   }
   if (session.value.pending) error.value = new Error('上次回复尚未完成，可以重试。')
@@ -486,15 +496,18 @@ export const useAssistantStore = defineStore('assistant', () => {
       cards[id] = { ...card, busy: false, revision: card.revision + 1, plan, error: undefined }
       return
     }
-    if (plan.output.status === 'pending') {
+    if (plan.output.status === 'pending' && !card.local) {
       cards[id] = { ...card, plan }
       plan = await waitForPending(plan)
     }
     cards[id] = { ...card, plan, error: undefined, busy: false }
     if (localIds.value.includes(id)) return
     for (const message of messages.value) {
-      const tool = message.parts.find(part => part.type === 'tool' && part.toolCallId === id)
-      if (tool?.type === 'tool') { tool.output = plan.output; break }
+      for (const part of message.parts) {
+        if (part.type !== 'tool' || part.toolCallId !== id) continue
+        part.output = plan.output
+        if (card.local) part.local = card.local
+      }
     }
     if (continueChat) {
       session.value.pending = makeTurn({ type: 'tool-result', toolCallId: id, output: plan.output })
@@ -517,8 +530,54 @@ export const useAssistantStore = defineStore('assistant', () => {
     }
   }
 
-  async function prepare(id: string, input: unknown) {
+  async function decideLocal(id: string, decision: LocalDecision | 'status') {
+    const card = cards[id]
+    if (!card?.local || card.busy || card.plan || (decision === 'status') !== !!card.local.decision) return
+    const sessionId = session.value.sessionId
+    const execution = { stopped: false }
+    runningLocal.value = execution
+    if (decision !== 'status') card.local.decision = decision
+    cards[id] = { ...card, busy: true, error: undefined }
+    persist()
+    let output: AssistantToolOutput
+    try {
+      await connect(decision === 'status')
+      if (execution.stopped) {
+        output = { status: 'cancelled', message: '本次本机操作请求已停止。' }
+      } else {
+        const response = await assistantFetch('/api/assistant/turn/local', jsonPost({ sessionId, toolCallId: id, decision }))
+        output = parseLocalOutput(await response.json())
+      }
+    } catch (cause) {
+      if (execution.stopped) {
+        output = { status: 'error', message: '已请求停止，但未收到本机操作回执。请核对本机状态。' }
+      } else if (cause instanceof AssistantRequestError && cause.code === 'TOOL_CONTEXT_LOST') {
+        output = { status: 'error', message: '助手服务已失去这次调用的记录，无法核实执行结果。请先检查本机状态。' }
+      } else if (cause instanceof AssistantRequestError &&
+          (cause.code === 'LOCAL_DECISION_MISSING' || (cause.status === 403 && decision === 'approve'))) {
+        card.local.decision = undefined
+        cards[id] = { ...card, busy: false, error: '请核对本机操作并确认。' }
+        persist()
+        return
+      } else {
+        cards[id] = { ...card, busy: false, error: messageFor(cause) }
+        return
+      }
+    } finally {
+      runningLocal.value = undefined
+    }
+    await complete(id, { kind: 'result', output }, !execution.stopped)
+  }
+
+  async function prepare(id: string, input: unknown, permission: PermissionMode = 'manual', requiresConfirmation?: boolean) {
     if (cards[id]) return
+    if (isLocalComputerInput(input)) {
+      const local = messages.value.flatMap(message => message.parts).find(part => part.type === 'tool' && part.toolCallId === id)
+      if (local?.type !== 'tool' || !local.local) return
+      cards[id] = { busy: false, revision: 0, local: local.local }
+      if (permission !== 'manual' && requiresConfirmation === false) await decideLocal(id, 'approve')
+      return
+    }
     cards[id] = { busy: true, revision: 0 }
     let plan: AssistantPlan
     try { plan = await prepareAssistantAction(input, policyFor(id)) }
@@ -528,6 +587,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   async function submit(id: string, values: Record<string, AssistantValue>) {
     const card = cards[id]
+    if (card?.local) return decideLocal(id, card.local.decision ? 'status' : 'confirm')
     if (!card || card.busy || card.plan?.kind !== 'form') return
     cards[id] = { ...card, busy: true, error: undefined }
     let plan: AssistantPlan
@@ -542,6 +602,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   function cancel(id: string) {
     const card = cards[id]
+    if (card?.local) { void decideLocal(id, 'decline'); return }
     if (card && !card.busy && card.plan?.kind === 'form') void complete(id, result('cancelled', '已取消。'))
   }
 
@@ -556,6 +617,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     return {
       input, requestId: crypto.randomUUID(), responseId: crypto.randomUUID(),
       historyEnd: messages.value.at(-1)?.id, modelId: activeModelId.value || undefined, reasoningEffort: activeEffort.value,
+      permission: session.value.permission,
     }
   }
 
@@ -578,7 +640,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     try {
       const response = await assistantFetch('/api/assistant/turn', {
         ...jsonPost({ sessionId: session.value.sessionId, requestId: turn.requestId, modelId: turn.modelId,
-          reasoningEffort: turn.reasoningEffort, history: turnHistory(messages.value, historyEnd),
+          reasoningEffort: turn.reasoningEffort, permission: turn.permission ?? 'manual', history: turnHistory(messages.value, historyEnd),
           input: turn.retryGeneration ? { type: 'retry' } : turn.input }),
         signal: controller.signal,
       })
@@ -593,7 +655,8 @@ export const useAssistantStore = defineStore('assistant', () => {
         }
       }
       controller.signal.throwIfAborted()
-      if (tool) answer.parts.push({ type: 'tool', toolCallId: tool.toolCallId })
+      if (tool) answer.parts.push({ type: 'tool', toolCallId: tool.toolCallId,
+        local: isLocalComputerInput(tool.input) ? { input: tool.input } : undefined })
       session.value.pending = undefined
     } catch (cause) {
       if (controller.signal.aborted) return
@@ -619,7 +682,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     else if (tool) {
       const existing = cards[tool.toolCallId]?.plan
       if (existing?.kind === 'result') await complete(tool.toolCallId, existing)
-      else await prepare(tool.toolCallId, tool.input)
+      else await prepare(tool.toolCallId, tool.input, turn.permission ?? 'manual', tool.requiresConfirmation)
     }
   }
 
@@ -649,9 +712,11 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   async function stop() {
     const current = streaming
-    if (!current || stopping.value) return
+    const local = runningLocal.value
+    if ((!current && !local) || stopping.value) return
     stopping.value = true
-    current.abort()
+    if (local) local.stopped = true
+    current?.abort()
     session.value.pending = undefined
     try {
       await assistantFetch('/api/assistant/turn/abort', jsonPost({ sessionId: session.value.sessionId }))
@@ -730,7 +795,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   return {
     cards, localIds, draft, model, modelChange, savedProfile, profilesLoading, profilesError, connectionError, connecting,
-    generating, hasPendingAction, busy, messages, error, storageError, uploadError, uploading, canSend, activeModelId, activeEffort, reasoningSupported,
+    generating, canStop, hasPendingAction, busy, messages, error, storageError, uploadError, uploading, canSend, activeModelId, activeEffort, reasoningSupported,
     pending: computed(() => session.value.pending), attachments: computed(() => session.value.attachments), permission: computed(() => session.value.permission),
     connect, send, retry, stop, reset, submit, cancel, localAction, attach, removeAttachment, preview, editFailedMessage,
     selectModel, selectEffort, selectPermission, listConversationModels, loadProfiles, saveAndActivateProfile, testProfile, listModels,

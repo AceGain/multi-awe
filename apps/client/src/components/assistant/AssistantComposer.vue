@@ -110,7 +110,7 @@ function keydown(event: KeyboardEvent) {
           >
             <NativeSelectOption v-for="item in effortOptions" :key="item.id" :value="item.id">思考 · {{ item.label }}</NativeSelectOption>
           </NativeSelect>
-          <InputGroupButton v-if="assistant.generating" type="button" variant="outline" size="icon-sm" aria-label="停止生成" @click="assistant.stop()">
+          <InputGroupButton v-if="assistant.canStop" type="button" variant="outline" size="icon-sm" :aria-label="assistant.generating ? '停止生成' : '停止本机操作'" @click="assistant.stop()">
             <SquareIcon />
           </InputGroupButton>
           <InputGroupButton v-else type="submit" variant="default" size="icon-sm" aria-label="发送" :disabled="!assistant.canSend">
