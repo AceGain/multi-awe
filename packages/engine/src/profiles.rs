@@ -164,19 +164,28 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
 
     let installation = installation::detect()
         .ok_or_else(|| Error::new("未检测到桌面应用，无法重新打开实例窗口。"))?;
-    if profile.source != "default" {
-        launcher::reopen(
-            &installation,
-            &engine.executable,
-            &engine.storage.data,
-            id,
-            main,
-            None,
-        )?;
-    } else {
-        launcher::default_app(&installation)?;
-    }
+    reopen_window(
+        &installation,
+        &engine.executable,
+        &engine.storage.data,
+        profile,
+        main,
+    )?;
     Ok(json!({"message":"已请求重新打开实例窗口。"}))
+}
+
+fn reopen_window(
+    installation: &Installation,
+    executable: &Path,
+    data: &Path,
+    profile: &Profile,
+    main: &ProcessInfo,
+) -> Result<()> {
+    if profile.source == "default" {
+        launcher::default_app(installation)
+    } else {
+        launcher::reopen(installation, executable, data, &profile.id, main, None)
+    }
 }
 
 /// Open a local chat through the chosen instance's own Electron second-instance channel.
@@ -224,10 +233,15 @@ pub(crate) fn chatgpt_admin_focus(store: &storage::Storage, id: &str) -> Result<
         alive(main.pid, &main.created_at),
         "实例进程已经变化，请刷新。",
     )?;
-    require(
-        !matches!(window::restore(main.pid)?, window::Restore::Missing),
-        "管理员 ChatGPT 仍在运行，但暂时没有可恢复的窗口，请稍后重试。",
-    )?;
+    if matches!(window::restore(main.pid)?, window::Restore::Missing) {
+        reopen_window(
+            &installation,
+            &std::env::current_exe()?,
+            &store.data,
+            profile,
+            main,
+        )?;
+    }
     Ok(())
 }
 pub fn alive(pid: u32, created: &str) -> bool {
