@@ -24,7 +24,7 @@ const themeLabelId = useId()
 const sections = {
   appearance: { label: '外观', icon: PaintbrushIcon },
   general: { label: '常规', icon: SettingsIcon },
-  agent: { label: 'Agent', icon: BotIcon },
+  agent: { label: '助手', icon: BotIcon },
 } satisfies Record<SettingsSection, { label: string; icon: typeof SettingsIcon }>
 const themes = [
   { value: 'auto', label: '跟随系统', icon: MonitorIcon },
@@ -51,7 +51,7 @@ function updateTheme(value: unknown) {
       class="h-[min(40rem,calc(100svh-2rem))] grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-[min(54rem,calc(100%-2rem))] sm:grid-cols-[11rem_minmax(0,1fr)] sm:grid-rows-[auto_minmax(0,1fr)]"
     >
       <DialogTitle class="sr-only">设置</DialogTitle>
-      <DialogDescription class="sr-only">管理外观、常规选项和 Agent 配置。</DialogDescription>
+      <DialogDescription class="sr-only">管理外观、常规选项和助手配置。</DialogDescription>
 
       <header class="row-start-1 flex min-w-0 items-center justify-between gap-2 border-b py-2 pr-3 pl-4 sm:col-start-2 sm:pl-6">
         <Breadcrumb aria-label="当前设置分类">

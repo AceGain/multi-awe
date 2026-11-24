@@ -206,8 +206,9 @@ test('choosing full access sends the clock query and continues the conversation 
   assert.equal(store.hasPendingAction, false)
 })
 
-test('native workspace cards preserve operation names, PID targets and structured arguments across reload', async t => {
-  const input = { action: 'workspaceTool', tool: 'ast_edit', args: { path: 'sample.ts', transform: 'add-import', importSpec: { module: 'node:path', names: ['join'] } } }
+test('native workspace cards preserve resolved paths and structured arguments across reload', async t => {
+  const input = { action: 'workspaceTool', tool: 'ast_edit', resolvedPath: 'C:\\MultiAWE\\Agent\\sample.ts',
+    args: { path: 'sample.ts', transform: 'add-import', importSpec: { module: 'node:path', names: ['join'] } } }
   const fixture = await conversationFixture(t, input, true, () => Response.json({ status: 'cancelled', message: '已取消' }))
   const store = await fixture.open()
   store.draft = '添加导入'

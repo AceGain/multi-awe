@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { homeDir, resolve } from '@tauri-apps/api/path'
-import type { LocalComputerInput } from '@multi-awe/shared/assistant-local'
-import { operationPath } from './workspace-operation'
+import { operationPath, type LocalComputerInput } from '@multi-awe/shared/assistant-local'
 
 const props = defineProps<{ input: LocalComputerInput }>()
 const path = computed(() => operationPath(props.input))
+const resolvedPath = computed(() => props.input.action === 'agentTool' ? undefined : props.input.resolvedPath)
 const binary = computed(() => (props.input.action === 'writeFile' || props.input.action === 'readFile') && props.input.encoding === 'base64')
 const fields: Record<string, string> = {
   pattern: '匹配模式', replacement: '替换内容', old_string: '原文本', new_string: '新文本', replace_all: '替换全部匹配',
@@ -22,14 +22,14 @@ function formatArgument(value: unknown) {
   return typeof value === 'string' && value.length ? value : JSON.stringify(value, null, 2)
 }
 const resolved = ref('')
-watch(path, async (value, _, onCleanup) => {
+watch([path, resolvedPath], async ([value, absolute], _, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
-  resolved.value = ''
-  if (!value) return
+  resolved.value = absolute ?? ''
+  if (!value || absolute) return
   try {
-    const directory = await homeDir()
-    const full = value ? await resolve(directory, value) : directory
+    // Older conversations stored only the original path, relative to the user's home.
+    const full = await resolve(await homeDir(), value)
     if (active && full !== value) resolved.value = full
   } catch { /* The original input stays visible if the desktop path API is unavailable. */ }
 }, { immediate: true })
@@ -43,7 +43,7 @@ watch(path, async (value, _, onCleanup) => {
     </div>
     <div v-if="path">
       <dt class="text-muted-foreground">{{ input.action === 'runCommand' ? '工作目录' : input.action === 'workspaceTool' && input.tool === 'apply_patch' ? '补丁根目录' : '路径' }}</dt>
-      <dd class="break-all whitespace-pre-wrap font-mono">{{ path ?? '用户主目录' }}</dd>
+      <dd class="break-all whitespace-pre-wrap font-mono">{{ path }}</dd>
       <dd v-if="resolved" class="break-all whitespace-pre-wrap font-mono">{{ resolved }}</dd>
       <dd v-else-if="path && !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(path)" class="text-muted-foreground">相对路径从 Windows 用户主目录开始。</dd>
     </div>

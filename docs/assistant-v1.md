@@ -36,7 +36,7 @@ MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和�
 
 ## 本地运行
 
-在 Windows 上使用与目标安装包架构相同的 Node.js 22.13 或更新版本。运行 `pnpm install` 后，用 `pnpm dev` 启动桌面开发窗口。打开「设置 → Agent」，或点击助手页工具栏中的「AI 供应商」，填写供应商和对应密钥。已登记供应商可以留空 API 地址，自定义供应商需要填写 API 地址并选择 Chat Completions、Responses 或 Messages 协议。可从供应商的 Models API 返回的列表中选择默认模型，也可以手动输入模型 ID。保存的配置密钥写入当前 Windows 用户的 Credential Manager。也可在启动桌面应用前设置 `MULTIAWE_ASSISTANT_MODEL` 和模型提供方的凭据环境变量。
+在 Windows 上使用与目标安装包架构相同的 Node.js 22.13 或更新版本。运行 `pnpm install` 后，用 `pnpm dev` 启动桌面开发窗口。打开「设置 → 助手」，或点击助手页工具栏中的「AI 供应商」，填写供应商和对应密钥。已登记供应商可以留空 API 地址，自定义供应商需要填写 API 地址并选择 Chat Completions、Responses 或 Messages 协议。可从供应商的 Models API 返回的列表中选择默认模型，也可以手动输入模型 ID。保存的配置密钥写入当前 Windows 用户的 Credential Manager。也可在启动桌面应用前设置 `MULTIAWE_ASSISTANT_MODEL` 和模型提供方的凭据环境变量。
 
 「测试连接」会发送一次不带工具调用的短请求，供检查模型、凭据和所选参数。测试期间保留当前使用的配置。用「保存并启用」提交改动。切换模型后，助手会提示继续当前会话或开启新会话。
 
@@ -67,7 +67,9 @@ MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和�
 | 结构化代码编辑、多文件补丁 | `ast_edit`、`apply_patch` |
 | 执行命令、读取后台输出、停止后台进程 | `execute_command`、`get_process_output`、`kill_process` |
 
-例如，可以发送「读取 Desktop/notes.txt」「列出目录 Desktop」或「现在几点」。相对文件路径和默认工作目录从当前 Windows 用户的主目录开始。命令由 CMD 执行，调用 PowerShell 时可使用 `powershell.exe -NoProfile -Command "Get-Date"`。文件内容和执行结果会随工具续答发送给当前选定的模型供应商。
+文件工具的相对路径和命令的默认工作目录都以助手目录为基准。可在「设置 → 助手 → 助手设置」输入本机绝对路径，或使用目录选择器更改并保存。选择「恢复默认」后，助手目录为默认资料根目录旁边的 `Agent` 文件夹。例如，`%LOCALAPPDATA%\MultiGPT\Profiles` 对应 `%LOCALAPPDATA%\MultiGPT\Agent`。退出并重新启动 MultiAWE 后，助手服务会使用保存的目录。
+
+例如，可以发送「在工作区写入 notes.txt」或「现在几点」。命令由 CMD 执行，调用 PowerShell 时可使用 `powershell.exe -NoProfile -Command "Get-Date"`。文件内容和执行结果会随工具续答发送给当前选定的模型供应商。
 
 每条消息使用发送时选择的权限，重试和工具续接沿用该消息的选择。全部工具通过 Mastra AgentController 的权限机制执行。「请求审批」每次调用都等用户决定。「自动审批」先由当前模型独立审查工具及参数，通过后直接执行。模型未通过或未能给出有效决定时，桌面显示原因，由用户决定是否执行同一次调用。「完全访问」直接执行所有工具。
 

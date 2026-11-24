@@ -73,7 +73,7 @@ async function browse() {
                     </InputGroupButton>
                   </InputGroupAddon>
                 </InputGroup>
-                <FieldDescription>默认目录与代理仅用于新建实例。</FieldDescription>
+                <FieldDescription>新建实例使用默认目录和代理。助手的默认目录由资料根目录决定。</FieldDescription>
                 <FieldError :errors="field.state.meta.errors" />
               </FieldContent>
             </Field>

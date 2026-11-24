@@ -4,11 +4,21 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import { createAssistantApp } from '../src/app.ts'
 import { createAttachmentStore } from '../src/attachments.ts'
+
+const workspaceParent = await mkdtemp(join(tmpdir(), 'multi-awe-turn-workspace-'))
+const workspacePath = join(workspaceParent, 'Agent')
+const previousWorkspace = process.env.MULTIAWE_ASSISTANT_WORKSPACE
+process.env.MULTIAWE_ASSISTANT_WORKSPACE = workspacePath
+after(() => {
+  if (previousWorkspace === undefined) delete process.env.MULTIAWE_ASSISTANT_WORKSPACE
+  else process.env.MULTIAWE_ASSISTANT_WORKSPACE = previousWorkspace
+  return rm(workspaceParent, { recursive: true, force: true })
+})
 
 const usage = { inputTokens: { total: 1, noCache: 1 }, outputTokens: { total: 1, text: 1 } }
 const workspaceNames = { readFile: 'read_file', writeFile: 'write_file', runCommand: 'execute_command' }
@@ -237,7 +247,7 @@ test('two calls from one model step reach the desktop one at a time', { timeout:
     [{ type: 'text', text: '已获取结果。' }, { type: 'done' }])
 })
 
-async function localTurn({ operation, message, permission, review, onResume }) {
+async function localTurn({ operation, message, permission, review, onResume, resolvedPath }) {
   const sessionId = randomUUID()
   let steps = 0
   const post = await client(options => {
@@ -259,14 +269,15 @@ async function localTurn({ operation, message, permission, review, onResume }) {
     ]
   })
   const result = await events(await post('/turn', { sessionId, requestId: randomUUID(), permission, input: { type: 'message', text: message } }))
+  const expectedInput = resolvedPath ? { ...operation, resolvedPath } : operation
   const direct = result.find(event => event.type === 'local-result' && event.input)
   if (direct) {
-    assert.deepEqual(direct.input, operation)
+    assert.deepEqual(direct.input, expectedInput)
     assert.equal(result.some(event => event.type === 'tool'), false)
     return { direct: direct.output, result }
   }
   const event = result.find(event => event.type === 'tool')
-  assert.deepEqual(event?.input, operation, JSON.stringify(result))
+  assert.deepEqual(event?.input, expectedInput, JSON.stringify(result))
   const { toolCallId } = event
   const decide = decision => post('/turn/local', { sessionId, toolCallId, decision })
   const resume = (output, extra = {}) => post('/turn', {
@@ -284,12 +295,10 @@ async function localTurn({ operation, message, permission, review, onResume }) {
   }
 }
 
-test('manual local write requires confirmation, executes once and resumes with the server result', { timeout: 30_000 }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'multi-awe-local-manual-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
-  const path = join(root, 'note.txt')
-  const operation = { action: 'writeFile', path, content: '中文内容' }
-  const turn = await localTurn({ operation, message: '写入文件 ' + path + ': 中文内容', onResume: prompt => {
+test('manual workspace-relative write shows the resolved path, executes once and resumes with the server result', { timeout: 30_000 }, async () => {
+  const operation = { action: 'writeFile', path: 'note.txt', content: '中文内容' }
+  const path = join(workspacePath, operation.path)
+  const turn = await localTurn({ operation, resolvedPath: path, message: '写入文件 note.txt: 中文内容', onResume: prompt => {
     assert.match(prompt, /Wrote/)
     assert.doesNotMatch(prompt, /客户端伪造/)
   } })
@@ -408,7 +417,8 @@ test('full permission reads an explicit file, and declining or aborting a propos
 test('explicit CMD and PowerShell commands return real stdout and exit codes through suspended turns',
   { timeout: 30_000, skip: process.platform !== 'win32' }, async () => {
     for (const [command, expected] of [['echo cmd-result', 'cmd-result'], ['powershell.exe -NoProfile -Command "Write-Output shell-result"', 'shell-result']]) {
-      const turn = await localTurn({ operation: { action: 'runCommand', shell: 'cmd', command }, permission: 'full', message: 'cmd: ' + command })
+      const turn = await localTurn({ operation: { action: 'runCommand', shell: 'cmd', command },
+        resolvedPath: workspacePath, permission: 'full', message: 'cmd: ' + command })
       const result = turn.direct
       assert.equal(result.status, 'ok', JSON.stringify(result))
       assert.equal(result.data.trim(), expected)
@@ -539,7 +549,7 @@ test('one step can contain both a workspace approval and a MultiAWE suspension',
 
 test('native command_exit supplies the real status even if stdout resembles an exit message', { skip: process.platform !== 'win32' }, async () => {
   for (const [command, code] of [['echo Exit code: 7', 0], ['exit /b 7', 7]]) {
-    const turn = await localTurn({ operation: { action: 'runCommand', shell: 'cmd', command }, message: '执行命令' })
+    const turn = await localTurn({ operation: { action: 'runCommand', shell: 'cmd', command }, resolvedPath: workspacePath, message: '执行命令' })
     const output = await turn.finish('confirm')
     assert.equal(output.status, code === 0 ? 'ok' : 'error')
     assert.match(output.message, new RegExp(String(code) + '$'))
@@ -561,7 +571,8 @@ test('desktop approval preserves native edit arguments, declined deletes and fai
   assert.equal(remove.event.requiresConfirmation, true)
   assert.equal((await remove.finish('decline')).status, 'cancelled')
   const patch = ['*** Begin Patch', '*** Update File: ' + path, '@@', '-missing', '+replaced', '*** End Patch'].join('\n')
-  const invalid = await localTurn({ operation: { action: 'workspaceTool', tool: 'apply_patch', args: { patch } }, message: '应用修改' })
+  const invalid = await localTurn({ operation: { action: 'workspaceTool', tool: 'apply_patch', args: { patch } },
+    resolvedPath: workspacePath, message: '应用修改' })
   assert.equal((await invalid.finish('confirm')).status, 'error')
   assert.equal(await readFile(path, 'utf8'), 'const updated = 1;\n')
 })
@@ -577,7 +588,7 @@ test('background PIDs survive subsequent messages and reset stops the real proce
   async function run(args) {
     operation = args
     const [event] = await turn({ type: 'message', text: '执行这项本机操作' })
-    assert.deepEqual(event.input, args)
+    assert.deepEqual(event.input, args.action === 'runCommand' ? { ...args, resolvedPath: workspacePath } : args)
     const receipt = await (await post('/turn/local', { sessionId, decision: 'confirm', toolCallId: event.toolCallId })).json()
     const stream = await turn({ type: 'tool-result', toolCallId: event.toolCallId, output: receipt })
     const output = stream.find(item => item.type === 'local-result')?.output

@@ -31,6 +31,8 @@ pub fn run() {
             commands::exit_manager,
             commands::set_monitor_visible,
             assistant::assistant_endpoint,
+            assistant::assistant_workspace_settings,
+            assistant::assistant_workspace_save,
             assistant_store::assistant_profiles_list,
             assistant_store::assistant_profile_save,
             assistant_store::assistant_profile_delete,
