@@ -22,10 +22,7 @@ const manualId = computed(() => {
   const id = query.value.trim()
   return /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{0,239}$/.test(id) && !catalog.value.some(entry => entry.id === id) ? id : undefined
 })
-const effortOptions = [
-  { id: 'default', label: '模型默认' }, { id: 'low', label: '低' },
-  { id: 'medium', label: '中' }, { id: 'high', label: '高' },
-]
+const reasoningLabel = computed(() => assistant.reasoningMode === 'toggle' ? '思考模式' : '推理强度')
 const permissions = [
   { id: 'manual', label: '请求审批' }, { id: 'auto', label: '自动审批' }, { id: 'full', label: '完全访问' },
 ]
@@ -104,14 +101,14 @@ function keydown(event: KeyboardEvent) {
             type="button" class="h-8 min-w-0 shrink gap-1 rounded-[0.25rem] text-[0.8125rem]" :title="assistant.activeModelId" :disabled="locked"
             aria-label="切换模型" aria-haspopup="dialog" :aria-expanded="modelOpen" @click="openModels"
           >
-            <span class="max-w-[clamp(4rem,23cqi,12rem)] truncate">{{ assistant.activeModelId || '模型' }}</span><ChevronDownIcon />
+            <span class="max-w-[clamp(4rem,23cqi,12rem)] truncate">{{ assistant.activeModelId || '默认模型' }}</span><ChevronDownIcon />
           </InputGroupButton>
           <NativeSelect
-            size="sm" class="composer-select shrink-0" aria-label="思考强度" :model-value="assistant.activeEffort"
-            :disabled="locked || !assistant.reasoningSupported" :title="assistant.reasoningSupported ? '思考强度' : '当前模型未提供思考强度设置'"
+            size="sm" class="composer-select shrink-0" :aria-label="reasoningLabel" :model-value="assistant.activeEffort"
+            :disabled="locked || assistant.reasoningMode === 'none'" :title="assistant.reasoningMode === 'none' ? '当前模型未提供推理强度设置' : reasoningLabel"
             @click.stop @update:model-value="value => assistant.selectEffort(value as Effort)"
           >
-            <NativeSelectOption v-for="item in effortOptions" :key="item.id" :value="item.id">思考 · {{ item.label }}</NativeSelectOption>
+            <NativeSelectOption v-for="item in assistant.effortOptions" :key="item.id" :value="item.id">{{ assistant.reasoningMode === 'toggle' ? item.label : '推理 · ' + item.label }}</NativeSelectOption>
           </NativeSelect>
           <InputGroupButton v-if="assistant.canStop" type="button" variant="outline" size="icon-sm" class="ml-1 rounded-[0.25rem]" :aria-label="assistant.generating ? '停止生成' : '停止本机操作'" @click="assistant.stop()">
             <SquareIcon />

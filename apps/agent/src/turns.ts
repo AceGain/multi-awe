@@ -8,30 +8,25 @@ import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { assistantActions, type AssistantToolInput } from '@multi-awe/shared/assistant'
-import type { LocalComputerInput } from '@multi-awe/shared/assistant-local'
+import { agentToolNames, isAssistantQuestion, type AssistantQuestion, type LocalComputerInput } from '@multi-awe/shared/assistant-local'
 import { isTextAttachment, maxAttachmentsPerMessage } from '@multi-awe/shared/assistant-attachments'
 import { createAssistant, desktopResultSchema, type AssistantRuntimeOptions } from './agent.ts'
 import type { AttachmentModel, createAttachmentStore } from './attachments.ts'
-import { executeLocalComputer } from './local-computer.ts'
-import { requiresLocalConfirmation } from './local-intent.ts'
+import { createDesktopWorkspace, desktopWorkspaceTools, workspaceOperation, workspaceOperationFailed } from './workspace.ts'
+import type { createTavilySearchTool } from '@mastra/tavily'
 
 const ids = z.array(z.uuid()).max(maxAttachmentsPerMessage).optional()
 const message = z.strictObject({ type: z.literal('message'), text: z.string().max(20_000), attachmentIds: ids })
-const operation = z.strictObject({
-  action: z.enum(assistantActions), targetId: z.string().max(512).optional(),
-  parameters: z.record(z.string().max(128), z.union([z.string().max(4096), z.number().finite(), z.boolean()])),
-})
 const turnSchema = z.strictObject({
   sessionId: z.uuid(), requestId: z.uuid(), modelId: z.string().trim().min(1).max(240).optional(),
   permission: z.enum(['manual', 'auto', 'full']).optional(),
-  reasoningEffort: z.enum(['default', 'low', 'medium', 'high']).optional(),
+  reasoningEffort: z.enum(['default', 'enabled', 'low', 'medium', 'high']).optional(),
   history: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text: z.string().max(200_000), attachmentIds: ids, hasToolResult: z.boolean().optional() })).max(500).optional(),
   input: z.discriminatedUnion('type', [
     message, z.strictObject({ type: z.literal('tool-result'), toolCallId: z.string().min(1).max(512), output: desktopResultSchema }),
     z.strictObject({ type: z.literal('retry') }),
   ]),
 })
-const reviewSchema = z.strictObject({ sessionId: z.uuid(), toolCallId: z.string().min(1).max(512), operation })
 const localDecisionSchema = z.strictObject({
   sessionId: z.uuid(), toolCallId: z.string().min(1).max(512), decision: z.enum(['approve', 'confirm', 'decline', 'status']),
 })
@@ -40,12 +35,17 @@ type Turn = z.infer<typeof turnSchema>
 type Selection = Pick<Turn, 'modelId' | 'reasoningEffort'>
 type Binding = {
   settings: AttachmentModel & { reasoningEffort?: 'low' | 'medium' | 'high' }
+  reasoningDisplay?: 'summary' | 'thinking'
+  searchTool: () => ReturnType<typeof createTavilySearchTool>
+  reviewProviderOptions?: AssistantRuntimeOptions['providerOptions']
   model: Parameters<typeof createAssistant>[0]
   options: AssistantRuntimeOptions
 }
 type Attachments = ReturnType<typeof createAttachmentStore>
 type Files = Awaited<ReturnType<Attachments['resolveFiles']>>
-type Event = { type: 'text'; text: string } | { type: 'tool'; toolCallId: string; input: AssistantToolInput | LocalComputerInput; requiresConfirmation?: boolean }
+type Event = { type: 'text'; text: string } | { type: 'tool'; toolCallId: string; input: AssistantToolInput | LocalComputerInput | AssistantQuestion; requiresConfirmation?: boolean; reviewReason?: string; approval?: ToolOutput['approval'] }
+  | { type: 'local-result'; toolCallId: string; output: ToolOutput; input?: LocalComputerInput }
+  | { type: 'reasoning-summary'; id: string; text: string; kind?: 'thinking' }
   | { type: 'done' } | { type: 'error'; message: string }
 
 // A fetch can disconnect after the desktop has already received a tool request.
@@ -57,8 +57,7 @@ class TurnStream {
   private encoder = new TextEncoder()
   complete = false
   toolCallId?: string
-  readonly fingerprint: string
-  constructor(fingerprint: string) { this.fingerprint = fingerprint }
+  fingerprint?: string
   write(event: Event) {
     if (this.complete) return
     const line = this.encoder.encode(JSON.stringify(event) + '\n')
@@ -90,24 +89,35 @@ class TurnStream {
 }
 
 type ToolOutput = z.infer<typeof desktopResultSchema>
-type DesktopCall = { kind: 'desktop'; input: AssistantToolInput; runId?: string }
+type SuspendedCall = { kind: 'desktop'; input: AssistantToolInput | AssistantQuestion; runId?: string; approval?: ToolOutput['approval'] }
 type LocalCall = {
-  kind: 'local'; input: LocalComputerInput; runId?: string; nativeId: string
-  requiresConfirmation: boolean; result?: ToolOutput; execution?: Promise<ToolOutput>
+  kind: 'local'; nativeId: string; continuation: TurnStream
+  receipt?: ToolOutput; decision?: Promise<ToolOutput>
 }
-type PendingCall = DesktopCall | LocalCall
+type PendingCall = SuspendedCall | LocalCall
+type NativeToolCall = {
+  id: string
+  input: LocalComputerInput
+  approvalRequested?: boolean
+  call?: LocalCall
+  approval?: ToolOutput['approval']
+  exit?: { success: boolean; exitCode: number; timedOut?: boolean; killed?: boolean }
+}
+type SummarySpan = { id: string; length: number }
 type Conversation = {
   binding: Binding
   controller: AgentController
+  workspace: ReturnType<typeof createDesktopWorkspace>
   memory: Memory
   session: Promise<Session>
   runs: Map<string, TurnStream>
   expiredRequests: Set<string>
   pending: Map<string, PendingCall>
+  nativeCalls: Map<string, NativeToolCall>
   permission: NonNullable<Turn['permission']>
   localAbort: AbortController
-  literalActionClaimed: boolean
   resumedCalls: Set<string>
+  summarySpans: Map<string, SummarySpan | null>
   latestMessage?: z.infer<typeof message>
   active?: TurnStream
   needsHistory: boolean
@@ -118,13 +128,14 @@ type Conversation = {
   attachmentGroups: string[][]
 }
 
-function createConversation(id: string, binding: Binding): Conversation {
+function createConversation(id: string, binding: Binding, permission: Conversation['permission'], workspace = createDesktopWorkspace()): Conversation {
   const storage = new InMemoryStore({ id })
   const memory = new Memory({ storage, options: { lastMessages: 500, generateTitle: false, semanticRecall: false } })
   const agent = createAssistant(context => {
     const model = record.binding.model
     return typeof model === 'function' ? model(context) : model
   }, () => record.binding.options, {
+    searchTool: () => record.binding.searchTool(),
     stepComplete: () => {
       record.completedSteps++
       const limit = record.binding.options.maxSteps
@@ -132,27 +143,37 @@ function createConversation(id: string, binding: Binding): Conversation {
     },
   })
   const controller = new AgentController({
-    id: 'multi-awe', resourceId: id, agent, memory, storage,
+    id: 'multi-awe', resourceId: id, agent, memory, storage, workspace,
     modes: [
       { id: 'desktop', defaultModelId: binding.settings.model, metadata: { default: true } },
       { id: 'summary', availableTools: [] },
     ],
-    disableBuiltinTools: ['ask_user', 'submit_plan', 'task_write', 'task_update', 'task_complete', 'task_check', 'subagent'],
+    disableBuiltinTools: ['submit_plan', 'task_write', 'task_update', 'task_complete', 'task_check', 'subagent'],
   })
   const record: Conversation = {
-    binding, controller, memory, runs: new Map(), expiredRequests: new Set(), pending: new Map(),
-    permission: 'manual', localAbort: new AbortController(), literalActionClaimed: false, resumedCalls: new Set(),
+    binding, controller, workspace, memory, runs: new Map(), expiredRequests: new Set(), pending: new Map(), nativeCalls: new Map(),
+    permission, localAbort: new AbortController(), resumedCalls: new Set(), summarySpans: new Map(),
     needsHistory: true, aborted: false, failed: false, hasResult: false, completedSteps: 0, attachmentGroups: [],
     session: controller.init().then(async () => {
       const session = await controller.createSession({ id, resourceId: id })
-      // The tool itself suspends for desktop execution. Its action-specific approval
-      // is enforced immediately before Tauri executes the resolved operation.
-      await session.permissions.setForTool({ toolName: 'multiAwe', policy: 'allow' })
-      await session.permissions.setForTool({ toolName: 'localComputer', policy: 'allow' })
+      for (const toolName of [...desktopWorkspaceTools, ...agentToolNames]) {
+        await session.permissions.setForTool({ toolName, policy: 'ask' })
+      }
       return session
     }),
   }
   return record
+}
+
+async function closeConversation(record: Conversation) {
+  record.aborted = true
+  record.localAbort.abort()
+  record.pending.clear()
+  try {
+    await (await record.session).abort()
+  } finally {
+    await Promise.all([record.workspace.stop(), record.controller.destroy()])
+  }
 }
 
 async function restoreHistory(record: Conversation, session: Session, history: NonNullable<Turn['history']>, attachments: Attachments, id: string) {
@@ -178,69 +199,52 @@ const reviewerInstructions = '你是 MultiAWE 桌面操作的独立审批者。�
 
 async function reviewOperation(record: Conversation, details: object, signal?: AbortSignal): Promise<z.infer<typeof decisionSchema>> {
   const binding = record.binding
-  const reviewer = new Agent({ id: 'desktop-review', name: '桌面操作审批', instructions: reviewerInstructions, model: binding.model })
   try {
+    const reviewer = new Agent({ id: 'desktop-review', name: '工具审批', instructions: reviewerInstructions, model: binding.model })
     const output = await reviewer.generate(JSON.stringify({ userRequest: record.latestMessage?.text ?? '', ...details }), {
-      activeTools: [], toolChoice: 'none', maxSteps: 1, providerOptions: binding.options.providerOptions, abortSignal: signal,
+      activeTools: [], toolChoice: 'none', maxSteps: 1, providerOptions: binding.reviewProviderOptions, abortSignal: signal,
       modelSettings: { ...binding.options.modelSettings, maxRetries: 0, timeout: { totalMs: 45_000 } },
     })
     const text = output.text.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, '$1')
     return decisionSchema.parse(JSON.parse(text))
   } catch {
-    return { decision: 'deny', reason: '审批模型未返回有效决定，已拒绝执行。' }
+    return { decision: 'deny', reason: '审批模型未返回有效决定，请人工审批。' }
   }
 }
 
 async function resolveLocalCall(record: Conversation, call: LocalCall, decision: Exclude<z.infer<typeof localDecisionSchema>['decision'], 'status'>): Promise<ToolOutput> {
-  if (decision === 'decline') return { status: 'cancelled', message: '用户已取消本机操作。' }
   const signal = record.localAbort.signal
-  let approval: ToolOutput['approval']
-  if (record.permission === 'auto') {
-    const verdict = await reviewOperation(record, { operation: call.input, userConfirmed: decision === 'confirm' }, signal)
-    approval = { approved: verdict.decision === 'allow', reason: verdict.reason }
-    if (!approval.approved) return { status: 'cancelled', message: 'AI 拒绝了本机操作。', approval }
-  }
-  if (signal.aborted) return { status: 'cancelled', message: '本机操作已停止。', approval }
-  try {
-    const output = await executeLocalComputer(call.input, signal)
-    return { ...output, approval }
-  } catch (error) {
-    if (signal.aborted) return { status: 'cancelled', message: '本机操作已停止。', approval }
-    return { status: 'error', message: error instanceof Error ? error.message.slice(0, 2000) : '本机操作失败。', approval }
-  }
+  const receipt: ToolOutput = decision === 'decline'
+    ? { status: 'cancelled', message: '用户已取消本机操作。' }
+    : { status: 'pending', message: '已批准，等待 Mastra 返回执行结果。' }
+  const session = await record.session
+  if (signal.aborted) return { status: 'cancelled', message: '本机操作已停止。' }
+  const denied = receipt.status === 'cancelled'
+  const response = session.respondToToolApproval({ toolCallId: call.nativeId, decision: denied ? 'decline' : 'approve',
+    ...(denied && { declineContext: { reason: receipt.message, message: receipt.message } }) })
+  if (!response.accepted) throw new HTTPException(409, { message: 'Mastra 已结束本次审批。' })
+  call.receipt = receipt
+  return receipt
 }
 
 export function createTurnRoutes(resolve: (selection: Selection) => Binding, attachments: Attachments) {
   const routes = new Hono()
   const conversations = new Map<string, Conversation>()
   routes.use('*', bodyLimit({ maxSize: 2_097_152 }))
-  routes.post('/review', async c => {
-    const input = reviewSchema.safeParse(await c.req.json().catch(() => null)).data
-    if (!input) return c.json({ error: '审批参数无效。' }, 400)
-    const record = conversations.get(input.sessionId)
-    const call = record?.pending.get(input.toolCallId)
-    if (!record || call?.kind !== 'desktop' || call.input.action !== input.operation.action) return c.json({ code: 'TOOL_CONTEXT_LOST', error: '当前没有与操作匹配的待审批工具。' }, 409)
-    const verdict = await reviewOperation(record, { requestedAction: call.input.action, requestedTarget: call.input.target, operation: input.operation })
-    if (record.aborted || record.pending.get(input.toolCallId) !== call) return c.json({ decision: 'deny', reason: '审批期间操作已结束。' })
-    return c.json(verdict)
-  })
   routes.post('/local', async c => {
     const input = localDecisionSchema.safeParse(await c.req.json().catch(() => null)).data
     if (!input) return c.json({ error: '本机操作的审批参数无效。' }, 400)
     const record = conversations.get(input.sessionId)
     const call = record?.pending.get(input.toolCallId)
     if (!record || record.aborted || call?.kind !== 'local') return c.json({ code: 'TOOL_CONTEXT_LOST', error: '本机操作已结束或已失效。' }, 409)
-    if (!call.execution) {
+    if (!call.decision) {
       if (input.decision === 'status') return c.json({ code: 'LOCAL_DECISION_MISSING', error: '本机操作正在等待审批。' }, 409)
-      if (input.decision === 'approve' && (record.permission === 'manual' || call.requiresConfirmation)) {
+      if (input.decision === 'approve') {
         return c.json({ error: '此操作需要用户明确确认。' }, 403)
       }
-      call.execution = resolveLocalCall(record, call, input.decision).then(result => {
-        call.result = result
-        return result
-      })
+      call.decision = resolveLocalCall(record, call, input.decision)
     }
-    return c.json(await call.execution)
+    return c.json(await call.decision)
   })
   routes.post('/abort', async c => {
     const id = z.strictObject({ sessionId: z.uuid() }).safeParse(await c.req.json().catch(() => null)).data?.sessionId
@@ -260,11 +264,7 @@ export function createTurnRoutes(resolve: (selection: Selection) => Binding, att
     const record = conversations.get(id)
     if (record) {
       conversations.delete(id)
-      record.aborted = true
-      record.localAbort.abort()
-      record.pending.clear()
-      await (await record.session).abort()
-      await record.controller.destroy()
+      await closeConversation(record)
     }
     return c.json({ ok: true })
   })
@@ -280,11 +280,24 @@ export function createTurnRoutes(resolve: (selection: Selection) => Binding, att
     }
     if (record?.expiredRequests.has(turn.requestId)) return c.json({ error: '本次请求已结束且已过重连期限。' }, 409)
     if (record?.active) return c.json({ code: 'SESSION_BUSY', error: '当前会话正在生成。' }, 409)
+    let continuation: TurnStream | undefined
     if (turn.input.type === 'tool-result') {
       const call = record?.pending.get(turn.input.toolCallId)
       if (!call) return c.json({ code: 'TOOL_CONTEXT_LOST', error: '待处理的工具调用已结束或服务已重启。' }, 409)
-      if (call.kind === 'local' && !call.result) return c.json({ error: '请先审批并完成本机操作。' }, 409)
       if (turn.permission && turn.permission !== record!.permission) return c.json({ error: '续接操作须沿用原消息的权限。' }, 409)
+      if (call.kind === 'desktop' && isAssistantQuestion(call.input) && turn.input.output.status !== 'cancelled') {
+        const answer = turn.input.output.data
+        const choices = call.input.options?.map(option => option.label) ?? []
+        const valid = call.input.selectionMode === 'multi_select'
+          ? Array.isArray(answer) && answer.length && new Set(answer).size === answer.length && answer.every(value => choices.includes(value))
+          : typeof answer === 'string' && answer.trim() && (!choices.length || choices.includes(answer))
+        if (!valid) return c.json({ error: '请填写或选择有效的回答。' }, 400)
+      }
+      if (call.kind === 'local') {
+        if (!call.receipt) return c.json({ error: '请先审批本机操作。' }, 409)
+        continuation = call.continuation
+        record!.pending.delete(turn.input.toolCallId)
+      }
     }
     if (turn.input.type !== 'tool-result' && record?.pending.size) return c.json({ error: '请先完成对话中的操作。' }, 409)
     if (turn.input.type === 'retry' && record && !record.failed) return c.json({ error: '没有可重试的回复。' }, 409)
@@ -303,8 +316,7 @@ export function createTurnRoutes(resolve: (selection: Selection) => Binding, att
       if (!summaryOnly) history.splice(index)
       if (record) {
         void record.controller.destroy().catch(() => undefined)
-        const replacement = createConversation(turn.sessionId, binding)
-        replacement.permission = record.permission
+        const replacement = createConversation(turn.sessionId, binding, record.permission, record.workspace)
         replacement.runs = record.runs
         replacement.expiredRequests = record.expiredRequests
         conversations.set(turn.sessionId, replacement)
@@ -316,9 +328,9 @@ export function createTurnRoutes(resolve: (selection: Selection) => Binding, att
         const oldest = [...conversations].find(([, item]) => !item.active && !item.pending.size)
         if (!oldest) return c.json({ error: '本机有过多未完成的会话。' }, 409)
         conversations.delete(oldest[0])
-        void oldest[1].controller.destroy().catch(() => undefined)
+        void closeConversation(oldest[1]).catch(() => undefined)
       }
-      record = createConversation(turn.sessionId, binding)
+      record = createConversation(turn.sessionId, binding, turn.permission ?? 'manual')
       conversations.set(turn.sessionId, record)
     }
     const priorBinding = record.binding
@@ -327,14 +339,16 @@ export function createTurnRoutes(resolve: (selection: Selection) => Binding, att
     record.binding = binding
     if (record.localAbort.signal.aborted) record.localAbort = new AbortController()
     record.aborted = false
-    const run = new TurnStream(fingerprint)
-    record.active = run
+    const run = continuation ?? new TurnStream()
+    run.fingerprint = fingerprint
+    record.active = run.complete ? undefined : run
     record.runs.set(turn.requestId, run)
     if (record.runs.size > 64) {
       const oldest = record.runs.keys().next().value!
       record.expiredRequests.add(oldest)
       record.runs.delete(oldest)
     }
+    if (continuation) return run.response()
     let files: Files
     try {
       const session = await record.session
@@ -356,59 +370,179 @@ export function createTurnRoutes(resolve: (selection: Selection) => Binding, att
     void executeTurn(record, turn, run, newInput, files, summaryOnly)
     return run.response()
   })
-  return routes
+  return { routes, async close() {
+    const records = [...conversations.values()]
+    conversations.clear()
+    await Promise.allSettled(records.map(closeConversation))
+  } }
 }
 
 async function executeTurn(record: Conversation, turn: Turn, run: TurnStream, input: z.infer<typeof message> | undefined, files: Files, summaryOnly: boolean) {
   let unsubscribe: (() => void) | undefined
+  const nativeCalls = record.nativeCalls
+  function finishUnreportedCalls() {
+    for (const { id, call, input, approval } of nativeCalls.values()) {
+      const output: ToolOutput = (!call || call.receipt?.status === 'pending')
+        ? { status: 'error', message: '执行已中断，未收到工具结果。请核对本机状态。', approval }
+        : call.receipt ?? { status: 'cancelled', message: '本机操作已取消。' }
+      run.write({ type: 'local-result', toolCallId: id, output, input: call ? undefined : input })
+      record.hasResult = true
+    }
+    nativeCalls.clear()
+  }
   try {
     const session = await record.session
+    const { reasoningDisplay } = record.binding
     const assistantIds = new Set<string>()
-    const interrupted = new Map<string, PendingCall>()
+    const interrupted = new Map<string, SuspendedCall>()
     let streamFailed = false
     let reachedSuspension!: () => void
     const suspended = new Promise<void>(resolve => { reachedSuspension = resolve })
+    let resumeAtApproval = false
+    let finishResume!: () => void
+    const resumedRunEnded = new Promise<void>(resolve => { finishResume = resolve })
     function collectSuspension(event: { toolName: string; toolCallId: string; runId?: string; args: unknown; suspendPayload: unknown }) {
       if (record.resumedCalls.has(JSON.stringify([event.runId, event.toolCallId]))) return
-      if (event.toolName === 'multiAwe') {
-        interrupted.set(event.toolCallId, { kind: 'desktop', input: event.args as AssistantToolInput, runId: event.runId })
+      const question = event.toolName === 'ask_user' && isAssistantQuestion(event.suspendPayload) ? event.suspendPayload : undefined
+      if (!question && event.toolName !== 'multiAwe') return
+      // Authorization and the native suspension are separate: the latter collects the answer or desktop result.
+      const entry = nativeCalls.get(event.toolCallId)
+      if (!interrupted.has(event.toolCallId) && !record.pending.has(event.toolCallId)) {
+        interrupted.set(event.toolCallId, { kind: 'desktop', input: question ?? event.args as AssistantToolInput,
+          runId: event.runId, approval: entry?.approval })
       }
-      if (event.toolName === 'localComputer') {
-        const input = event.suspendPayload as LocalComputerInput
-        // Expose a fresh server ID so a stale client decision cannot authorize a later
-        // operation even if the provider emits the same native tool-call ID again.
-        const existing = [...record.pending, ...interrupted].find(([, call]) =>
-          call.kind === 'local' && call.nativeId === event.toolCallId && call.runId === event.runId)
-        if (!existing) {
-          const requiresConfirmation = record.literalActionClaimed || requiresLocalConfirmation(input, record.latestMessage?.text ?? '')
-          if (!requiresConfirmation && input.action !== 'readFile') record.literalActionClaimed = true
-          interrupted.set(randomUUID(), {
-            kind: 'local', input, nativeId: event.toolCallId, runId: event.runId, requiresConfirmation,
-          })
-        }
+      if (entry) {
+        nativeCalls.delete(event.toolCallId)
+        if (entry.call) run.write({ type: 'local-result', toolCallId: entry.id,
+          output: { status: 'ok', message: '已允许调用工具。', approval: entry.approval } })
       }
     }
+    async function requestApproval(event: { toolCallId: string; toolName: string; args: unknown }, entry: NativeToolCall) {
+      if (record.permission === 'auto') {
+        const signal = record.localAbort.signal
+        const verdict = await reviewOperation(record, { tool: event.toolName, operation: entry.input }, signal)
+        if (signal.aborted || nativeCalls.get(event.toolCallId) !== entry) return
+        entry.approval = { approved: verdict.decision === 'allow', reason: verdict.reason }
+        if (entry.approval.approved) {
+          session.respondToToolApproval({ toolCallId: event.toolCallId, decision: 'approve' })
+          return
+        }
+      }
+      const call: LocalCall = { kind: 'local', nativeId: event.toolCallId, continuation: new TurnStream() }
+      entry.call = call
+      record.pending.set(entry.id, call)
+      run.write({ type: 'tool', toolCallId: entry.id, input: entry.input, requiresConfirmation: true, reviewReason: entry.approval?.reason })
+      run.write({ type: 'done' })
+      run.end()
+      if (record.active === run) record.active = undefined
+      run = call.continuation
+    }
+    function emitSummary(span: SummarySpan, text: string) {
+      if (!text) return
+      span.length += text.length
+      run.write({ type: 'reasoning-summary', id: span.id, text, kind: reasoningDisplay === 'thinking' ? 'thinking' : undefined })
+    }
+    function collectSummaryPart(key: string, part: MastraDBMessage['content']['parts'][number]) {
+      if (!reasoningDisplay || part.type !== 'reasoning') return
+      if (part.details?.some(detail => detail.type === 'redacted')) {
+        record.summarySpans.set(key, null)
+        return
+      }
+      let span = record.summarySpans.get(key)
+      if (span === null) return
+      if (!span) {
+        span = { id: randomUUID(), length: 0 }
+        record.summarySpans.set(key, span)
+      }
+      // Mastra can deliver the first text in a whole part, and later repeat it
+      // in a snapshot. Stream just its new suffix, never signatures or metadata.
+      emitSummary(span, part.reasoning.slice(span.length))
+    }
     unsubscribe = session.subscribe(event => {
-      if (event.type === 'message_start' && event.message.role === 'assistant') assistantIds.add(event.message.id)
-      if (event.type === 'message_update' && assistantIds.has(event.id) && event.event.type === 'text-delta') run.write({ type: 'text', text: event.event.delta })
+      if (event.type === 'message_start' && event.message.role === 'assistant') {
+        assistantIds.add(event.message.id)
+        event.message.content.parts.forEach((part, index) => collectSummaryPart(event.message.id + ':' + index, part))
+      }
+      if (event.type === 'message_update' && assistantIds.has(event.id)) {
+        const update = event.event
+        if (update.type === 'text-delta') run.write({ type: 'text', text: update.delta })
+        if (update.type === 'part') collectSummaryPart(event.id + ':' + update.index, update.part)
+        if (update.type === 'reasoning-delta' && reasoningDisplay) {
+          const span = record.summarySpans.get(event.id + ':' + update.index)
+          if (span) emitSummary(span, update.delta)
+        }
+      }
       if (event.type === 'tool_suspended') collectSuspension(event)
-      if (event.type === 'agent_start' && (interrupted.size || record.pending.size) && turn.input.type === 'tool-result') reachedSuspension()
-      if (event.type === 'agent_end' && (interrupted.size || record.pending.size)) reachedSuspension()
+      if (event.type === 'tool_start' || event.type === 'tool_approval_required') {
+        const input = workspaceOperation(event.toolName, event.args)
+        if (!input || record.aborted) {
+          if (event.type === 'tool_approval_required') session.respondToToolApproval({ toolCallId: event.toolCallId, decision: 'decline' })
+          return
+        }
+        const interactive = event.toolName === 'multiAwe' || event.toolName === 'ask_user'
+        if (event.type === 'tool_start' && interactive) return
+        let entry = nativeCalls.get(event.toolCallId)
+        if (!entry) {
+          entry = { id: randomUUID(), input }
+          nativeCalls.set(event.toolCallId, entry)
+        }
+        if (event.type === 'tool_approval_required' && !entry.approvalRequested) {
+          entry.approvalRequested = true
+          resumeAtApproval = true
+          void requestApproval(event, entry).catch(() => { if (!record.aborted) void session.abort() })
+        }
+      }
+      if (event.type === 'command_exit') {
+        const entry = nativeCalls.get(event.toolCallId)
+        if (entry) entry.exit = event
+      }
+      if (event.type === 'tool_end') {
+        const entry = nativeCalls.get(event.toolCallId)
+        if (entry) {
+          const { call, id } = entry
+          // Reading or stopping a process can report its exit code too. That
+          // code describes the observed process, not whether this tool worked.
+          const exit = entry.input.action === 'runCommand' && !entry.input.background ? entry.exit : undefined
+          const failed = event.isError || exit?.success === false || workspaceOperationFailed(entry.input, event.result)
+          const cancelled = event.denied || (record.aborted && exit?.killed && !exit.timedOut)
+          const missingSearchKey = entry.input.action === 'agentTool' && entry.input.tool === 'web_search'
+            && typeof event.result === 'string' && event.result.includes('Tavily API key is required')
+          const output: ToolOutput = call?.receipt?.status === 'cancelled' ? { ...call.receipt, approval: entry.approval } : {
+            status: cancelled ? 'cancelled' : failed ? 'error' : 'ok',
+            message: cancelled ? '本机操作已取消。' : exit?.timedOut ? '命令执行超时。'
+              : exit ? '命令退出码 ' + exit.exitCode : missingSearchKey ? '请在「设置 → AI 供应商」填写 Tavily 搜索 API 密钥。'
+              : failed ? '工具执行失败。' : '工具已完成。',
+            data: event.result, approval: entry.approval,
+          }
+          run.write({ type: 'local-result', toolCallId: id, output, input: call ? undefined : entry.input })
+          record.hasResult = true
+          nativeCalls.delete(event.toolCallId)
+        }
+      }
+      if (event.type === 'agent_end' || event.type === 'error') finishResume()
+      if ((event.type === 'agent_end' || (event.type === 'agent_start' && turn.input.type === 'tool-result')) &&
+          !nativeCalls.size && (interrupted.size || [...record.pending.values()].some(call => call.kind === 'desktop'))) reachedSuspension()
       if (event.type === 'error' || (event.type === 'agent_end' && event.reason === 'error')) streamFailed = true
     })
     if (turn.input.type === 'tool-result') {
-      const call = record.pending.get(turn.input.toolCallId)!
+      const call = record.pending.get(turn.input.toolCallId)
+      if (call?.kind !== 'desktop') throw new Error('桌面操作已结束。')
       record.hasResult = true
       record.pending.delete(turn.input.toolCallId)
       // A step may contain two calls. The first resume can wait for the second
       // suspension to be answered; yield it to the desktop as soon as it parks.
-      const toolCallId = call.kind === 'local' ? call.nativeId : turn.input.toolCallId
+      const toolCallId = turn.input.toolCallId
       record.resumedCalls.add(JSON.stringify([call.runId, toolCallId]))
       // Other calls in the same step may have parked while the user was viewing
       // the first card, between our HTTP stream subscriptions.
       for (const entry of session.displayState.get().pendingSuspensions.values()) collectSuspension(entry)
-      const resumeData = call.kind === 'local' ? call.result : turn.input.output
+      const resumeData = isAssistantQuestion(call.input)
+        ? (turn.input.output.status === 'cancelled' ? '用户跳过了这个问题。' : turn.input.output.data)
+        : { ...turn.input.output, approval: call.approval }
       await Promise.race([session.respondToToolSuspension({ toolCallId, runId: call.runId, resumeData }), suspended])
+      // A desktop resume resolves as soon as Mastra reaches an approval gate.
+      // Keep observing until its command and the subsequent model reply finish.
+      if (resumeAtApproval && !interrupted.size) await resumedRunEnded
     } else if (input) {
       const binding = record.binding
       const effort = binding.settings.reasoningEffort
@@ -419,9 +553,10 @@ async function executeTurn(record: Conversation, turn: Turn, run: TurnStream, in
       if (!effort) await session.state.set({ thinkingLevel: undefined })
       await session.model.switch(binding.settings.model, { thinkingLevel: effort })
       record.latestMessage = input
-      record.literalActionClaimed = false
       record.resumedCalls.clear()
+      record.summarySpans.clear()
       if (turn.input.type === 'message') record.permission = turn.permission ?? 'manual'
+      await session.state.set({ yolo: record.permission === 'full' })
       if (input.attachmentIds?.length) record.attachmentGroups.push(input.attachmentIds)
       if (!record.aborted) await session.sendMessage({ content: input.text, files: files.map(file => {
         // Preserve literal text files that themselves begin with a base64 data URI.
@@ -432,21 +567,24 @@ async function executeTurn(record: Conversation, turn: Turn, run: TurnStream, in
     if (streamFailed && !record.aborted) throw new Error('模型请求失败。')
     if (!record.aborted) {
       for (const [toolCallId, call] of interrupted) record.pending.set(toolCallId, call)
-      const next = record.pending.entries().next().value
+      const next = [...record.pending].find((entry): entry is [string, SuspendedCall] => entry[1].kind === 'desktop')
       if (next) {
         const [toolCallId, call] = next
-        run.write({ type: 'tool', toolCallId, input: call.input, ...(call.kind === 'local' && { requiresConfirmation: call.requiresConfirmation }) })
+        run.write({ type: 'tool', toolCallId, input: call.input, approval: call.approval })
       }
     }
+    if (record.aborted || ![...record.pending.values()].some(call => call.kind === 'desktop')) finishUnreportedCalls()
     record.failed = false
     run.write({ type: 'done' })
   } catch (error) {
     record.failed = true
-    record.pending.clear()
+    finishUnreportedCalls()
+    // Already approved calls can reconnect to the buffered result or error.
+    for (const [id, call] of record.pending) if (call.kind === 'desktop' || !call.receipt) record.pending.delete(id)
     run.write({ type: 'error', message: error instanceof HTTPException ? error.message : '助手请求失败，请检查模型配置和网络后重试。' })
   } finally {
     unsubscribe?.()
-    record.active = undefined
+    if (record.active === run) record.active = undefined
     run.end()
   }
 }

@@ -9,10 +9,12 @@ import { RouterView, useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useManagerStore } from '@/stores/manager'
+import { useSettingsDialogStore } from '@/stores/settings-dialog'
 import { desktop } from '@/services/native'
 import AppSidebar from '@/components/AppSidebar.vue'
 import AppNotifications from '@/components/AppNotifications.vue'
 import InstanceStatus from '@/components/InstanceStatus.vue'
+import SettingsDialog from '@/components/SettingsDialog.vue'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Separator } from '@/components/ui/separator'
 
@@ -20,6 +22,7 @@ usePreferencesStore()
 const route = useRoute()
 const router = useRouter()
 const manager = useManagerStore()
+const settings = useSettingsDialogStore()
 const isDesktop = desktop
 const appVersion = ref('')
 const hidden = ref(false)
@@ -111,10 +114,9 @@ const currentProfile = computed(() =>
   manager.profiles.find((profile) => profile.id === route.params.id),
 )
 const assistantPage = computed(() => route.name === 'assistant')
-const settingsPage = computed(() => route.matched.some(record => record.name === 'settings'))
 const pageTitle = computed(
   () =>
-    (settingsPage.value ? '设置' : ({ instances: '实例', assistant: '助手' })[String(route.name)]) ??
+    ({ instances: '实例', assistant: '助手' })[String(route.name)] ??
     currentProfile.value?.name ??
     '实例详情',
 )
@@ -146,7 +148,7 @@ const pageTitle = computed(
         :class="assistantPage ? 'flex overflow-hidden' : 'overflow-y-auto overscroll-contain [scrollbar-gutter:stable]'"
       >
         <div class="flex flex-col" :class="assistantPage ? 'min-w-0 flex-1' : 'gap-3 p-3'">
-          <RouterView v-if="assistantPage || settingsPage || !isDesktop || manager.config" />
+          <RouterView v-if="assistantPage || !isDesktop || manager.config" />
           <p
             v-else-if="manager.loading"
             class="py-20 text-center text-muted-foreground"
@@ -160,15 +162,16 @@ const pageTitle = computed(
       <footer
         class="flex h-8 shrink-0 items-center justify-between gap-3 border-t px-4 text-xs text-muted-foreground"
       >
-        <span class="truncate">{{
+        <span v-if="!assistantPage" class="truncate">{{
           manager.loading
             ? '正在读取本机配置…'
             : `${manager.profiles.length} 个实例 · ${manager.snapshot?.profiles.filter((profile) => profile.state === 'running').length ?? 0} 个运行中`
         }}</span>
-        <span v-if="appVersion" class="shrink-0 tabular-nums">v{{ appVersion }}</span>
-        <span v-else-if="!isDesktop" class="hidden truncate sm:block">在桌面应用中使用本机管理功能</span>
+        <span v-if="appVersion" class="ml-auto shrink-0 tabular-nums">v{{ appVersion }}</span>
+        <span v-else-if="!isDesktop" class="ml-auto hidden truncate sm:block">在桌面应用中使用本机管理功能</span>
       </footer>
     </SidebarInset>
-    <AppNotifications :inline-recovery="assistantPage || route.name === 'assistant-settings'" />
+    <SettingsDialog />
+    <AppNotifications :inline-recovery="assistantPage || settings.open" />
   </SidebarProvider>
 </template>

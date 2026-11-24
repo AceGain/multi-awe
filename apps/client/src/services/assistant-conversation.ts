@@ -1,17 +1,19 @@
 import type { AssistantToolInput } from '@multi-awe/shared/assistant'
-import { isLocalComputerInput, type LocalComputerInput } from '@multi-awe/shared/assistant-local'
-import type { AssistantApprovalPolicy, AssistantToolOutput } from './assistant-actions'
+import { isLocalComputerInput, questionSchema, type AssistantQuestion, type LocalComputerInput } from '@multi-awe/shared/assistant-local'
+import type { AssistantToolOutput } from './assistant-actions'
 import type { AssistantAttachment } from './assistant-attachments'
 import * as v from 'valibot'
 
-export type Effort = 'default' | 'low' | 'medium' | 'high'
-export type PermissionMode = AssistantApprovalPolicy['mode']
+export type Effort = 'default' | 'low' | 'medium' | 'high' | 'enabled'
+export type PermissionMode = 'manual' | 'auto' | 'full'
 export type LocalDecision = 'approve' | 'confirm' | 'decline'
-export type LocalRequest = { input: LocalComputerInput; decision?: LocalDecision }
+export type LocalRequest = { input: LocalComputerInput; decision?: LocalDecision; reviewReason?: string }
+type ReasoningSummary = { type: 'reasoning-summary'; id: string; text: string; kind?: 'thinking' }
 export type MessagePart =
   | { type: 'text'; text: string }
+  | ReasoningSummary
   | { type: 'attachment'; file: AssistantAttachment }
-  | { type: 'tool'; toolCallId: string; output?: AssistantToolOutput; local?: LocalRequest }
+  | { type: 'tool'; toolCallId: string; output?: AssistantToolOutput; local?: LocalRequest; question?: AssistantQuestion; approval?: AssistantToolOutput['approval'] }
 export type Message = { id: string; role: 'user' | 'assistant'; parts: MessagePart[] }
 
 export type TurnInput =
@@ -44,13 +46,14 @@ const storageKey = 'multi-awe.assistant.session.v2'
 const legacyKey = 'multi-awe.assistant.session.v1'
 const uuid = v.pipe(v.string(), v.uuid())
 const nonempty = v.pipe(v.string(), v.nonEmpty())
-const effort = v.picklist(['default', 'low', 'medium', 'high'])
+const effort = v.picklist(['default', 'low', 'medium', 'high', 'enabled'])
 const file = v.object({
   id: uuid, name: nonempty, mediaType: nonempty, size: v.pipe(v.number(), v.integer(), v.minValue(1)),
 })
+const approval = v.object({ approved: v.boolean(), reason: nonempty })
 const toolOutput = v.object({
   status: v.picklist(['ok', 'pending', 'error', 'cancelled']), message: v.string(), data: v.optional(v.unknown()),
-  approval: v.optional(v.object({ approved: v.boolean(), reason: nonempty })),
+  approval: v.optional(approval),
 })
 export function parseLocalOutput(value: unknown): AssistantToolOutput {
   const parsed = v.safeParse(toolOutput, value)
@@ -58,13 +61,14 @@ export function parseLocalOutput(value: unknown): AssistantToolOutput {
   return parsed.output
 }
 const localRequest = v.object({
-  input: v.custom<LocalComputerInput>(isLocalComputerInput),
+  input: v.custom<LocalComputerInput>(isLocalComputerInput), reviewReason: v.optional(v.string()),
   decision: v.optional(v.picklist(['approve', 'confirm', 'decline'])),
 })
 const messagePart = v.variant('type', [
   v.object({ type: v.literal('text'), text: v.string() }),
+  v.object({ type: v.literal('reasoning-summary'), id: nonempty, text: nonempty, kind: v.optional(v.literal('thinking')) }),
   v.object({ type: v.literal('attachment'), file }),
-  v.object({ type: v.literal('tool'), toolCallId: nonempty, output: v.optional(toolOutput), local: v.optional(localRequest) }),
+  v.object({ type: v.literal('tool'), toolCallId: nonempty, output: v.optional(toolOutput), local: v.optional(localRequest), question: v.optional(questionSchema), approval: v.optional(approval) }),
 ])
 const storedMessage = v.object({ id: nonempty, role: v.picklist(['user', 'assistant']), parts: v.array(v.unknown()) })
 const pendingTurn = v.object({
@@ -128,7 +132,9 @@ export function readConversation(): Conversation {
     const parts: MessagePart[] = []
     for (const part of parsed.output.parts) {
       const result = v.safeParse(messagePart, part)
-      if (result.success && (validId.success || result.output.type !== 'attachment')) parts.push(result.output)
+      if (!result.success || (!validId.success && result.output.type === 'attachment')) continue
+      if (result.output.type === 'reasoning-summary' && parsed.output.role !== 'assistant') continue
+      parts.push(result.output)
     }
     session.messages.push({ ...parsed.output, parts })
   }
@@ -219,7 +225,9 @@ export function turnHistory(messages: Message[], endId?: string) {
 
 export type TurnEvent =
   | { type: 'text'; text: string }
-  | { type: 'tool'; toolCallId: string; input: AssistantToolInput | LocalComputerInput; requiresConfirmation?: boolean }
+  | ReasoningSummary
+  | { type: 'tool'; toolCallId: string; input: AssistantToolInput | LocalComputerInput | AssistantQuestion; requiresConfirmation?: boolean; reviewReason?: string; approval?: AssistantToolOutput['approval'] }
+  | { type: 'local-result'; toolCallId: string; output: AssistantToolOutput; input?: LocalComputerInput }
   | { type: 'done' }
 
 export class GenerationError extends Error {}
@@ -240,8 +248,16 @@ export async function* turnEvents(response: Response): AsyncGenerator<TurnEvent>
         const event = JSON.parse(line)
         if (event.type === 'error') throw new GenerationError(event.message || '助手未能完成回复。')
         if (event.type === 'done') { yield { type: 'done' }; return }
-        if (event.type === 'text' && typeof event.text === 'string') yield event
-        else if (event.type === 'tool' && typeof event.toolCallId === 'string' && event.input) yield event
+        if (event.type === 'text' && typeof event.text === 'string') {
+          yield { type: event.type, text: event.text }
+        } else if (event.type === 'reasoning-summary' && typeof event.id === 'string' && event.id && typeof event.text === 'string') {
+          const part: ReasoningSummary = { type: event.type, id: event.id, text: event.text }
+          if (event.kind === 'thinking') part.kind = 'thinking'
+          yield part
+        } else if (event.type === 'local-result' && typeof event.toolCallId === 'string') {
+          yield { type: 'local-result', toolCallId: event.toolCallId, output: parseLocalOutput(event.output),
+            input: isLocalComputerInput(event.input) ? event.input : undefined }
+        } else if (event.type === 'tool' && typeof event.toolCallId === 'string' && event.input) yield event
         else throw new Error('助手服务返回了未知的消息。')
       }
       if (done) throw new Error('消息流已中断，可以重试本次回复。')

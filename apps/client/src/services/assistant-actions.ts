@@ -31,17 +31,6 @@ export type AssistantToolOutput = {
   approval?: { approved: boolean; reason: string }
 }
 
-export type AssistantApprovalRequest = {
-  action: AssistantAction
-  targetId?: string
-  parameters: Record<string, string | boolean | number>
-}
-
-export type AssistantApprovalPolicy = {
-  mode: 'manual' | 'auto' | 'full'
-  review: (request: AssistantApprovalRequest) => Promise<{ approved: boolean; reason: string }>
-}
-
 type Result = { kind: 'result'; output: AssistantToolOutput; details?: string }
 type Form = {
   kind: 'form'
@@ -52,12 +41,11 @@ type Form = {
   values: Values
   action: AssistantAction
   targetId?: string
-  targetResolution?: 'matched-request' | 'selected-by-user'
   ready?: boolean
   details?: string
   data?: {
     input?: AssistantToolInput
-    shortcutName?: string
+    replace?: boolean
     configRevision?: number
   }
 }
@@ -476,6 +464,7 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
         fields: [{ name: 'name', label: '快捷方式名称', kind: 'text', required: true }],
         values: { name: prefill?.name ?? profile.name },
         ready: !!prefill?.name?.trim(),
+        data: { replace: prefill?.replace === true },
         targetId: profile.id,
         submitLabel: '创建快捷方式',
       })
@@ -517,14 +506,13 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
   }
 }
 
-export async function prepareAssistantAction(input: unknown, policy?: AssistantApprovalPolicy): Promise<AssistantPlan> {
+export async function prepareAssistantAction(input: unknown, authorized = false): Promise<AssistantPlan> {
   if (!desktop) return result('请在 MultiAWE 桌面应用中使用本机管理功能。', undefined, undefined, 'error')
   const parsed = v.safeParse(assistantToolInputSchema, input)
   if (!parsed.success) return result('助手收到的操作参数无效。', undefined, undefined, 'error')
   try {
     const plan = await prepare(parsed.output)
-    if (plan.kind === 'form' && plan.targetId) plan.targetResolution = 'matched-request'
-    return await dispatch(plan, policy)
+    return await dispatch(plan, authorized)
   } catch (reason) {
     const error = readableError(reason)
     return result('本机操作未完成。', { diagnostic: diagnosticSummary(error) }, error, 'error')
@@ -613,55 +601,13 @@ function fieldError(plan: Form, values: Values): string | undefined {
   }
 }
 
-// Only categorical settings and presence flags may leave the desktop for review.
-function approvalRequest(plan: Form, values: Values): AssistantApprovalRequest {
-  const parameters: AssistantApprovalRequest['parameters'] = {}
-  for (const [key, choices] of Object.entries({
-    source: sourceOptions, scope: [...exportScopes, ...importScopes], proxyMode: proxyOptions,
-    folder: folders, theme: themes, closeBehavior: closeBehaviors,
-  })) {
-    const value = values[key]
-    if (typeof value === 'string' && choices.some(option => option.value === value)) parameters[key] = value
-  }
-  if (typeof values.launchAfter === 'boolean') parameters.launchAfter = values.launchAfter
-  if (plan.action === 'createShortcut') parameters.replace = !!plan.data?.shortcutName
-  if (Array.isArray(values.ids)) parameters.instanceCount = values.ids.length
-  for (const key of ['path', 'root', 'defaultRoot', 'candidateRoot', 'proxyAddress', 'name', 'note', 'threadId']) {
-    if (values[key]) parameters[`has${key[0]!.toUpperCase()}${key.slice(1)}`] = true
-  }
-  if (plan.action === 'editInstance') {
-    const profile = useManagerStore().profiles.find(item => item.id === plan.targetId)
-    if (profile) {
-      parameters.changesName = values.name !== profile.name
-      parameters.changesNote = values.note !== profile.note
-      if (profile.source !== 'default') {
-        parameters.changesColor = values.color !== profile.color
-        parameters.changesProxy = values.proxyMode !== profile.proxy.mode ||
-          (values.proxyMode === 'manual' && values.proxyAddress !== profile.proxy.url)
-      }
-    }
-  }
-  if (plan.action === 'updateSettings') {
-    const settings = useManagerStore().config?.settings
-    if (settings) {
-      parameters.changesDefaultRoot = values.defaultRoot !== settings.defaultRoot
-      parameters.changesProxy = values.proxyMode !== settings.defaultProxy.mode ||
-        (values.proxyMode === 'manual' && values.proxyAddress !== settings.defaultProxy.url)
-    }
-  }
-  const selected = values.folder === 'profile' && typeof values.selectedId === 'string' ? values.selectedId : undefined
-  if (plan.targetResolution) parameters.targetResolution = plan.targetResolution
-  else if (selected) parameters.targetResolution = 'selected-by-user'
-  return { action: plan.action, targetId: plan.targetId ?? selected, parameters }
-}
-
-async function dispatch(plan: AssistantPlan, policy?: AssistantApprovalPolicy): Promise<AssistantPlan> {
-  if (plan.kind === 'result' || !policy || policy.mode === 'manual') return plan
+async function dispatch(plan: AssistantPlan, authorized: boolean): Promise<AssistantPlan> {
+  if (plan.kind === 'result' || !authorized) return plan
   if (plan.fields.length && (!plan.ready || fieldError(plan, plan.values))) return plan
-  return submitAssistantAction(plan, plan.values, policy)
+  return submitAssistantAction(plan, plan.values, authorized)
 }
 
-export async function submitAssistantAction(plan: Form, submitted: Values, policy?: AssistantApprovalPolicy): Promise<AssistantPlan> {
+export async function submitAssistantAction(plan: Form, submitted: Values, authorized = false): Promise<AssistantPlan> {
   const manager = useManagerStore()
   // A decision applies to this snapshot, including any values edited in the local form.
   const values: Values = Object.fromEntries(Object.entries(plan.fields.length ? { ...plan.values, ...submitted } : plan.values)
@@ -672,50 +618,20 @@ export async function submitAssistantAction(plan: Form, submitted: Values, polic
     const target = text(values, 'selectedId', '目标实例')
     if (!manager.profiles.some(({ id }) => id === target)) throw new Error('所选实例已变化，请重新选择。')
     const resolved = await prepare({ ...plan.data.input, target })
-    if (resolved.kind === 'form') resolved.targetResolution = 'selected-by-user'
-    return dispatch(resolved, policy)
+    return dispatch(resolved, authorized)
   }
   if (plan.data?.configRevision !== undefined && manager.config?.revision !== plan.data.configRevision && plan.data.input) {
     const refreshed = await prepare(plan.data.input)
     if (refreshed.kind === 'form') {
       refreshed.details = '配置已发生变化，请核对最新参数后提交。'
-      refreshed.targetResolution = plan.targetResolution
     }
     return refreshed
   }
-  const request = approvalRequest(plan, values)
-  const profile = request.targetId ? manager.profiles.find(({ id }) => id === request.targetId) : undefined
-  if (request.targetId && !profile) throw new Error('实例不存在，可能已被移除。')
-  const revision = manager.config?.revision
-  let approval: AssistantToolOutput['approval']
-  if (policy?.mode === 'auto') {
-    try {
-      const decision = await policy.review(request)
-      if (typeof decision?.approved !== 'boolean' || typeof decision.reason !== 'string' || !decision.reason.trim()) {
-        throw new Error('模型未返回有效的审批决定。')
-      }
-      approval = { approved: decision.approved, reason: decision.reason.trim() }
-    } catch (error) {
-      return result('自动审批失败，本次操作已停止。', undefined, readableError(error), 'error')
-    }
-    if (!approval.approved) {
-      const denied = result(`AI 拒绝了本次操作：${approval.reason}`, undefined, undefined, 'cancelled')
-      denied.output.approval = approval
-      return denied
-    }
-    if (manager.config?.revision !== revision) {
-      return result('审批期间配置已变更，请按最新配置重新发起操作。', undefined, undefined, 'cancelled')
-    }
-  } else if (policy && policy.mode !== 'manual' && policy.mode !== 'full') {
-    return result('无法识别当前审批模式。', undefined, undefined, 'error')
-  }
-  const next = await execute(plan, values, profile)
-  if (next.kind === 'form') {
-    next.targetResolution = plan.targetResolution
-    return dispatch(next, policy)
-  }
-  if (approval) next.output.approval = approval
-  return next
+  const selected = values.folder === 'profile' && typeof values.selectedId === 'string' ? values.selectedId : undefined
+  const target = plan.targetId ?? selected
+  const profile = target ? manager.profiles.find(({ id }) => id === target) : undefined
+  if (target && !profile) throw new Error('实例不存在，可能已被移除。')
+  return dispatch(await execute(plan, values, profile), authorized)
 }
 
 async function execute(plan: Form, values: Values, profile?: Profile): Promise<AssistantPlan> {
@@ -755,18 +671,15 @@ async function execute(plan: Form, values: Values, profile?: Profile): Promise<A
     case 'checkProxy':
       return checkProxy(proxyFrom(values))
     case 'createShortcut': {
-      const name = plan.data?.shortcutName ?? text(values, 'name', '快捷方式名称')
-      const replace = !!plan.data?.shortcutName
+      const name = text(values, 'name', '快捷方式名称')
+      const replace = plan.data?.replace === true
       try {
         await native<NativeMessage>({ action: 'shortcut', id: profile!.id, name, replace })
         void manager.refreshLogs().catch(() => {})
         return result('桌面快捷方式已创建。')
       } catch (reason) {
         if (replace || !(reason instanceof NativeError) || reason.code !== 'SHORTCUT_EXISTS') throw reason
-        return form(action, '覆盖同名快捷方式', {
-          description: `桌面已存在「${name}」，确认后替换。`,
-          targetId: profile!.id, data: { shortcutName: name }, submitLabel: '确认覆盖',
-        })
+        return result('同名快捷方式已存在。要覆盖它，请重新调用并指定 replace。', undefined, undefined, 'error')
       }
     }
     case 'openFolder': {

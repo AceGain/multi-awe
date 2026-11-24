@@ -1,4 +1,5 @@
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHashHistory, isNavigationFailure, NavigationFailureType } from 'vue-router'
+import { useSettingsDialogStore } from '@/stores/settings-dialog'
 
 export const router = createRouter({
   history: createWebHashHistory(),
@@ -22,15 +23,15 @@ export const router = createRouter({
     {
       path: '/settings',
       name: 'settings',
-      component: () => import('@/views/SettingsView.vue'),
-      children: [
-        {
-          path: 'assistant',
-          name: 'assistant-settings',
-          component: () => import('@/views/AssistantSettingsView.vue'),
-        },
-      ],
+      redirect: { name: 'instances' },
     },
+    { path: '/settings/assistant', name: 'assistant-settings', redirect: { name: 'assistant' } },
     { path: '/:pathMatch(.*)*', redirect: '/instances' },
   ],
+})
+
+router.afterEach((to, _from, failure) => {
+  if (failure && !isNavigationFailure(failure, NavigationFailureType.duplicated)) return
+  if (to.redirectedFrom?.name === 'settings') useSettingsDialogStore().show('general')
+  if (to.redirectedFrom?.name === 'assistant-settings') useSettingsDialogStore().show('agent')
 })

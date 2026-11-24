@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { CheckIcon, ChevronRightIcon, CircleAlertIcon, ClockIcon, LoaderCircleIcon, XIcon } from '@lucide/vue'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Button } from '@/components/ui/button'
 import type { AssistantPlan, AssistantToolOutput, AssistantValue } from '@/services/assistant-actions'
 import type { LocalRequest } from '@/services/assistant-conversation'
 import AssistantActionForm from './AssistantActionForm.vue'
+import AssistantQuestionForm from './AssistantQuestion.vue'
+import type { AssistantQuestion } from '@multi-awe/shared/assistant-local'
 import AssistantLocalDetails from './AssistantLocalDetails.vue'
+import { operationTarget, operationTitle } from './workspace-operation'
 
 defineProps<{
   plan?: AssistantPlan
@@ -14,6 +15,7 @@ defineProps<{
   revision?: number
   error?: string
   local?: LocalRequest
+  question?: AssistantQuestion
 }>()
 const emit = defineEmits<{ submit: [values: Record<string, AssistantValue>]; cancel: [] }>()
 const statuses = {
@@ -22,7 +24,6 @@ const statuses = {
   error: { label: '操作失败', icon: CircleAlertIcon },
   cancelled: { label: '已取消', icon: XIcon },
 }
-const localTitles = { readFile: '读取文件', writeFile: '写入文件', runCommand: '执行命令' }
 
 function localResult(data: AssistantToolOutput['data']) {
   if (typeof data === 'string') return data
@@ -48,24 +49,10 @@ function localResult(data: AssistantToolOutput['data']) {
 </script>
 
 <template>
-  <Card v-if="local && !plan" size="sm" class="w-full max-w-xl" :aria-busy="busy">
-    <CardHeader><CardTitle>{{ localTitles[local.input.action] }}</CardTitle></CardHeader>
-    <CardContent class="flex min-w-0 flex-col gap-3">
-      <AssistantLocalDetails :input="local.input" />
-      <p v-if="local.input.action === 'readFile'" class="text-sm text-muted-foreground">文件内容将作为工具结果提供给当前模型。</p>
-      <p v-if="local.input.action === 'writeFile'" class="text-sm text-muted-foreground">如果目标文件已存在，其内容将被覆盖。</p>
-      <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
-    </CardContent>
-    <CardFooter class="justify-end gap-2">
-      <Button v-if="!local.decision" type="button" variant="outline" size="sm" :disabled="busy" @click="emit('cancel')">拒绝</Button>
-      <Button type="button" size="sm" :disabled="busy" @click="emit('submit', {})">
-        <LoaderCircleIcon v-if="busy" data-icon="inline-start" class="animate-spin" />
-        {{ busy ? '正在处理…' : local.decision ? '核对执行结果' : '批准本次操作' }}
-      </Button>
-    </CardFooter>
-  </Card>
+  <AssistantQuestionForm v-if="question && !plan" :question="question" :busy="busy"
+    @submit="emit('submit', $event)" @cancel="emit('cancel')" />
   <AssistantActionForm
-    v-else-if="plan?.kind === 'form'" :key="revision" :plan="plan" :busy="!!busy" :error="error"
+    v-else-if="plan?.kind === 'form' && plan.fields.length" :key="revision" :plan="plan" :busy="!!busy" :error="error"
     @submit="emit('submit', $event)" @cancel="emit('cancel')"
   />
   <Collapsible v-else-if="plan?.kind === 'result'" class="min-w-0" :aria-busy="!!busy">
@@ -75,8 +62,8 @@ function localResult(data: AssistantToolOutput['data']) {
       <component :is="statuses[plan.output.status].icon" class="size-4 shrink-0" :class="{ 'text-destructive': plan.output.status === 'error' }" aria-hidden="true" />
       <span class="shrink-0" :class="{ 'text-destructive': plan.output.status === 'error' }">{{ statuses[plan.output.status].label }}</span>
       <template v-if="local">
-        <span class="shrink-0">{{ local.input.action === 'runCommand' ? (local.input.shell === 'cmd' ? 'CMD' : 'PowerShell') : localTitles[local.input.action] }}</span>
-        <span class="truncate font-mono text-xs">{{ local.input.action === 'runCommand' ? local.input.command : local.input.path }}</span>
+        <span class="shrink-0">{{ operationTitle(local.input) }}</span>
+        <span class="truncate font-mono text-xs">{{ operationTarget(local.input) }}</span>
       </template>
       <span v-else class="truncate">{{ plan.output.message }}</span>
       <ChevronRightIcon class="size-3.5 shrink-0 group-data-[state=open]:rotate-90" aria-hidden="true" />
@@ -84,7 +71,7 @@ function localResult(data: AssistantToolOutput['data']) {
     <CollapsibleContent class="mt-1 mb-2 ml-2 flex min-w-0 flex-col gap-3 border-l pl-4 text-sm select-text">
       <p class="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{{ plan.output.message }}</p>
       <p v-if="plan.output.approval" class="break-words text-muted-foreground">
-        {{ plan.output.approval.approved ? 'AI 已批准' : 'AI 拒绝' }} · {{ plan.output.approval.reason }}
+        {{ plan.output.approval.approved ? 'AI 已批准' : 'AI 转交人工审批' }} · {{ plan.output.approval.reason }}
       </p>
       <p v-if="plan.details" class="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{{ plan.details }}</p>
       <AssistantLocalDetails v-if="local" :input="local.input" />
@@ -92,7 +79,7 @@ function localResult(data: AssistantToolOutput['data']) {
     </CollapsibleContent>
   </Collapsible>
   <p v-else class="flex items-center gap-2 py-1 text-sm text-muted-foreground" role="status">
-    <LoaderCircleIcon class="size-4 animate-spin" aria-hidden="true" />
-    正在准备操作…
+    <LoaderCircleIcon v-if="busy" class="size-4 animate-spin" aria-hidden="true" />
+    {{ busy ? '正在处理操作…' : '等待审批' }}
   </p>
 </template>

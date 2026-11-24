@@ -1,31 +1,44 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useElementSize } from '@vueuse/core'
-import { ArrowDownIcon, LoaderCircleIcon, MessageCircleIcon, PlusIcon, Settings2Icon } from '@lucide/vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { useElementSize, useResizeObserver } from '@vueuse/core'
+import { ArrowDownIcon, ChevronRightIcon, LoaderCircleIcon, PlusIcon, Settings2Icon, SparklesIcon } from '@lucide/vue'
 import AssistantAttachmentChip from '@/components/assistant/AssistantAttachmentChip.vue'
 import AssistantComposer from '@/components/assistant/AssistantComposer.vue'
-import { RouterLink } from 'vue-router'
 import AssistantActionCard from '@/components/assistant/AssistantActionCard.vue'
+import AssistantApprovalPrompt from '@/components/assistant/AssistantApprovalPrompt.vue'
+import AssistantResponse from '@/components/assistant/AssistantResponse.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { desktop } from '@/services/native'
 import { useAssistantStore } from '@/stores/assistant'
 import { useManagerStore } from '@/stores/manager'
+import { useSettingsDialogStore } from '@/stores/settings-dialog'
 
 const assistant = useAssistantStore()
 const manager = useManagerStore()
+const settings = useSettingsDialogStore()
 const scroll = ref<HTMLElement>()
+const content = ref<HTMLElement>()
 const composer = ref<HTMLElement>()
 const { height: composerHeight } = useElementSize(composer, { width: 0, height: 0 }, { box: 'border-box' })
 const atEnd = ref(true)
 const newChatOpen = ref(false)
 const hasContent = computed(() => !!(assistant.messages.length || assistant.localIds.length || assistant.draft || assistant.attachments.length))
 const canRecover = computed(() => !!manager.error && (!manager.config || manager.errorCode === 'CONFIG_CORRUPT'))
+const approval = computed(() => {
+  for (const [id, card] of Object.entries(assistant.cards)) {
+    if (card.busy) continue
+    if (card.local && !card.plan) return { id, local: card.local, error: card.error }
+    if (card.plan?.kind === 'form' && !card.plan.fields.length) return { id, plan: card.plan, error: card.error }
+  }
+})
+const inlineLocalIds = computed(() => assistant.localIds.filter(id => id !== approval.value?.id))
 
 function updateScroll() {
   const view = scroll.value
@@ -58,9 +71,9 @@ function continueModelChange() {
   assistant.modelChange = undefined
 }
 
-watch(() => [composerHeight.value, assistant.messages.length, assistant.messages.at(-1)?.parts.map(part => part.type === 'text' ? part.text.length : part.type).join(','), ...Object.values(assistant.cards)], () => {
+useResizeObserver(content, () => {
   if (atEnd.value) scrollToLatest()
-}, { flush: 'post' })
+})
 onMounted(() => {
   void assistant.connect()
   scrollToLatest()
@@ -70,10 +83,11 @@ onMounted(() => {
 <template>
   <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="MultiAWE 助手对话">
     <Teleport v-if="desktop" to="#page-actions">
-      <Button as-child variant="ghost" size="sm" class="workspace-action">
-        <RouterLink :to="{ name: 'assistant-settings' }" aria-label="AI 供应商" title="AI 供应商">
-          <Settings2Icon data-icon="inline-start" /> <span class="action-label">AI 供应商</span>
-        </RouterLink>
+      <Button
+        type="button" variant="ghost" size="sm" class="workspace-action"
+        aria-label="AI 供应商" title="AI 供应商" aria-haspopup="dialog" @click="settings.show('agent')"
+      >
+        <Settings2Icon data-icon="inline-start" /> <span class="action-label">AI 供应商</span>
       </Button>
       <Button
         variant="ghost" size="sm" class="workspace-action" aria-label="新对话" title="新对话" :disabled="assistant.busy || !hasContent"
@@ -86,7 +100,7 @@ onMounted(() => {
     <div ref="scroll" class="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
       :style="{ scrollPaddingBottom: (composerHeight + 12) + 'px' }" @scroll.passive="updateScroll"
     >
-      <div class="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 sm:px-5">
+      <div ref="content" class="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 sm:px-5">
         <div class="flex min-w-0 flex-1 flex-col gap-4 pt-5 pb-6 sm:pt-8">
           <Alert v-if="canRecover" variant="destructive">
             <AlertTitle>配置读取失败</AlertTitle>
@@ -104,7 +118,7 @@ onMounted(() => {
 
           <Empty v-if="!desktop" class="m-auto">
             <EmptyHeader>
-              <EmptyMedia variant="icon"><MessageCircleIcon /></EmptyMedia>
+              <EmptyMedia variant="icon"><SparklesIcon /></EmptyMedia>
               <EmptyTitle>请在桌面应用中打开助手</EmptyTitle>
               <EmptyDescription>助手使用本机实例、设置和托盘会话。</EmptyDescription>
             </EmptyHeader>
@@ -125,13 +139,11 @@ onMounted(() => {
               <EmptyTitle>尚未配置 AI 供应商</EmptyTitle>
               <EmptyDescription>配置供应商、模型和 API 密钥后，即可开始对话。</EmptyDescription>
             </EmptyHeader>
-            <Button as-child size="sm">
-              <RouterLink :to="{ name: 'assistant-settings' }">配置 AI 供应商</RouterLink>
-            </Button>
+            <Button type="button" size="sm" aria-haspopup="dialog" @click="settings.show('agent')">配置 AI 供应商</Button>
           </Empty>
           <Empty v-else-if="assistant.model?.configured && !assistant.messages.length && !assistant.localIds.length && !canRecover" class="m-auto">
             <EmptyHeader>
-              <EmptyMedia variant="icon"><MessageCircleIcon /></EmptyMedia>
+              <EmptyMedia variant="icon"><SparklesIcon /></EmptyMedia>
               <EmptyTitle>你想让助手做什么？</EmptyTitle>
               <EmptyDescription>可以从「查看运行中的实例」或「导出 B 的登录状态」开始。</EmptyDescription>
             </EmptyHeader>
@@ -145,9 +157,18 @@ onMounted(() => {
             >
               <span class="sr-only">{{ message.role === 'user' ? '你' : '助手' }}</span>
               <template v-for="(part, index) in message.parts" :key="`${message.id}-${index}`">
-                <p v-if="part.type === 'text'" class="break-words whitespace-pre-wrap text-sm leading-relaxed">{{ part.text }}</p>
+                <AssistantResponse v-if="part.type === 'text' && message.role === 'assistant'" :text="part.text"
+                  :streaming="assistant.generating && assistant.pending?.responseId === message.id && index === message.parts.length - 1" />
+                <p v-else-if="part.type === 'text'" class="break-words whitespace-pre-wrap text-sm leading-relaxed">{{ part.text }}</p>
+                <Collapsible v-else-if="part.type === 'reasoning-summary' && part.text.trim()" class="min-w-0">
+                  <CollapsibleTrigger class="group inline-flex items-center gap-1 py-1 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                    {{ part.kind === 'thinking' ? '思考内容' : '思考摘要' }}
+                    <ChevronRightIcon class="size-3.5 group-data-[state=open]:rotate-90" aria-hidden="true" />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent class="mt-1 border-l pl-3 text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{{ part.text }}</CollapsibleContent>
+                </Collapsible>
                 <AssistantAttachmentChip v-else-if="part.type === 'attachment'" :file="part.file" />
-                <template v-else-if="part.type === 'tool'">
+                <template v-else-if="part.type === 'tool' && part.toolCallId !== approval?.id">
                   <AssistantActionCard
                     v-if="assistant.cards[part.toolCallId]"
                     v-bind="assistant.cards[part.toolCallId]"
@@ -161,9 +182,9 @@ onMounted(() => {
             </article>
           </div>
 
-          <div v-if="assistant.localIds.length" class="flex flex-col gap-3">
+          <div v-if="inlineLocalIds.length" class="flex flex-col gap-3">
             <AssistantActionCard
-              v-for="id in assistant.localIds" :key="id" v-bind="assistant.cards[id] ?? {}"
+              v-for="id in inlineLocalIds" :key="id" v-bind="assistant.cards[id] ?? {}"
               @submit="assistant.submit(id, $event)" @cancel="assistant.cancel(id)"
             />
           </div>
@@ -186,7 +207,13 @@ onMounted(() => {
             class="pointer-events-auto absolute bottom-full left-1/2 mb-2 -translate-x-1/2 rounded-full bg-background shadow-sm dark:bg-background"
             aria-label="跳到最新消息" title="跳到最新消息" @click="scrollToLatest()"
           ><ArrowDownIcon /></Button>
-          <div class="pointer-events-auto"><AssistantComposer @send="send" /></div>
+          <div class="pointer-events-auto">
+            <AssistantApprovalPrompt
+              v-if="approval" :key="approval.id" :request-id="approval.id" :local="approval.local" :plan="approval.plan" :error="approval.error"
+              @allow="assistant.submit" @deny="assistant.cancel"
+            />
+            <AssistantComposer v-else @send="send" />
+          </div>
         </div>
       </div>
     </div>
@@ -204,7 +231,7 @@ onMounted(() => {
       </AlertDialogContent>
     </AlertDialog>
 
-    <AlertDialog :open="!!assistant.modelChange" @update:open="value => { if (!value) continueModelChange() }">
+    <AlertDialog :open="!settings.open && !!assistant.modelChange" @update:open="value => { if (!value) continueModelChange() }">
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>模型已切换</AlertDialogTitle>

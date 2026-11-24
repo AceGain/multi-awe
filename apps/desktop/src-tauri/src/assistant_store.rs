@@ -483,6 +483,23 @@ pub(crate) async fn delete_secret(app: AppHandle, id: String) -> Result<(), Stri
 }
 
 #[tauri::command]
+pub(crate) async fn assistant_tavily_key(secret: Option<String>) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        const ID: &str = "tavily-search";
+        if let Some(value) = secret {
+            if value.trim().is_empty() {
+                credential_delete(ID)?;
+            } else {
+                credential_write(ID, value.trim())?;
+            }
+        }
+        credential_read(ID)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn assistant_profiles_list(
     app: AppHandle,
 ) -> Result<Vec<AssistantProfile>, String> {

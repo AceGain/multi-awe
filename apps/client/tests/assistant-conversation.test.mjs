@@ -127,3 +127,15 @@ test('incomplete network streams and model generation errors have different retr
   await assert.rejects(Array.fromAsync(turnEvents(new Response('{"type":"text","text":"partial"}'))), /中断/)
   await assert.rejects(Array.fromAsync(turnEvents(new Response('{"type":"error","message":"模型不可用"}'))), GenerationError)
 })
+
+test('only labeled public summary text is accepted from the reasoning stream', async () => {
+  const events = body => Array.fromAsync(turnEvents(new Response(body + '\n{"type":"done"}')))
+  assert.deepEqual(await events('{"type":"reasoning-summary","id":"first","text":"摘要"}'),
+    [{ type: 'reasoning-summary', id: 'first', text: '摘要' }, { type: 'done' }])
+  assert.deepEqual(await events('{"type":"reasoning-summary","id":"agnes","kind":"thinking","text":"思考"}'),
+    [{ type: 'reasoning-summary', id: 'agnes', kind: 'thinking', text: '思考' }, { type: 'done' }])
+  await assert.rejects(events('{"type":"reasoning","text":"unclassified"}'), /未知/)
+  await assert.rejects(events('{"type":"reasoning-summary","id":"first","text":null}'), /未知/)
+  await assert.rejects(events('{"type":"reasoning-summary","text":"缺少 ID"}'), /未知/)
+  await assert.rejects(events('{"type":"reasoning-summary","id":"","text":"缺少 ID"}'), /未知/)
+})

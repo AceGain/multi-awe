@@ -21,12 +21,10 @@ import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import ProxyFields from '@/components/ProxyFields.vue'
 import { useManagerStore } from '@/stores/manager'
-import { usePreferencesStore } from '@/stores/preferences'
 import { chooseDirectory } from '@/services/native'
 
 const props = defineProps<{ settings: Settings }>()
 const manager = useManagerStore()
-const preferences = usePreferencesStore()
 const form = useForm({
   defaultValues: structuredClone(JSON.parse(JSON.stringify(props.settings))) as Settings,
   validators: { onSubmit: SettingsSchema },
@@ -42,25 +40,10 @@ async function browse() {
     manager.report(reason)
   }
 }
-function theme(value: unknown) {
-  if (value === 'auto' || value === 'light' || value === 'dark') {
-    form.setFieldValue('theme', value)
-    preferences.setTheme(value)
-  }
-}
 </script>
 
 <template>
-  <form
-    id="manager-settings"
-    class="flex flex-col gap-4"
-    @submit.prevent.stop="form.handleSubmit()"
-  >
-    <Teleport to="#page-actions">
-      <Button size="sm" type="submit" form="manager-settings" :disabled="manager.busy.settings">
-        {{ manager.busy.settings ? '保存中…' : '保存设置' }}
-      </Button>
-    </Teleport>
+  <form class="flex flex-col gap-4" @submit.prevent.stop="form.handleSubmit()">
     <section aria-labelledby="settings-data-heading" class="min-w-0 border">
       <header class="border-b px-3 py-2">
         <h2 id="settings-data-heading" class="text-sm font-medium">资料与网络</h2>
@@ -113,32 +96,10 @@ function theme(value: unknown) {
     </section>
     <section aria-labelledby="settings-window-heading" class="min-w-0 border">
       <header class="border-b px-3 py-2">
-        <h2 id="settings-window-heading" class="text-sm font-medium">外观与窗口</h2>
+        <h2 id="settings-window-heading" class="text-sm font-medium">窗口行为</h2>
       </header>
       <div class="p-3">
         <FieldGroup class="gap-4">
-          <form.Field name="theme" v-slot="{ field }">
-            <Field
-              orientation="responsive"
-              class="@md/field-group:*:data-[slot=field-label]:w-28 @md/field-group:*:data-[slot=field-label]:flex-none"
-            >
-              <FieldLabel id="theme-label">界面主题</FieldLabel>
-              <FieldContent class="min-w-0">
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  size="sm"
-                  :model-value="field.state.value"
-                  aria-labelledby="theme-label"
-                  @update:model-value="theme"
-                >
-                  <ToggleGroupItem value="auto">跟随系统</ToggleGroupItem>
-                  <ToggleGroupItem value="light">浅色</ToggleGroupItem>
-                  <ToggleGroupItem value="dark">深色</ToggleGroupItem>
-                </ToggleGroup>
-              </FieldContent>
-            </Field>
-          </form.Field>
           <form.Field name="closeBehavior" v-slot="{ field }">
             <Field
               orientation="responsive"
@@ -206,5 +167,10 @@ function theme(value: unknown) {
         </div>
       </div>
     </section>
+    <div class="sticky bottom-0 flex justify-end border-t bg-popover pt-3">
+      <Button size="sm" type="submit" :disabled="manager.busy.settings">
+        {{ manager.busy.settings ? '保存中…' : '保存设置' }}
+      </Button>
+    </div>
   </form>
 </template>
