@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { ChevronRightIcon } from '@lucide/vue'
 import { formatBytes, formatRate, type IoSampling, type ProcessInfo } from '@multi-awe/shared'
+import { Button } from '@/components/ui/button'
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from '@/components/ui/table'
 import { visibleProcessRows } from '@/lib/processes'
 
@@ -48,21 +50,23 @@ function toggle(pid: number) {
     <TableBody>
       <TableRow v-for="{ process, depth } in rows" :key="`${process.pid}:${process.createdAt}`">
         <TableCell>
-          <button
-            v-if="parentIds.has(process.pid)"
-            type="button"
-            class="mr-1 inline-block w-4 text-center text-muted-foreground"
-            :aria-label="collapsed.has(process.pid) ? '展开子进程' : '折叠子进程'"
-            @click="toggle(process.pid)"
-          >{{ collapsed.has(process.pid) ? '▸' : '▾' }}</button>
-          <span v-else class="mr-1 inline-block w-4" />
-          <span
-            :style="{ paddingLeft: `${depth * 16}px` }"
-            :title="process.name"
-            class="block truncate font-mono text-xs"
-          >
-            {{ process.name }}
-          </span>
+          <div class="flex min-w-0 items-center gap-1" :style="{ paddingInlineStart: `${depth * 16}px` }">
+            <Button
+              v-if="parentIds.has(process.pid)"
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              :aria-expanded="!collapsed.has(process.pid)"
+              :aria-label="collapsed.has(process.pid) ? '展开子进程' : '折叠子进程'"
+              @click="toggle(process.pid)"
+            >
+              <ChevronRightIcon data-icon="inline-start" class="group-aria-expanded/button:rotate-90" aria-hidden="true" />
+            </Button>
+            <span v-else class="size-6 shrink-0" aria-hidden="true" />
+            <span :title="process.name" class="min-w-0 truncate font-mono text-xs">
+              {{ process.name }}
+            </span>
+          </div>
         </TableCell>
         <TableCell class="text-left font-mono text-xs tabular-nums">{{ process.pid }}</TableCell>
         <TableCell class="text-left tabular-nums">
