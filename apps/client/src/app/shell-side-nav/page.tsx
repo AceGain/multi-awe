@@ -159,7 +159,7 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
         const profiles = manager.profiles.filter(profile => profile.app === app)
         if (!profiles.length) return null
         return <SideNavItem key={app} label={appLabels[app]} aria-label={appLabels[app]} icon={collapsed && <AppMark app={app} />} collapsible>
-          <VStack gap={0.5}>
+          <VStack gap={0.5} className="instance-nav-items">
             {profiles.map(profile => <InstanceNavItem key={profile.id} profile={profile} manager={manager}
               selected={detail?.params.id === profile.id} closeDrawer={closeDrawer} edit={edit} />)}
           </VStack>
