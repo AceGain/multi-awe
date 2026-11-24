@@ -3,6 +3,7 @@ import { useForm } from '@tanstack/vue-form'
 import { SettingsSchema, type Settings } from '@multi-awe/shared'
 import { invoke } from '@tauri-apps/api/core'
 import { FolderOpenIcon, RefreshCwIcon } from '@lucide/vue'
+import SettingsRow from '@/components/SettingsRow.vue'
 import {
   Field,
   FieldContent,
@@ -43,99 +44,86 @@ async function browse() {
 </script>
 
 <template>
-  <form class="flex flex-col gap-4" @submit.prevent.stop="form.handleSubmit()">
-    <section aria-labelledby="settings-data-heading" class="min-w-0 border">
-      <header class="border-b px-3 py-2">
-        <h2 id="settings-data-heading" class="text-sm font-medium">资料与网络</h2>
-      </header>
-      <div class="p-3">
-        <FieldGroup class="gap-4">
-          <form.Field name="defaultRoot" v-slot="{ field }">
-            <Field
-              orientation="responsive"
-              class="@md/field-group:*:data-[slot=field-label]:w-28 @md/field-group:*:data-[slot=field-label]:flex-none"
-              :data-invalid="field.state.meta.errors.length > 0"
-            >
-              <FieldLabel for="default-root">默认资料根目录</FieldLabel>
-              <FieldContent class="min-w-0">
-                <InputGroup>
-                  <InputGroupInput
-                    id="default-root"
-                    :model-value="field.state.value"
-                    :aria-invalid="field.state.meta.errors.length > 0"
-                    @update:model-value="
-                      (value: string | number) => field.handleChange(String(value))
-                    "
-                  />
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupButton type="button" aria-label="选择默认资料目录" @click="browse">
-                      <FolderOpenIcon />
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                </InputGroup>
-                <FieldDescription>新建实例使用默认目录和代理。助手的默认目录由资料根目录决定。</FieldDescription>
-                <FieldError :errors="field.state.meta.errors" />
-              </FieldContent>
-            </Field>
-          </form.Field>
-          <form.Field name="defaultProxy" v-slot="{ field }">
-            <ProxyFields
-              compact
-              :model-value="field.state.value"
-              :errors="
-                field.state.meta.errors.map((error) =>
-                  typeof error === 'string' ? error : (error?.message ?? '代理配置无效'),
-                )
-              "
-              id="default-proxy"
-              @update:model-value="(value) => field.handleChange(value)"
-            />
-          </form.Field>
-        </FieldGroup>
-      </div>
-    </section>
-    <section aria-labelledby="settings-window-heading" class="min-w-0 border">
-      <header class="border-b px-3 py-2">
-        <h2 id="settings-window-heading" class="text-sm font-medium">窗口行为</h2>
-      </header>
-      <div class="p-3">
-        <FieldGroup class="gap-4">
-          <form.Field name="closeBehavior" v-slot="{ field }">
-            <Field
-              orientation="responsive"
-              class="@md/field-group:*:data-[slot=field-label]:w-28 @md/field-group:*:data-[slot=field-label]:flex-none"
-            >
-              <FieldLabel id="close-label">关闭窗口时</FieldLabel>
-              <FieldContent class="min-w-0">
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  size="sm"
+  <form @submit.prevent.stop="form.handleSubmit()">
+    <SettingsRow title="资料与网络">
+      <FieldGroup class="gap-4 pb-4">
+        <form.Field name="defaultRoot" v-slot="{ field }">
+          <Field
+            orientation="responsive"
+            class="@md/field-group:*:data-[slot=field-label]:w-28 @md/field-group:*:data-[slot=field-label]:flex-none"
+            :data-invalid="field.state.meta.errors.length > 0"
+          >
+            <FieldLabel for="default-root">默认资料根目录</FieldLabel>
+            <FieldContent class="min-w-0">
+              <InputGroup>
+                <InputGroupInput
+                  id="default-root"
                   :model-value="field.state.value"
-                  aria-labelledby="close-label"
+                  :aria-invalid="field.state.meta.errors.length > 0"
                   @update:model-value="
-                    (value) => {
-                      if (value) field.handleChange(value as Settings['closeBehavior'])
-                    }
+                    (value: string | number) => field.handleChange(String(value))
                   "
-                >
-                  <ToggleGroupItem value="tray">隐藏到托盘</ToggleGroupItem>
-                  <ToggleGroupItem value="exit">退出管理器</ToggleGroupItem>
-                </ToggleGroup>
-                <FieldDescription
-                  >退出管理器后，运行中的独立实例仍可通过托盘打开。点击 MultiAWE 图标可恢复已隐藏的窗口。</FieldDescription
-                >
-              </FieldContent>
-            </Field>
-          </form.Field>
-        </FieldGroup>
-      </div>
-    </section>
-    <section aria-labelledby="settings-environment-heading" class="min-w-0 border">
-      <header class="border-b px-3 py-2">
-        <h2 id="settings-environment-heading" class="text-sm font-medium">本机环境</h2>
-      </header>
-      <div class="flex flex-col gap-3 p-3">
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton type="button" aria-label="选择默认资料目录" @click="browse">
+                    <FolderOpenIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+              <FieldDescription>新建实例使用默认目录和代理。助手的默认目录由资料根目录决定。</FieldDescription>
+              <FieldError :errors="field.state.meta.errors" />
+            </FieldContent>
+          </Field>
+        </form.Field>
+        <form.Field name="defaultProxy" v-slot="{ field }">
+          <ProxyFields
+            compact
+            :model-value="field.state.value"
+            :errors="
+              field.state.meta.errors.map((error) =>
+                typeof error === 'string' ? error : (error?.message ?? '代理配置无效'),
+              )
+            "
+            id="default-proxy"
+            @update:model-value="(value) => field.handleChange(value)"
+          />
+        </form.Field>
+      </FieldGroup>
+    </SettingsRow>
+    <SettingsRow title="窗口行为">
+      <FieldGroup class="gap-4 pb-4">
+        <form.Field name="closeBehavior" v-slot="{ field }">
+          <Field
+            orientation="responsive"
+            class="@md/field-group:*:data-[slot=field-label]:w-28 @md/field-group:*:data-[slot=field-label]:flex-none"
+          >
+            <FieldLabel id="close-label">关闭窗口时</FieldLabel>
+            <FieldContent class="min-w-0">
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                :model-value="field.state.value"
+                aria-labelledby="close-label"
+                @update:model-value="
+                  (value) => {
+                    if (value) field.handleChange(value as Settings['closeBehavior'])
+                  }
+                "
+              >
+                <ToggleGroupItem value="tray">隐藏到托盘</ToggleGroupItem>
+                <ToggleGroupItem value="exit">退出管理器</ToggleGroupItem>
+              </ToggleGroup>
+              <FieldDescription
+                >退出管理器后，运行中的独立实例仍可通过托盘打开。点击 MultiAWE 图标可恢复已隐藏的窗口。</FieldDescription
+              >
+            </FieldContent>
+          </Field>
+        </form.Field>
+      </FieldGroup>
+    </SettingsRow>
+    <SettingsRow title="本机环境">
+      <div class="flex flex-col gap-3 pb-4">
         <dl class="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
           <dt class="text-muted-foreground">ChatGPT</dt>
           <dd>{{ manager.installation?.version ?? '未检测到' }}</dd>
@@ -166,8 +154,8 @@ async function browse() {
           >
         </div>
       </div>
-    </section>
-    <div class="sticky bottom-0 flex justify-end border-t bg-popover pt-3">
+    </SettingsRow>
+    <div class="flex justify-end pt-4">
       <Button size="sm" type="submit" :disabled="manager.busy.settings">
         {{ manager.busy.settings ? '保存中…' : '保存设置' }}
       </Button>

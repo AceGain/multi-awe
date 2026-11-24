@@ -6,7 +6,7 @@ import { useForm } from '@tanstack/vue-form'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { CardContent, CardFooter } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
@@ -23,6 +23,7 @@ type Draft = Omit<AssistantProfile, 'id' | 'name' | 'createdAt' | 'updatedAt' | 
 }
 
 const { settings } = defineProps<{ settings: AssistantModelSettings }>()
+const emit = defineEmits<{ busy: [value: boolean]; close: [] }>()
 const assistant = useAssistantStore()
 const formId = useId()
 const operation = ref<'test' | 'save'>()
@@ -119,6 +120,7 @@ const form = useForm({
     if (disabled.value) return
     const action = submitting.value
     operation.value = action
+    emit('busy', true)
     failure.value = ''
     testPassed.value = false
     try {
@@ -131,11 +133,13 @@ const form = useForm({
         const saved = await assistant.saveAndActivateProfile(profile, key)
         form.reset(makeDraft(saved))
         toast.success('配置已保存并启用')
+        emit('close')
       }
     } catch (error) {
       failure.value = error instanceof Error ? error.message : '供应商请求失败。'
     } finally {
       operation.value = undefined
+      emit('busy', false)
     }
   },
 })
@@ -304,203 +308,202 @@ onUnmounted(cancelCatalog)
 
 <template>
   <div class="min-w-0">
-    <p v-if="assistant.profilesLoading" class="text-sm text-muted-foreground" role="status">正在读取配置…</p>
-    <Alert v-else-if="assistant.profilesError" variant="destructive">
-      <AlertTitle>无法读取供应商配置</AlertTitle>
-      <AlertDescription class="flex flex-col items-start gap-2">
-        <p class="break-words">{{ assistant.profilesError }}</p>
-        <Button type="button" size="sm" variant="outline" @click="loadConfiguration">重新读取</Button>
-      </AlertDescription>
-    </Alert>
+    <CardContent v-if="assistant.profilesLoading || assistant.profilesError" class="py-4">
+      <p v-if="assistant.profilesLoading" class="text-sm text-muted-foreground" role="status">正在读取配置…</p>
+      <Alert v-else variant="destructive">
+        <AlertTitle>无法读取供应商配置</AlertTitle>
+        <AlertDescription class="flex flex-col items-start gap-2">
+          <p class="wrap-anywhere">{{ assistant.profilesError }}</p>
+          <Button type="button" size="sm" variant="outline" @click="loadConfiguration">重新读取</Button>
+        </AlertDescription>
+      </Alert>
+    </CardContent>
     <form v-else-if="ready" class="min-w-0" @submit.prevent="submit">
-      <Card class="min-w-0 overflow-visible pb-0">
-        <CardHeader v-if="assistant.model?.configured">
-          <CardTitle class="break-words">已启用的默认模型</CardTitle>
-          <p class="break-all text-sm text-muted-foreground">{{ assistant.model.model }}</p>
-        </CardHeader>
-        <CardContent class="flex flex-col gap-5">
-          <FieldSet :disabled="disabled">
-            <FieldLegend>连接</FieldLegend>
-            <FieldGroup class="gap-4">
-              <form.Field
-                v-slot="{ field }" name="provider"
-                :validators="{ onSubmit: ({ value }) => providerNamePattern.test(value.trim()) ? undefined : '请填写由字母、数字和连字符组成的供应商名称。' }"
-              >
-                <Field :data-invalid="field.state.meta.errors.length > 0">
-                  <FieldLabel :for="formId + '-provider'">供应商名称</FieldLabel>
-                  <Input
-                    :id="formId + '-provider'" :model-value="field.state.value" maxlength="128" placeholder="例如 OpenAI、Anthropic 或 OpenRouter"
-                    :aria-invalid="field.state.meta.errors.length > 0" @update:model-value="updateProvider"
-                    @focus="editingConnection = true" @blur="editingConnection = false"
-                  />
-                  <FieldError v-if="field.state.meta.errors.length" :errors="field.state.meta.errors" />
-                </Field>
-              </form.Field>
-              <Field>
-                <FieldLabel :for="formId + '-url'">API 地址</FieldLabel>
+      <CardContent class="flex flex-col gap-3 py-4">
+        <FieldSet :disabled="disabled" class="min-w-0">
+          <FieldLegend variant="label" class="mb-2">连接</FieldLegend>
+          <FieldGroup class="grid gap-x-4 gap-y-3 @min-[35rem]/settings:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <form.Field
+              v-slot="{ field }" name="provider"
+              :validators="{ onSubmit: ({ value }) => providerNamePattern.test(value.trim()) ? undefined : '请填写由字母、数字和连字符组成的供应商名称。' }"
+            >
+              <Field class="min-w-0 gap-1.5" :data-invalid="field.state.meta.errors.length > 0">
+                <FieldLabel :for="formId + '-provider'">供应商名称</FieldLabel>
                 <Input
-                  :id="formId + '-url'" type="url" maxlength="2048" :model-value="draft.baseUrl" :placeholder="defaultAddress ?? 'https://api.example.com/v1'"
-                  @update:model-value="(value: string | number) => form.setFieldValue('baseUrl', String(value))"
+                  :id="formId + '-provider'" :model-value="field.state.value" maxlength="128" placeholder="例如 openai"
+                  :aria-invalid="field.state.meta.errors.length > 0" @update:model-value="updateProvider"
                   @focus="editingConnection = true" @blur="editingConnection = false"
                 />
-                <FieldDescription>填写 API 基础地址，例如 https://api.example.com/v1。已登记供应商可留空。</FieldDescription>
+                <FieldError v-if="field.state.meta.errors.length" :errors="field.state.meta.errors" />
               </Field>
-              <Field>
-                <FieldLabel :id="formId + '-protocol'">接口协议</FieldLabel>
-                <ToggleGroup
-                  type="single" variant="outline" size="sm" class="max-w-full flex-wrap"
-                  :model-value="draft.api ?? ''" :disabled="disabled" :aria-labelledby="formId + '-protocol'"
-                  @update:model-value="updateProtocol"
-                >
-                  <ToggleGroupItem v-for="protocol in protocols" :key="protocol.value" :value="protocol.value">{{ protocol.label }}</ToggleGroupItem>
-                </ToggleGroup>
-                <FieldDescription v-if="!draft.api">留空时使用供应商默认协议。</FieldDescription>
+            </form.Field>
+            <Field class="min-w-0 gap-1.5">
+              <FieldLabel :for="formId + '-url'">API 地址</FieldLabel>
+              <Input
+                :id="formId + '-url'" type="url" maxlength="2048" :model-value="draft.baseUrl" :placeholder="defaultAddress ?? 'https://api.example.com/v1'"
+                @update:model-value="(value: string | number) => form.setFieldValue('baseUrl', String(value))"
+                @focus="editingConnection = true" @blur="editingConnection = false"
+              />
+              <FieldDescription v-if="defaultAddress">留空使用供应商默认地址。</FieldDescription>
+            </Field>
+            <form.Field v-slot="{ field }" name="apiKey">
+              <Field class="min-w-0 gap-1.5">
+                <FieldLabel :for="formId + '-key'">API 密钥</FieldLabel>
+                <Input
+                  :id="formId + '-key'" type="password" maxlength="8192" autocomplete="new-password"
+                  :model-value="field.state.value" :placeholder="previousConnection ? '留空以保留现有凭据' : '输入供应商 API 密钥'"
+                  @update:model-value="value => field.handleChange(String(value))"
+                  @focus="editingConnection = true" @blur="editingConnection = false"
+                />
+                <FieldDescription v-if="!previousConnection">使用环境变量或无需认证的本地服务时可留空。</FieldDescription>
               </Field>
-              <form.Field v-slot="{ field }" name="apiKey">
-                <Field>
-                  <FieldLabel :for="formId + '-key'">API 密钥</FieldLabel>
-                  <Input
-                    :id="formId + '-key'" type="password" maxlength="8192" autocomplete="new-password"
-                    :model-value="field.state.value" :placeholder="previousConnection ? '留空以保留现有凭据' : '输入供应商 API 密钥'"
-                    @update:model-value="value => field.handleChange(String(value))"
-                    @focus="editingConnection = true" @blur="editingConnection = false"
-                  />
-                  <FieldDescription v-if="!previousConnection">使用环境变量或无需认证的本地服务时可留空。</FieldDescription>
-                </Field>
-              </form.Field>
-            </FieldGroup>
-          </FieldSet>
-
-          <Separator />
-
-          <FieldSet :disabled="disabled">
-            <FieldLegend>模型参数</FieldLegend>
-            <FieldGroup class="grid gap-4 @min-[32rem]/settings:grid-cols-2">
-              <form.Field
-                v-slot="{ field }" name="modelId"
-                :validators="{ onSubmit: ({ value }) => /^[a-zA-Z0-9][a-zA-Z0-9._:@-]*(\/[a-zA-Z0-9][a-zA-Z0-9._:@-]*)*$/.test(value.trim()) ? undefined : '请输入供应商提供的模型 ID。' }"
+            </form.Field>
+            <Field class="min-w-0 gap-1.5">
+              <FieldLabel :id="formId + '-protocol'">接口协议</FieldLabel>
+              <ToggleGroup
+                type="single" variant="outline" :spacing="1" class="max-w-full flex-wrap"
+                :model-value="draft.api ?? ''" :disabled="disabled" :aria-labelledby="formId + '-protocol'"
+                @update:model-value="updateProtocol"
               >
-                <Field class="@min-[32rem]/settings:col-span-2" :data-invalid="field.state.meta.errors.length > 0">
-                  <FieldLabel :for="formId + '-model'">默认模型</FieldLabel>
-                  <div class="flex min-w-0 flex-wrap items-center gap-2">
-                    <Button
-                      v-if="models.length && !manualModel"
-                      :id="formId + '-model'" type="button" variant="outline" class="min-w-0 flex-1 justify-between"
-                      aria-haspopup="dialog" :aria-expanded="choosingModel" :aria-invalid="field.state.meta.errors.length > 0"
-                      @click="choosingModel = true"
-                    >
-                      <span class="truncate">{{ selectedModelLabel || '选择默认模型' }}</span>
-                      <ChevronDownIcon data-icon="inline-end" class="shrink-0" />
-                    </Button>
-                    <Input
-                      v-else :id="formId + '-model'" class="min-w-40 flex-1" :model-value="field.state.value"
-                      maxlength="240" placeholder="输入模型 ID"
-                      :aria-invalid="field.state.meta.errors.length > 0" @update:model-value="value => field.handleChange(String(value))"
-                    />
-                    <Button v-if="models.length" type="button" size="sm" variant="ghost" @click="manualModel = !manualModel">
-                      {{ manualModel ? '使用列表' : '手动输入' }}
-                    </Button>
-                    <Button
-                      type="button" size="sm" variant="outline" :disabled="disabled"
-                      :aria-busy="modelsLoading" @click="fetchModels(true)"
-                    >
-                      <LoaderCircleIcon v-if="modelsLoading" class="animate-spin" data-icon="inline-start" />
-                      <RefreshCwIcon v-else data-icon="inline-start" />
-                      {{ modelsLoading ? '正在获取…' : models.length ? '刷新模型' : '获取模型' }}
-                    </Button>
-                  </div>
-                  <FieldDescription v-if="modelsError" role="status">{{ modelsError }}</FieldDescription>
-                  <FieldDescription v-else-if="models.length" class="break-all" role="status">
-                    已获取 {{ models.length }} 个模型<span v-if="!manualModel && selectedModelLabel !== draft.modelId"> · {{ draft.modelId }}</span>
-                  </FieldDescription>
-                  <FieldDescription v-else-if="providerName && !defaultAddress && !draft.baseUrl">填写 API 地址后可获取模型列表。</FieldDescription>
-                  <FieldError v-if="field.state.meta.errors.length" :errors="field.state.meta.errors" />
-                </Field>
-              </form.Field>
-              <Field v-if="reasoningSupported">
-                <FieldLabel>推理强度</FieldLabel>
-                <ToggleGroup
-                  type="single" variant="outline" size="sm" :model-value="draft.reasoningEffort ?? 'default'" :disabled="disabled"
-                  aria-label="推理强度" @update:model-value="updateReasoning"
-                >
-                  <ToggleGroupItem v-for="option in reasoningOptions" :key="option.value" :value="option.value">{{ option.label }}</ToggleGroupItem>
-                </ToggleGroup>
-                <FieldDescription>较高的强度通常需要更长的响应时间和更多 Token。</FieldDescription>
-              </Field>
-              <form.Field v-slot="{ field }" name="maxOutputTokens">
-                <Field>
-                  <FieldLabel :for="formId + '-output'">输出 Token 上限</FieldLabel>
+                <ToggleGroupItem v-for="protocol in protocols" :key="protocol.value" :value="protocol.value">{{ protocol.label }}</ToggleGroupItem>
+              </ToggleGroup>
+              <FieldDescription v-if="!draft.api">留空时使用供应商默认协议。</FieldDescription>
+            </Field>
+          </FieldGroup>
+        </FieldSet>
+
+        <Separator />
+
+        <FieldSet :disabled="disabled" class="min-w-0">
+          <FieldLegend class="sr-only">模型参数</FieldLegend>
+          <FieldGroup class="grid gap-x-4 gap-y-3 @min-[35rem]/settings:grid-cols-[minmax(0,1fr)_9rem]">
+            <form.Field
+              v-slot="{ field }" name="modelId"
+              :validators="{ onSubmit: ({ value }) => /^[a-zA-Z0-9][a-zA-Z0-9._:@-]*(\/[a-zA-Z0-9][a-zA-Z0-9._:@-]*)*$/.test(value.trim()) ? undefined : '请输入供应商提供的模型 ID。' }"
+            >
+              <Field class="min-w-0 gap-1.5" :data-invalid="field.state.meta.errors.length > 0">
+                <FieldLabel :for="formId + '-model'">默认模型</FieldLabel>
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                  <Button
+                    v-if="models.length && !manualModel"
+                    :id="formId + '-model'" type="button" variant="outline" class="min-w-36 flex-1 justify-between"
+                    aria-haspopup="dialog" :aria-expanded="choosingModel" :aria-invalid="field.state.meta.errors.length > 0"
+                    @click="choosingModel = true"
+                  >
+                    <span class="truncate">{{ selectedModelLabel || '选择默认模型' }}</span>
+                    <ChevronDownIcon data-icon="inline-end" class="shrink-0" />
+                  </Button>
                   <Input
-                    :id="formId + '-output'" type="number" min="1" max="200000" step="1"
-                    :model-value="field.state.value" placeholder="模型默认"
-                    @update:model-value="value => field.handleChange(value === '' ? undefined : Number(value))"
+                    v-else :id="formId + '-model'" class="min-w-36 flex-1" :model-value="field.state.value"
+                    maxlength="240" placeholder="输入模型 ID"
+                    :aria-invalid="field.state.meta.errors.length > 0" @update:model-value="value => field.handleChange(String(value))"
                   />
-                </Field>
-              </form.Field>
-            </FieldGroup>
-          </FieldSet>
-
-          <Separator />
-
-          <Collapsible>
-            <CollapsibleTrigger as-child>
-              <Button type="button" variant="ghost" class="group -ml-2">
-                助手运行设置 <ChevronDownIcon data-icon="inline-end" class="group-data-[state=open]:rotate-180" />
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent class="pt-3">
-              <FieldSet :disabled="disabled">
-                <FieldGroup class="grid gap-4 @min-[32rem]/settings:grid-cols-3">
-                  <form.Field v-for="item in runtimeFields" :key="item.name" v-slot="{ field }" :name="item.name">
-                    <Field>
-                      <FieldLabel :for="formId + '-' + item.name">{{ item.label }}</FieldLabel>
-                      <Input
-                        :id="formId + '-' + item.name" type="number" :min="item.min" :max="item.max" :step="item.step"
-                        :model-value="field.state.value" :placeholder="item.placeholder"
-                        @update:model-value="value => field.handleChange(value === '' ? undefined : Number(value))"
-                      />
-                    </Field>
-                  </form.Field>
-                </FieldGroup>
-              </FieldSet>
-            </CollapsibleContent>
-          </Collapsible>
-
-          <Alert v-if="legacySettings.length">
-            <AlertTitle>已有兼容参数</AlertTitle>
-            <AlertDescription class="flex flex-col items-start gap-2">
-              <p>这些选项来自已保存的配置。模型拒绝时，可清除后重新测试。</p>
-              <dl class="flex flex-wrap gap-x-4 gap-y-1">
-                <div v-for="item in legacySettings" :key="item.name" class="flex min-w-0 gap-1">
-                  <dt class="shrink-0">{{ item.label }}</dt>
-                  <dd class="min-w-0 break-all font-mono">{{ Array.isArray(draft[item.name]) ? JSON.stringify(draft[item.name]) : draft[item.name] }}</dd>
+                  <Button v-if="models.length" type="button" variant="ghost" @click="manualModel = !manualModel">
+                    {{ manualModel ? '使用列表' : '手动输入' }}
+                  </Button>
+                  <Button
+                    type="button" variant="outline" :disabled="disabled"
+                    :aria-busy="modelsLoading" @click="fetchModels(true)"
+                  >
+                    <LoaderCircleIcon v-if="modelsLoading" class="animate-spin" data-icon="inline-start" />
+                    <RefreshCwIcon v-else data-icon="inline-start" />
+                    {{ modelsLoading ? '正在获取…' : models.length ? '刷新模型' : '获取模型' }}
+                  </Button>
                 </div>
-              </dl>
-              <Button type="button" size="sm" variant="outline" :disabled="disabled" @click="clearLegacySettings">清除兼容参数</Button>
-            </AlertDescription>
-          </Alert>
-          <Alert v-if="failure" variant="destructive">
-            <AlertTitle>操作未完成</AlertTitle>
-            <AlertDescription class="break-words">{{ failure }}</AlertDescription>
-          </Alert>
-          <p v-if="testPassed" class="flex items-center gap-2 text-sm" role="status">
-            <CheckIcon class="size-4" aria-hidden="true" /> 连接验证通过
-          </p>
-        </CardContent>
-        <CardFooter class="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 rounded-b-xl border-t bg-card py-3">
-          <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
-            <Button type="submit" size="sm" :disabled="disabled">
-              <LoaderCircleIcon v-if="operation === 'save'" class="animate-spin" data-icon="inline-start" />
-              {{ operation === 'save' ? '正在保存…' : '保存并启用' }}
+                <FieldDescription v-if="modelsError" role="status">{{ modelsError }}</FieldDescription>
+                <FieldDescription v-else-if="models.length" class="break-all" role="status">
+                  已获取 {{ models.length }} 个模型<span v-if="!manualModel && selectedModelLabel !== draft.modelId"> · {{ draft.modelId }}</span>
+                </FieldDescription>
+                <FieldDescription v-else-if="providerName && !defaultAddress && !draft.baseUrl">填写 API 地址后可获取模型列表。</FieldDescription>
+                <FieldError v-if="field.state.meta.errors.length" :errors="field.state.meta.errors" />
+              </Field>
+            </form.Field>
+            <form.Field v-slot="{ field }" name="maxOutputTokens">
+              <Field class="min-w-0 gap-1.5">
+                <FieldLabel :for="formId + '-output'">输出 Token 上限</FieldLabel>
+                <Input
+                  :id="formId + '-output'" type="number" min="1" max="200000" step="1"
+                  :model-value="field.state.value" placeholder="模型默认"
+                  @update:model-value="value => field.handleChange(value === '' ? undefined : Number(value))"
+                />
+              </Field>
+            </form.Field>
+          </FieldGroup>
+        </FieldSet>
+
+        <Separator />
+
+        <Collapsible>
+          <CollapsibleTrigger as-child>
+            <Button type="button" size="sm" variant="ghost" class="group w-full justify-between">
+              高级设置 <ChevronDownIcon data-icon="inline-end" class="group-data-[state=open]:rotate-180" />
             </Button>
-            <Button type="submit" size="sm" variant="outline" value="test" class="order-first" :disabled="disabled">
-              <LoaderCircleIcon v-if="operation === 'test'" class="animate-spin" data-icon="inline-start" />
-              <PlugIcon v-else data-icon="inline-start" />
-              {{ operation === 'test' ? '正在测试…' : '测试连接' }}
-            </Button>
-          </div>
-        </CardFooter>
-      </Card>
+          </CollapsibleTrigger>
+          <CollapsibleContent class="pt-3">
+            <FieldSet :disabled="disabled" class="min-w-0">
+              <FieldLegend class="sr-only">高级设置</FieldLegend>
+              <FieldGroup class="grid gap-x-4 gap-y-3 @min-[32rem]/settings:grid-cols-2">
+                <Field v-if="reasoningSupported" class="min-w-0 gap-1.5">
+                  <FieldLabel>推理强度</FieldLabel>
+                  <ToggleGroup
+                    type="single" variant="outline" :model-value="draft.reasoningEffort ?? 'default'" :disabled="disabled"
+                    aria-label="推理强度" @update:model-value="updateReasoning"
+                  >
+                    <ToggleGroupItem v-for="option in reasoningOptions" :key="option.value" :value="option.value">{{ option.label }}</ToggleGroupItem>
+                  </ToggleGroup>
+                  <FieldDescription>较高的强度通常需要更长的响应时间和更多 Token。</FieldDescription>
+                </Field>
+                <form.Field v-for="item in runtimeFields" :key="item.name" v-slot="{ field }" :name="item.name">
+                  <Field class="min-w-0 gap-1.5">
+                    <FieldLabel :for="formId + '-' + item.name">{{ item.label }}</FieldLabel>
+                    <Input
+                      :id="formId + '-' + item.name" type="number" :min="item.min" :max="item.max" :step="item.step"
+                      :model-value="field.state.value" :placeholder="item.placeholder"
+                      @update:model-value="value => field.handleChange(value === '' ? undefined : Number(value))"
+                    />
+                  </Field>
+                </form.Field>
+              </FieldGroup>
+            </FieldSet>
+          </CollapsibleContent>
+        </Collapsible>
+
+        <Alert v-if="legacySettings.length">
+          <AlertTitle>已有兼容参数</AlertTitle>
+          <AlertDescription class="flex flex-col items-start gap-2">
+            <p>这些选项来自已保存的配置。模型拒绝时，可清除后重新测试。</p>
+            <dl class="flex flex-wrap gap-x-4 gap-y-1">
+              <div v-for="item in legacySettings" :key="item.name" class="flex min-w-0 gap-1">
+                <dt class="shrink-0">{{ item.label }}</dt>
+                <dd class="min-w-0 break-all font-mono">{{ Array.isArray(draft[item.name]) ? JSON.stringify(draft[item.name]) : draft[item.name] }}</dd>
+              </div>
+            </dl>
+            <Button type="button" size="sm" variant="outline" :disabled="disabled" @click="clearLegacySettings">清除兼容参数</Button>
+          </AlertDescription>
+        </Alert>
+        <Alert v-if="failure" variant="destructive">
+          <AlertTitle>操作未完成</AlertTitle>
+          <AlertDescription class="wrap-anywhere">{{ failure }}</AlertDescription>
+        </Alert>
+      </CardContent>
+      <Separator />
+      <CardFooter class="flex-wrap gap-2 bg-muted/40 py-3">
+        <Button type="button" variant="ghost" size="sm" :disabled="!!operation" @click="emit('close')">取消</Button>
+        <p v-if="testPassed" class="mr-auto flex items-center gap-2 text-sm text-success" role="status">
+          <CheckIcon class="size-4" aria-hidden="true" /> 连接验证通过
+        </p>
+        <div class="ml-auto flex flex-wrap justify-end gap-2">
+          <Button type="submit" size="sm" :disabled="disabled">
+            <LoaderCircleIcon v-if="operation === 'save'" class="animate-spin" data-icon="inline-start" />
+            {{ operation === 'save' ? '正在保存…' : '保存并启用' }}
+          </Button>
+          <Button type="submit" size="sm" variant="outline" value="test" class="order-first" :disabled="disabled">
+            <LoaderCircleIcon v-if="operation === 'test'" class="animate-spin" data-icon="inline-start" />
+            <PlugIcon v-else data-icon="inline-start" />
+            {{ operation === 'test' ? '正在测试…' : '测试连接' }}
+          </Button>
+        </div>
+      </CardFooter>
     </form>
     <CommandDialog v-model:open="choosingModel" title="选择默认模型" description="搜索供应商返回的模型。">
       <CommandInput placeholder="搜索模型…" aria-label="搜索模型" />
