@@ -289,7 +289,7 @@ test('Mastra streams a client tool call and reads its result on the next request
   assert.equal(requestCount, 2)
 })
 
-test('custom providers use the configured OpenAI-compatible endpoint', async () => {
+test('saving a custom provider is local and testing it uses its OpenAI-compatible endpoint', async () => {
   const requests = []
   const server = createServer((request, response) => {
     let body = ''
@@ -316,14 +316,20 @@ test('custom providers use the configured OpenAI-compatible endpoint', async () 
   const customHeaders = { ...headers, Authorization: `Bearer ${customToken}` }
   try {
     const app = await createAssistantApp({ token: customToken })
+    const profile = { provider: 'custom', model: 'local-model', baseUrl }
     const configured = await app.request('/api/assistant', {
       method: 'POST', headers: customHeaders,
-      body: JSON.stringify({ provider: 'custom', model: 'local-model', baseUrl, apiKey: 'fixture' }),
+      body: JSON.stringify({ ...profile, apiKey: 'fixture' }),
     })
     assert.equal(configured.status, 200, await configured.clone().text())
     assert.deepEqual(await configured.json(), {
       model: 'custom/local-model', provider: 'custom', modelId: 'local-model', baseUrl, configured: true,
     })
+    assert.deepEqual(requests, [])
+    const probe = await app.request('/api/assistant/test', {
+      method: 'POST', headers: customHeaders, body: JSON.stringify(profile),
+    })
+    assert.equal(probe.status, 200, await probe.clone().text())
     assert.equal(requests.length, 1)
     assert.equal(requests[0].url, '/v1/chat/completions')
     assert.equal(requests[0].authorization, 'Bearer fixture')
@@ -370,6 +376,9 @@ test('Responses probes send reasoning effort and leave the active configuration 
     assert.equal(save.status, 200, await save.clone().text())
     const active = await save.json()
     assert.equal(active.reasoningEffort, 'low')
+    assert.deepEqual(requests, [])
+    const activeProbe = await post('/api/assistant/test', { ...settings, maxOutputTokens: 64, reasoningEffort: 'low' })
+    assert.equal(activeProbe.status, 200, await activeProbe.clone().text())
     assert.equal(requests[0].body.max_output_tokens, 64)
     assert.deepEqual(requests[0].body.reasoning, { effort: 'low' })
 
@@ -453,7 +462,7 @@ test('advanced model settings reach the chat model', async () => {
   assert.deepEqual(observed.providerOptions.openai, { reasoningEffort: 'medium' })
 })
 
-test('custom providers use the Anthropic Messages endpoint', async () => {
+test('testing a custom Anthropic provider uses the Messages endpoint', async () => {
   const modelId = 'claude-opus-4-8'
   const requests = []
   const server = createServer((request, response) => {
@@ -483,17 +492,23 @@ test('custom providers use the Anthropic Messages endpoint', async () => {
   const customHeaders = { ...headers, Authorization: `Bearer ${customToken}` }
   try {
     const app = await createAssistantApp({ token: customToken })
+    const profile = {
+      provider: 'custom-anthropic', model: modelId, baseUrl, api: 'anthropic-messages', reasoningEffort: 'medium',
+    }
     const configured = await app.request('/api/assistant', {
       method: 'POST', headers: customHeaders,
-      body: JSON.stringify({
-        provider: 'custom-anthropic', model: modelId, baseUrl, api: 'anthropic-messages', apiKey: 'fixture', reasoningEffort: 'medium',
-      }),
+      body: JSON.stringify({ ...profile, apiKey: 'fixture' }),
     })
     assert.equal(configured.status, 200, await configured.clone().text())
     assert.deepEqual(await configured.json(), {
       model: `custom-anthropic/${modelId}`, provider: 'custom-anthropic', modelId, baseUrl,
       api: 'anthropic-messages', reasoningEffort: 'medium', configured: true,
     })
+    assert.deepEqual(requests, [])
+    const probe = await app.request('/api/assistant/test', {
+      method: 'POST', headers: customHeaders, body: JSON.stringify(profile),
+    })
+    assert.equal(probe.status, 200, await probe.clone().text())
     assert.equal(requests.length, 1)
     assert.equal(requests[0].url, '/v1/messages')
     assert.equal(requests[0].apiKey, 'fixture')

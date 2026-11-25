@@ -349,8 +349,7 @@ export async function createAssistantApp({ token, initialModel, testModel, attac
     return modelConfig(settings, apiKey)
   }), () => runtimeOptions(settings))
 
-  async function validateModel(candidate: ModelSettings, key: string) {
-    if (!canUseModel(candidate, key)) throw new Error('请提供有效的模型、API 地址和 API 密钥。')
+  async function testModelConnection(candidate: ModelSettings, key: string) {
     if (testModel) return
     const options = runtimeOptions(candidate)
     await createAssistant(modelConfig(candidate, key)).generate('Reply with OK.', {
@@ -489,12 +488,17 @@ export async function createAssistantApp({ token, initialModel, testModel, attac
     const sameProfile = settings.profileId === candidate.profileId
     const sameEndpoint = sameProfile && settings.provider === candidate.provider && settings.baseUrl === candidate.baseUrl
     const nextApiKey = input.data.apiKey ?? (sameEndpoint ? apiKey : '')
-    try {
-      await validateModel(candidate, nextApiKey)
-    } catch (_error) {
-      return context.json({ error: '模型验证失败，请检查模型名称、API 密钥、网络和高级参数。' }, 400)
+    if (!canUseModel(candidate, nextApiKey)) {
+      return context.json({ error: '请提供有效的模型、API 地址和 API 密钥。' }, 400)
     }
-    if (context.req.path === '/api/assistant/test') return context.json({ ok: true })
+    if (context.req.path === '/api/assistant/test') {
+      try {
+        await testModelConnection(candidate, nextApiKey)
+      } catch {
+        return context.json({ error: '模型验证失败，请检查模型名称、API 密钥、网络和高级参数。' }, 400)
+      }
+      return context.json({ ok: true })
+    }
     settings = candidate
     apiKey = nextApiKey
     return context.json(config())
