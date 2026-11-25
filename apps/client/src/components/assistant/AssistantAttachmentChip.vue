@@ -50,16 +50,16 @@ watch([open, () => props.file.id], async ([visible], _, onCleanup) => {
           <span class="truncate">{{ file.name }}</span>
         </Button>
       </DialogTrigger>
-      <DialogContent class="sm:max-w-xl">
-        <DialogHeader>
+      <DialogContent class="flex max-h-[calc(100svh-2rem)] flex-col overflow-y-auto sm:max-w-xl">
+        <DialogHeader class="shrink-0">
           <DialogTitle class="break-all pe-6">{{ file.name }}</DialogTitle>
           <DialogDescription>{{ file.mediaType }} · {{ formatBytes(file.size) }}</DialogDescription>
         </DialogHeader>
         <p v-if="error" class="text-destructive" role="alert">{{ error }}</p>
         <p v-else-if="!url" class="text-muted-foreground" role="status">正在读取附件…</p>
-        <img v-else-if="isImage" :src="url" :alt="file.name" class="mx-auto max-h-[55vh] max-w-full object-contain">
-        <pre v-else-if="isText" class="max-h-[55vh] overflow-auto whitespace-pre-wrap break-all rounded-md border p-3 text-sm">{{ textPreview }}</pre>
-        <DialogFooter v-if="url">
+        <img v-else-if="isImage" :src="url" :alt="file.name" class="mx-auto min-h-12 max-w-full object-scale-down">
+        <pre v-else-if="isText" class="min-h-12 overflow-auto whitespace-pre-wrap break-all rounded-md border p-3 text-sm">{{ textPreview }}</pre>
+        <DialogFooter v-if="url" class="shrink-0">
           <Button as-child variant="outline" size="sm">
             <a :href="url" :download="file.name"><DownloadIcon data-icon="inline-start" />下载附件</a>
           </Button>
