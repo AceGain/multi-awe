@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { assistantActions } from '@multi-awe/shared/assistant'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import { createAssistantApp } from '../src/app.ts'
 import { createAttachmentStore } from '../src/attachments.ts'
+import { parseDesktopToolInput } from '../src/desktop-tools.ts'
 
 const workspaceParent = await mkdtemp(join(tmpdir(), 'multi-awe-turn-workspace-'))
 const workspacePath = join(workspaceParent, 'Agent')
@@ -24,6 +26,14 @@ const usage = { inputTokens: { total: 1, noCache: 1 }, outputTokens: { total: 1,
 const workspaceNames = { readFile: 'read_file', writeFile: 'write_file', runCommand: 'execute_command' }
 const expectedWorkspaceNames = ['read_file', 'list_files', 'file_stat', 'grep', 'write_file', 'edit_file', 'delete', 'mkdir',
   'ast_edit', 'apply_patch', 'execute_command', 'get_process_output', 'kill_process']
+const expectedDesktopActions = {
+  multi_awe_query: ['listInstances', 'inspectInstance', 'readLogs', 'refresh', 'checkProxy', 'openFolder'],
+  multi_awe_control: ['startInstance', 'focusInstance', 'stopInstance', 'forceStopInstance', 'restartInstance', 'applyAppearance', 'exitManager'],
+  multi_awe_config: ['getSettings', 'updateSettings', 'createInstance', 'editInstance', 'reorderInstances', 'removeInstance',
+    'createShortcut', 'enableIoSampling', 'retryIoSampling'],
+  multi_awe_migration: ['exportInstance', 'importInstance', 'restoreConfig'],
+  multi_awe_codex: ['listCodexChats', 'openCodexChat', 'newCodexChat'],
+}
 function workspaceCall(toolCallId, { action, shell, ...args }) {
   if (action === 'workspaceTool') return { type: 'tool-call', toolCallId, toolName: args.tool, input: JSON.stringify(args.args) }
   return { type: 'tool-call', toolCallId, toolName: workspaceNames[action], input: JSON.stringify(args) }
@@ -161,7 +171,7 @@ test('a native tool suspends, is reviewed by an independent tool-free model call
     }
     if (++steps === 1) return [
       ...reasoning('before', ['确认目标']),
-      { type: 'tool-call', toolCallId: 'restart-b', toolName: 'multiAwe', input: '{"action":"restartInstance","target":"B"}' },
+      { type: 'tool-call', toolCallId: 'restart-b', toolName: 'multi_awe_control', input: '{"action":"restartInstance","target":"B"}' },
       { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
     ]
     assert.match(contents, /已完成重启/)
@@ -185,12 +195,98 @@ test('a native tool suspends, is reviewed by an independent tool-free model call
   assert.equal((await post('/turn', { ...result, requestId: randomUUID() })).status, 409)
 })
 
+test('desktop tools advertise five action groups and resume a validated migration through the existing approval card', { timeout: 20_000 }, async () => {
+  let steps = 0
+  const sessionId = randomUUID()
+  const path = 'C:\\Backups\\B.zip'
+  const post = await client(options => {
+    if (steps++) {
+      assert.match(JSON.stringify(options.prompt), /B 已导出/)
+      return reply('导出完成。')
+    }
+    assert.equal(options.tools.some(tool => tool.name === 'multiAwe'), false)
+    const desktop = options.tools.filter(tool => tool.name.startsWith('multi_awe_'))
+    assert.deepEqual(Object.fromEntries(desktop.map(tool => [tool.name, tool.inputSchema.properties.action.enum])), expectedDesktopActions)
+    for (const { inputSchema } of desktop) {
+      assert.equal(inputSchema.type, 'object')
+      assert.deepEqual(inputSchema.required, ['action'])
+      assert.ok(!('values' in inputSchema.properties) && !('password' in inputSchema.properties))
+    }
+    const migration = desktop.find(tool => tool.name === 'multi_awe_migration')
+    assert.match(migration.inputSchema.properties.action.description, /exportInstance（可选 target、path、scope）/)
+    return [
+      { type: 'tool-call', toolCallId: 'export-b', toolName: 'multi_awe_migration',
+        input: JSON.stringify({ action: 'exportInstance', target: 'B', path, scope: 'instance' }) },
+      { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
+    ]
+  })
+  const turn = input => post('/turn', { sessionId, requestId: randomUUID(), input }).then(events)
+  const operation = { action: 'exportInstance', target: 'B', values: { path, scope: 'instance' } }
+  const [approval] = await turn({ type: 'message', text: '导出 B 的登录状态和资料' })
+  assert.equal(approval.requiresConfirmation, true)
+  assert.deepEqual(approval.input, { action: 'agentTool', tool: 'multiAwe', args: operation })
+  const receipt = await post('/turn/local', { sessionId, toolCallId: approval.toolCallId, decision: 'confirm' })
+  assert.equal(receipt.status, 200)
+  const approved = await turn({ type: 'tool-result', toolCallId: approval.toolCallId, output: await receipt.json() })
+  assert.deepEqual(approved.find(event => event.type === 'tool'), { type: 'tool', toolCallId: 'export-b', input: operation })
+  assert.deepEqual(await turn({ type: 'tool-result', toolCallId: 'export-b', output: { status: 'ok', message: 'B 已导出' } }),
+    [{ type: 'text', text: '导出完成。' }, { type: 'done' }])
+  assert.equal(steps, 2)
+})
+
+test('desktop inputs are checked against each action instead of its entire group', () => {
+  assert.deepEqual(Object.values(expectedDesktopActions).flat().sort(), [...assistantActions].sort())
+  const invalid = [
+    ['multi_awe_query', { action: 'restartInstance', target: 'B' }],
+    ['multi_awe_query', { action: 'readLogs', folder: 'logs' }],
+    ['multi_awe_query', { action: 'openFolder', folder: 'data', target: 'B' }],
+    ['multi_awe_control', { action: 'restartInstance', values: { scope: 'instance' } }],
+    ['multi_awe_control', { action: 'exitManager', target: 'B' }],
+    ['multi_awe_config', { action: 'createInstance', source: 'migration' }],
+    ['multi_awe_config', { action: 'createInstance', source: 'default', root: 'C:\\Profiles\\B' }],
+    ['multi_awe_config', { action: 'editInstance', root: 'C:\\Profiles\\B' }],
+    ['multi_awe_migration', { action: 'exportInstance', scope: 'package' }],
+    ['multi_awe_migration', { action: 'importInstance', scope: 'instance' }],
+    ['multi_awe_migration', { action: 'importInstance', password: 'fixture' }],
+    ['multi_awe_codex', { action: 'newCodexChat', threadId: 'latest' }],
+  ]
+  for (const [tool, args] of invalid) assert.equal(parseDesktopToolInput(tool, args), undefined, JSON.stringify(args))
+  for (const [tool, actions] of Object.entries(expectedDesktopActions)) {
+    for (const action of actions) assert.deepEqual(parseDesktopToolInput(tool, { action }), { action })
+  }
+  assert.deepEqual(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', source: 'default', launchAfter: false }),
+    { action: 'createInstance', values: { source: 'default', launchAfter: false } })
+  assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'importInstance', scope: 'package', note: '' }),
+    { action: 'importInstance', values: { scope: 'package', note: '' } })
+})
+
+test('a bad action-specific argument reaches the model without review or a desktop operation card', { timeout: 20_000 }, async () => {
+  for (const permission of ['manual', 'auto', 'full']) {
+    let steps = 0
+    const post = await client(({ prompt }) => {
+      assert.doesNotMatch(JSON.stringify(prompt), /独立审批者/)
+      if (steps++) {
+        assert.match(JSON.stringify(prompt), /bad-scope/)
+        return reply('需要修正导出范围。')
+      }
+      return [
+        { type: 'tool-call', toolCallId: 'bad-scope', toolName: 'multi_awe_migration', input: '{"action":"exportInstance","scope":"package"}' },
+        { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
+      ]
+    })
+    const stream = await events(await post('/turn', { sessionId: randomUUID(), requestId: randomUUID(), permission,
+      input: { type: 'message', text: '导出实例' } }))
+    assert.deepEqual(stream, [{ type: 'text', text: '需要修正导出范围。' }, { type: 'done' }])
+    assert.equal(steps, 2)
+  }
+})
+
 test('retry restores a completed operation after a restart and can only summarize it', async () => {
   const post = await client(options => {
     const prompt = JSON.stringify(options.prompt)
     assert.match(prompt, /重新启动实例 A/)
     assert.match(prompt, /已重启目标/)
-    assert.equal(options.tools?.some(tool => tool.name === 'multiAwe') ?? false, false)
+    assert.equal(options.tools?.some(tool => tool.name.startsWith('multi_awe_')) ?? false, false)
     return reply('已完成。')
   })
   const sessionId = randomUUID()
@@ -229,7 +325,7 @@ test('two calls from one model step reach the desktop one at a time', { timeout:
     if (calls++) return reply('已获取结果。')
     return [
       ...['one', 'two'].map(toolCallId => ({
-        type: 'tool-call', toolCallId, toolName: 'multiAwe', input: '{"action":"listInstances"}',
+        type: 'tool-call', toolCallId, toolName: 'multi_awe_query', input: '{"action":"listInstances"}',
       })),
       { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
     ]
@@ -262,7 +358,8 @@ async function localTurn({ operation, message, permission, review, onResume, res
       return reply('完成')
     }
     const names = options.tools.map(tool => tool.name)
-    assert.deepEqual(names.sort(), [...expectedWorkspaceNames, 'multiAwe', 'ask_user', 'web_fetch', 'web_search', 'skill', 'skill_search', 'skill_read'].sort())
+    assert.deepEqual(names.sort(), [...expectedWorkspaceNames, ...Object.keys(expectedDesktopActions), 'ask_user', 'web_fetch', 'web_search',
+      'skill', 'skill_search', 'skill_read'].sort())
     return [
       workspaceCall('provider-local', operation),
       { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
@@ -522,7 +619,7 @@ test('one step can contain both a workspace approval and a MultiAWE suspension',
       if (steps++) return reply('已完成两项查询')
       const calls = [
         workspaceCall('clock', { action: 'runCommand', command: 'time /t' }),
-        { type: 'tool-call', toolCallId: 'instances', toolName: 'multiAwe', input: '{"action":"listInstances"}' },
+        { type: 'tool-call', toolCallId: 'instances', toolName: 'multi_awe_query', input: '{"action":"listInstances"}' },
       ]
       return [...(workspaceFirst ? calls : calls.reverse()), { type: 'finish', finishReason: { unified: 'tool-calls' }, usage }]
     })
@@ -609,7 +706,7 @@ test('background PIDs survive subsequent messages and reset stops the real proce
 test('configured maximum steps bounds the native tool loop across desktop continuations', { timeout: 20_000 }, async () => {
   let calls = 0
   const post = await client(() => [
-    { type: 'tool-call', toolCallId: 'step-' + (++calls), toolName: 'multiAwe', input: '{"action":"listInstances"}' },
+    { type: 'tool-call', toolCallId: 'step-' + (++calls), toolName: 'multi_awe_query', input: '{"action":"listInstances"}' },
     { type: 'finish', finishReason: { unified: 'tool-calls' }, usage },
   ])
   await post('', { model: 'openai/gpt-5', apiKey: 'test-key', maxSteps: 2 })
@@ -625,7 +722,7 @@ test('configured maximum steps bounds the native tool loop across desktop contin
 
 test('malformed AI decisions leave the call waiting for a human and abort invalidates it', async () => {
   const post = await client(({ prompt }) => JSON.stringify(prompt).includes('独立审批者') ? reply('大概可以')
-    : [{ type: 'tool-call', toolCallId: 'remove', toolName: 'multiAwe', input: '{"action":"removeInstance","target":"A"}' },
+    : [{ type: 'tool-call', toolCallId: 'remove', toolName: 'multi_awe_config', input: '{"action":"removeInstance","target":"A"}' },
       { type: 'finish', finishReason: { unified: 'tool-calls' }, usage }])
   const sessionId = randomUUID()
   const [event] = await events(await post('/turn', { sessionId, requestId: randomUUID(), permission: 'auto', input: { type: 'message', text: '移除 A' } }))

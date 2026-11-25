@@ -119,8 +119,20 @@ async function runFixture(t, { model, api, reasoningEffort, fixture, endpoint, e
   }
   assert.deepEqual(await read(), events)
   assert.deepEqual(captured.map(request => request.path), [endpoint])
-  assert.match(JSON.stringify(captured[0].body), /请检查当前设置。/)
-  return captured[0].body
+  const { body } = captured[0]
+  assert.match(JSON.stringify(body), /请检查当前设置。/)
+  const tools = body.tools.map(tool => tool.function ?? tool)
+  const desktop = tools.filter(tool => tool.name?.startsWith('multi_awe_'))
+  assert.deepEqual(desktop.map(tool => tool.name).sort(), [
+    'multi_awe_codex', 'multi_awe_config', 'multi_awe_control', 'multi_awe_migration', 'multi_awe_query',
+  ])
+  assert.equal(tools.some(tool => tool.name === 'multiAwe'), false)
+  for (const tool of desktop) {
+    const schema = tool.parameters ?? tool.input_schema
+    assert.equal(schema.type, 'object')
+    assert.deepEqual(schema.required, ['action'])
+  }
+  return body
 }
 
 test('Responses requests a public summary at default effort and replays it with the final answer', async t => {
