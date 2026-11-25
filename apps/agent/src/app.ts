@@ -13,6 +13,7 @@ import { MastraServer, type HonoBindings, type HonoVariables } from '@mastra/hon
 import { isAgnesThinkingChat, supportsAssistantReasoning } from '@multi-awe/shared/assistant'
 import { createAssistant, type AssistantRuntimeOptions } from './agent.ts'
 import { createAttachmentStore, isAttachmentRoute } from './attachments.ts'
+import { invalidDesktopInput, validateDesktopProposals } from './desktop-tools.ts'
 import { createTurnRoutes } from './turns.ts'
 
 const allowedOrigins = new Set([
@@ -374,7 +375,8 @@ export async function createAssistantApp({ token, initialModel, testModel, attac
         path: '/api/chat',
         agent: 'multi-awe-assistant',
         version: 'v7',
-        onError: () => '模型请求失败。请检查模型名称、API 密钥和网络。',
+        experimentalTransform: validateDesktopProposals,
+        onError: error => error === invalidDesktopInput ? invalidDesktopInput : '模型请求失败。请检查模型名称、API 密钥和网络。',
       })],
     },
   })

@@ -248,15 +248,19 @@ test('desktop inputs are checked against each action instead of its entire group
     ['multi_awe_migration', { action: 'exportInstance', scope: 'package' }],
     ['multi_awe_migration', { action: 'importInstance', scope: 'instance' }],
     ['multi_awe_migration', { action: 'importInstance', password: 'fixture' }],
+    ['multi_awe_migration', { action: 'importInstance', password: null }],
+    ['multi_awe_migration', { action: 'exportInstance', scope: 'package', root: null }],
+    ['multi_awe_query', { action: null, target: null }],
+    ['multi_awe_config', { action: 'reorderInstances', ids: ['a', null] }],
     ['multi_awe_codex', { action: 'newCodexChat', threadId: 'latest' }],
   ]
   for (const [tool, args] of invalid) assert.equal(parseDesktopToolInput(tool, args), undefined, JSON.stringify(args))
   for (const [tool, actions] of Object.entries(expectedDesktopActions)) {
     for (const action of actions) assert.deepEqual(parseDesktopToolInput(tool, { action }), { action })
   }
-  assert.deepEqual(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', source: 'default', launchAfter: false }),
+  assert.deepEqual(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', source: 'default', launchAfter: false, color: null }),
     { action: 'createInstance', values: { source: 'default', launchAfter: false } })
-  assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'importInstance', scope: 'package', note: '' }),
+  assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'importInstance', scope: 'package', note: '', target: null }),
     { action: 'importInstance', values: { scope: 'package', note: '' } })
 })
 

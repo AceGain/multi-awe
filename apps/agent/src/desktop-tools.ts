@@ -1,3 +1,5 @@
+import { TransformStream } from 'node:stream/web'
+import type { ChunkType } from '@mastra/core/stream'
 import { createTool } from '@mastra/core/tools'
 import { parseAssistantToolInput, type AssistantAction } from '@multi-awe/shared/assistant'
 import { z } from 'zod'
@@ -139,8 +141,19 @@ export function isDesktopToolName(name: string): name is DesktopToolName {
   return Object.hasOwn(desktopToolDefinitions, name)
 }
 
-function toDesktopInput(input: Record<string, unknown>) {
-  const { action, target, ...values } = input
+function parseDesktopArguments(name: DesktopToolName, input: unknown): Record<string, unknown> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return
+  const { inputSchema } = desktopToolDefinitions[name]
+  // OpenAI strict mode fills omitted group fields with null, including fields belonging to sibling actions.
+  const args = Object.fromEntries(Object.entries(input).filter(([key, value]) =>
+    value != null || key === 'action' || !Object.hasOwn(inputSchema.shape, key)))
+  return inputSchema.safeParse(args).data
+}
+
+export function parseDesktopToolInput(name: DesktopToolName, input: unknown) {
+  const args = parseDesktopArguments(name, input)
+  if (!args) return
+  const { action, target, ...values } = args
   return parseAssistantToolInput({
     action,
     ...(target !== undefined && { target }),
@@ -148,9 +161,41 @@ function toDesktopInput(input: Record<string, unknown>) {
   })
 }
 
-export function parseDesktopToolInput(name: DesktopToolName, input: unknown) {
-  const result = desktopToolDefinitions[name].inputSchema.safeParse(input)
-  return result.success ? toDesktopInput(result.data) : undefined
+export const invalidDesktopInput = '桌面操作参数无效。'
+
+// Client tools have no execute hook. Check the completed arguments before the chat adapter publishes a proposal.
+export function validateDesktopProposals() {
+  const streamingCalls = new Set<string>()
+  return new TransformStream<ChunkType, ChunkType>({
+    transform(chunk, controller) {
+      if (chunk.type === 'tool-call-input-streaming-start' && isDesktopToolName(chunk.payload.toolName)) {
+        streamingCalls.add(chunk.payload.toolCallId)
+      }
+      if ((chunk.type === 'tool-call-delta' || chunk.type === 'tool-call-input-streaming-end') &&
+          streamingCalls.has(chunk.payload.toolCallId)) {
+        return
+      }
+      if (chunk.type !== 'tool-call' || !isDesktopToolName(chunk.payload.toolName)) {
+        controller.enqueue(chunk)
+        return
+      }
+      const { toolCallId, toolName } = chunk.payload
+      const payload = { toolCallId, toolName }
+      const args = parseDesktopArguments(toolName, chunk.payload.args)
+      if (streamingCalls.delete(toolCallId)) {
+        if (args) controller.enqueue({ ...chunk, type: 'tool-call-delta', payload: { ...payload, argsTextDelta: JSON.stringify(args) } })
+        controller.enqueue({ ...chunk, type: 'tool-call-input-streaming-end', payload: { toolCallId } })
+      } else if (!args) {
+        // AI SDK attaches a tool error to an existing part. Some providers send only a complete call.
+        controller.enqueue({ ...chunk, type: 'tool-call-input-streaming-start', payload })
+      }
+      if (args) {
+        controller.enqueue({ ...chunk, payload: { ...chunk.payload, args } })
+      } else {
+        controller.enqueue({ ...chunk, type: 'tool-error', payload: { ...payload, error: invalidDesktopInput } })
+      }
+    },
+  })
 }
 
 export const desktopResultSchema = z.object({
@@ -171,8 +216,8 @@ export function createDesktopTools(nativeSession: boolean) {
         const run = context?.agent
         if (run?.resumeData) return desktopResultSchema.parse(run.resumeData)
         if (!run?.suspend) throw new Error('桌面操作需要活动会话。')
-        const operation = toDesktopInput(input)
-        if (!operation) throw new Error('桌面操作参数无效。')
+        const operation = parseDesktopToolInput(id, input)
+        if (!operation) throw new Error(invalidDesktopInput)
         return await run.suspend(operation)
       },
     }) : createTool({ ...definition, requireApproval: true })
