@@ -1,4 +1,5 @@
 mod assistant;
+mod assistant_state;
 mod assistant_store;
 mod commands;
 mod lifecycle;
@@ -33,6 +34,8 @@ pub fn run() {
             assistant::assistant_endpoint,
             assistant::assistant_workspace_settings,
             assistant::assistant_workspace_save,
+            assistant_state::assistant_conversation_load,
+            assistant_state::assistant_conversation_save,
             assistant_store::assistant_profiles_list,
             assistant_store::assistant_profile_save,
             assistant_store::assistant_profile_delete,
