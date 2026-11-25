@@ -55,9 +55,9 @@ function localResult(data: AssistantToolOutput['data']) {
     v-else-if="plan?.kind === 'form' && plan.fields.length" :key="revision" :plan="plan" :busy="!!busy" :error="error"
     @submit="emit('submit', $event)" @cancel="emit('cancel')"
   />
-  <Collapsible v-else-if="plan?.kind === 'result'" class="min-w-0" :aria-busy="!!busy">
+  <Collapsible v-else-if="plan?.kind === 'result'" class="flex min-w-0 flex-col" :aria-busy="!!busy">
     <CollapsibleTrigger
-      class="group inline-flex max-w-full min-w-0 items-center gap-2 py-1 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      class="group flex max-w-full min-h-7 min-w-0 items-center gap-2 self-start py-1 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <component :is="statuses[plan.output.status].icon" class="size-4 shrink-0" :class="{ 'text-destructive': plan.output.status === 'error' }" aria-hidden="true" />
       <span class="shrink-0" :class="{ 'text-destructive': plan.output.status === 'error' }">{{ statuses[plan.output.status].label }}</span>
@@ -68,7 +68,7 @@ function localResult(data: AssistantToolOutput['data']) {
       <span v-else class="truncate">{{ plan.output.message }}</span>
       <ChevronRightIcon class="size-3.5 shrink-0 group-data-[state=open]:rotate-90" aria-hidden="true" />
     </CollapsibleTrigger>
-    <CollapsibleContent class="mt-1 mb-2 ml-2 flex min-w-0 flex-col gap-3 border-l pl-4 text-sm select-text">
+    <CollapsibleContent class="my-1 ms-2 flex min-w-0 flex-col gap-2 border-s ps-4 text-sm select-text">
       <p class="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{{ plan.output.message }}</p>
       <p v-if="plan.output.approval" class="break-words text-muted-foreground">
         {{ plan.output.approval.approved ? 'AI 已批准' : 'AI 转交人工审批' }} · {{ plan.output.approval.reason }}
@@ -78,7 +78,7 @@ function localResult(data: AssistantToolOutput['data']) {
       <pre v-if="plan.output.data != null && (local || !plan.details)" class="max-h-80 overflow-auto bg-muted p-2 text-xs whitespace-pre-wrap break-all">{{ local ? localResult(plan.output.data) : JSON.stringify(plan.output.data, null, 2) }}</pre>
     </CollapsibleContent>
   </Collapsible>
-  <p v-else class="flex items-center gap-2 py-1 text-sm text-muted-foreground" role="status">
+  <p v-else class="flex min-h-7 items-center gap-2 py-1 text-sm text-muted-foreground" role="status">
     <LoaderCircleIcon v-if="busy" class="size-4 animate-spin" aria-hidden="true" />
     {{ busy ? '正在处理操作…' : '等待审批' }}
   </p>
