@@ -664,7 +664,10 @@ export const useAssistantStore = defineStore('assistant', () => {
     } finally {
       runningLocal.value = undefined
     }
-    if (execution.stopped && output.status === 'pending') output = { status: 'error', message: '已请求停止，尚未收到执行结果。请核对本机状态。' }
+    if (execution.stopped) {
+      finishStoppedReply()
+      if (output.status === 'pending') output = { status: 'error', message: '已请求停止，尚未收到执行结果。请核对本机状态。' }
+    }
     await complete(id, { kind: 'result', output }, !execution.stopped)
   }
 
@@ -765,9 +768,15 @@ export const useAssistantStore = defineStore('assistant', () => {
       waitingForRuntime.value = false
       let answer = messages.value.find(message => message.id === turn.responseId)
       if (!answer) {
-        messages.value.push({ id: turn.responseId, role: 'assistant', parts: [] })
+        const previous = messages.value.at(-1)
+        // Each tool continuation carries the visible reply's start through bounded history saves.
+        const createdAt = previous?.role === 'assistant' ? previous.createdAt : Date.now()
+        messages.value.push({ id: turn.responseId, role: 'assistant', createdAt, endedAt: null, parts: [] })
         answer = messages.value.at(-1)!
-      } else answer.parts = []
+      } else {
+        answer.parts = []
+        answer.endedAt = null
+      }
       const responseIndex = messages.value.findIndex(message => message.id === turn.responseId)
       const historyEnd = turn.retryGeneration ? messages.value[responseIndex - 1]?.id : turn.historyEnd
       request.dispatched = true
@@ -800,6 +809,11 @@ export const useAssistantStore = defineStore('assistant', () => {
         }
       }
       controller.signal.throwIfAborted()
+      // A stopped tool-result stream can still deliver its final receipt.
+      if (session.value.pending !== turn) {
+        finishStoppedReply()
+        return
+      }
       if (tool) {
         const part: Extract<Message['parts'][number], { type: 'tool' }> = { type: 'tool', toolCallId: tool.toolCallId }
         if (isLocalComputerInput(tool.input)) {
@@ -808,10 +822,13 @@ export const useAssistantStore = defineStore('assistant', () => {
         } else if (isAssistantQuestion(tool.input)) part.question = tool.input
         if (tool.approval) part.approval = tool.approval
         answer.parts.push(part)
-      }
+      } else answer.endedAt = Date.now()
       session.value.pending = undefined
     } catch (cause) {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || session.value.pending !== turn) {
+        if (streaming === request) finishStoppedReply()
+        return
+      }
       if (cause instanceof GenerationError) {
         turn.retryGeneration = true
         turn.requestId = crypto.randomUUID()
@@ -856,7 +873,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     const turn = makeTurn({ type: 'message', text, attachmentIds: files.map(file => file.id) })
     const parts: Message['parts'] = files.map(file => ({ type: 'attachment', file }))
     if (text) parts.push({ type: 'text', text })
-    messages.value.push({ id: crypto.randomUUID(), role: 'user', parts })
+    messages.value.push({ id: crypto.randomUUID(), role: 'user', createdAt: Date.now(), parts })
     session.value.pending = turn
     draft.value = ''
     session.value.attachments = []
@@ -869,6 +886,11 @@ export const useAssistantStore = defineStore('assistant', () => {
     await runTurn(true)
   }
 
+  function finishStoppedReply() {
+    const reply = messages.value.at(-1)
+    if (reply?.role === 'assistant') reply.endedAt ??= Date.now()
+  }
+
   async function stop() {
     const current = streaming
     const local = runningLocal.value
@@ -878,7 +900,10 @@ export const useAssistantStore = defineStore('assistant', () => {
     const turn = session.value.pending
     const input = turn?.input
     const awaitingLocal = input?.type === 'tool-result' && cards[input.toolCallId]?.local
-    if (!awaitingLocal || !current?.dispatched) current?.controller.abort()
+    if (current && (!awaitingLocal || !current.dispatched)) {
+      finishStoppedReply()
+      current.controller.abort()
+    }
     if (current && !current.dispatched) {
       streaming = undefined
       generating.value = false
