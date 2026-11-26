@@ -76,7 +76,7 @@ const valueSchema = v.object({
   theme: v.optional(v.picklist(['auto', 'light', 'dark'])),
   closeBehavior: v.optional(v.picklist(['tray', 'exit'])),
   defaultRoot: v.optional(v.string()),
-  scope: v.optional(v.picklist(['login', 'instance', 'package'])),
+  scope: v.optional(v.picklist(['login', 'instance', 'data', 'package'])),
   path: v.optional(v.string()),
   replace: v.optional(v.boolean()),
   threadId: v.optional(v.string()),

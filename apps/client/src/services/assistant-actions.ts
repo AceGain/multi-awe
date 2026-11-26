@@ -75,7 +75,7 @@ const sourceOptions = {
   managed: 'assistantTool.newIndependent', default: 'instances.defaultInstance',
   imported: 'instances.attach', migration: 'migration.import',
 } as const
-const exportScopes = { login: 'migration.signInOnly', instance: 'assistantTool.exportFull' } as const
+const exportScopes = { login: 'migration.signInOnly', instance: 'assistantTool.exportFull', data: 'migration.dataOnly' } as const
 const importScopes = { package: 'assistantTool.packageScope', login: 'migration.signInOnly' } as const
 const folders = { profile: 'assistantTool.instanceFolder', data: 'assistantTool.configFolder', logs: 'assistantTool.logFolder' } as const
 const themes = { auto: 'appearance.system', light: 'appearance.light', dark: 'appearance.dark' } as const
@@ -476,15 +476,20 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
         submitLabel: t('instances.createShortcut'),
       })
     case 'exportInstance': {
+      const supportsDataOnly = profile.app !== 'chatgpt'
+      if (!supportsDataOnly && prefill?.scope === 'data') {
+        return result(t('assistantTool.exportDataOnlyUnavailable', { scope: t('migration.dataOnly') }), undefined, undefined, 'error')
+      }
+      const scopes = translatedOptions(exportScopes).filter(({ value }) => supportsDataOnly || value !== 'data')
       return form(action, t('assistantTool.export', { name: profile.name }), {
         description: t('assistantTool.exportHelp'),
         fields: [
-          options('scope', t('assistantTool.exportScope'), translatedOptions(exportScopes)),
+          options('scope', t('assistantTool.exportScope'), scopes),
           { name: 'path', label: t('assistantTool.saveLocation'), kind: 'saveFile', required: true },
           { name: 'password', label: t('migration.password'), kind: 'password', required: true },
           { name: 'confirmPassword', label: t('migration.confirmPassword'), kind: 'password', required: true },
         ],
-        values: { scope: prefill?.scope === 'instance' ? 'instance' : 'login', path: prefill?.path ?? '' },
+        values: { scope: prefill?.scope === 'instance' || prefill?.scope === 'data' ? prefill.scope : 'login', path: prefill?.path ?? '' },
         targetId: profile.id, submitLabel: t('assistantTool.exportButton'),
       })
     }
@@ -769,11 +774,20 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
     case 'exportInstance': {
       const path = text(values, 'path', t('assistantTool.saveLocation'))
       const password = migrationPassword(values, true)
-      const scope = v.parse(v.picklist(['login', 'instance']), values.scope)
+      const scope = v.parse(v.picklist(['login', 'instance', 'data']), values.scope)
       return run({ path, scope, passwordProvided: true }, async () => {
-        const response = await native<NativeMessage & { path?: string }>({ action: 'exportInstance', id: profile!.id, path, password, scope })
-        void manager.refreshLogs().catch(() => {})
-        return result(t('assistantTool.exported'), { instanceId: profile!.id }, response.path ?? response.message)
+        try {
+          const response = await native<NativeMessage & { path?: string }>({ action: 'exportInstance', id: profile!.id, path, password, scope })
+          void manager.refreshLogs().catch(() => {})
+          return result(t('assistantTool.exported'), { instanceId: profile!.id, scope },
+            [nativeMessage(response), response.path ?? path].filter(Boolean).join('\n'))
+        } catch (cause) {
+          if (cause instanceof NativeError && cause.code === 'DESKTOP_FULL_CREDENTIALS_UNAVAILABLE') {
+            const message = t('assistantTool.fullExportCredentialsUnavailable', { scope: t('migration.dataOnly') })
+            return result(message, { code: cause.code }, cause.message, 'error')
+          }
+          throw cause
+        }
       })
     }
     case 'listCodexChats':

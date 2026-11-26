@@ -1,5 +1,5 @@
 //! Data records inside encrypted instance bundles.
-use super::{ExportDirectory, ImportedRoot, MAX_SIZE, StoredLogin, windows};
+use super::{ExportDirectory, ExportScope, ImportedRoot, MAX_SIZE, StoredLogin, windows};
 use crate::{
     error::{Error, Result, require},
     models::Profile,
@@ -35,6 +35,7 @@ impl Metadata {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct DataHeader {
     pub app: String,
     pub metadata: Metadata,
@@ -54,8 +55,42 @@ pub(super) fn write_data_header(mut output: impl Write, profile: &Profile) -> Re
 }
 
 pub(super) fn read_data_header(mut input: impl Read) -> Result<DataHeader> {
-    serde_json::from_slice(&read_field(&mut input, 4096)?)
-        .map_err(|_| Error::new("实例包配置无效。"))
+    let header: DataHeader = serde_json::from_slice(&read_field(&mut input, 4096)?)
+        .map_err(|_| Error::new("实例包配置无效。"))?;
+    require(
+        matches!(
+            header.scope,
+            Some(ExportScope::Login | ExportScope::Instance)
+        ),
+        "凭证包导出范围无效。",
+    )?;
+    Ok(header)
+}
+
+pub(super) fn read_data_only_header(mut input: impl Read) -> Result<(String, Metadata)> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct FlatHeader {
+        app: String,
+        note: String,
+        color: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Layout {
+        Nested(DataHeader),
+        Flat(FlatHeader),
+    }
+
+    let header: Layout = serde_json::from_slice(&read_field(&mut input, 4096)?)
+        .map_err(|_| Error::new("实例包配置无效。"))?;
+    match header {
+        Layout::Nested(header) => {
+            require(header.scope.is_none(), "迁移包格式标记与内容不匹配。")?;
+            Ok((header.app, header.metadata))
+        }
+        Layout::Flat(FlatHeader { app, note, color }) => Ok((app, Metadata { note, color })),
+    }
 }
 
 pub(super) struct Header {
@@ -131,7 +166,7 @@ fn is_special(path: &str) -> bool {
     path.eq_ignore_ascii_case(CONFIG_PATH) || path.eq_ignore_ascii_case(LOGIN_PATH)
 }
 
-pub(super) fn write_directory(mut output: impl Write, path: &str, roots: &[&str]) -> Result<()> {
+fn write_directory(mut output: impl Write, path: &str, roots: &[&str]) -> Result<()> {
     parse_path(path, roots)?;
     output.write_all(&(path.len() as u32).to_le_bytes())?;
     output.write_all(&DIR.to_le_bytes())?;
@@ -143,6 +178,7 @@ pub(super) fn write_entries(
     mut output: impl Write,
     directories: &[(&str, &ExportDirectory)],
     roots: &[&str],
+    allowed_children: Option<(&str, &[&str])>,
 ) -> Result<()> {
     for &(root_name, root) in directories {
         windows::no_links(&root.path)?;
@@ -156,12 +192,20 @@ pub(super) fn write_entries(
                 continue;
             };
             let child = child?;
+            let name = child.file_name();
+            if let Some((directory, allowed)) = allowed_children
+                && relative == directory
+                && !allowed
+                    .iter()
+                    .any(|entry| name.eq_ignore_ascii_case(*entry))
+            {
+                continue;
+            }
             let metadata = child.metadata()?;
             if metadata.file_attributes() & 0x400 != 0 {
                 continue;
             }
-            let name = child
-                .file_name()
+            let name = name
                 .into_string()
                 .map_err(|_| Error::new("实例资料含有无法迁移的文件名。"))?;
             let path = format!("{relative}/{name}");
@@ -235,6 +279,38 @@ pub(super) fn restore_entries(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn desktop_headers_reject_scope_and_layout_confusion() {
+        let field = |value: serde_json::Value| {
+            let bytes = serde_json::to_vec(&value).unwrap();
+            [(bytes.len() as u32).to_le_bytes().as_slice(), &bytes].concat()
+        };
+        let nested = |scope| {
+            field(serde_json::json!({
+                "app": "claude", "metadata": {"note": "note", "color": "#123456"}, "scope": scope,
+            }))
+        };
+        for scope in ["login", "instance"] {
+            assert!(read_data_header(nested(Some(scope)).as_slice()).is_ok());
+            assert!(read_data_only_header(nested(Some(scope)).as_slice()).is_err());
+        }
+        let data_only = nested(None::<&str>);
+        assert!(read_data_only_header(data_only.as_slice()).is_ok());
+        assert!(read_data_header(data_only.as_slice()).is_err());
+        let invalid_scope = nested(Some("data"));
+        assert!(read_data_only_header(invalid_scope.as_slice()).is_err());
+        assert!(read_data_header(invalid_scope.as_slice()).is_err());
+
+        let flat = serde_json::json!({"app": "claude", "note": "note", "color": "#123456"});
+        assert!(read_data_only_header(field(flat.clone()).as_slice()).is_ok());
+        assert!(read_data_header(field(flat.clone()).as_slice()).is_err());
+        for key in ["scope", "metadata"] {
+            let mut ambiguous = flat.clone();
+            ambiguous[key] = serde_json::Value::Null;
+            assert!(read_data_only_header(field(ambiguous).as_slice()).is_err());
+        }
+    }
 
     #[test]
     fn restricts_archive_paths_to_safe_windows_children() {

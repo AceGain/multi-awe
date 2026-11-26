@@ -91,6 +91,10 @@ pub(crate) fn source_claude_config() -> Option<PathBuf> {
         .or_else(|| windows_user_home().map(|home| home.join(".claude")))
 }
 
+pub(crate) fn source_claude_desktop_override() -> Option<PathBuf> {
+    shell_env_path("CLAUDE_USER_DATA_DIR")
+}
+
 fn chatgpt_desktop_directory(packaged: Option<&Path>, roaming: Option<&Path>) -> Option<PathBuf> {
     [packaged, roaming]
         .into_iter()
@@ -120,7 +124,7 @@ pub(crate) fn source_profile_directory(app: &str) -> Result<PathBuf> {
     use crate::models::{ANTIGRAVITY, CHATGPT, CLAUDE};
     let path = match app {
         CLAUDE => {
-            if let Some(path) = shell_env_path("CLAUDE_USER_DATA_DIR") {
+            if let Some(path) = source_claude_desktop_override() {
                 require(path.is_dir(), "源实例的资料目录尚未初始化，请先启动应用。")?;
                 return Ok(path);
             }

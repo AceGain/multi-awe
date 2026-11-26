@@ -138,7 +138,10 @@ function installDesktop(options) {
         case 'exportInstance':
           if (options.exportDelay) await new Promise(resolve => setTimeout(resolve, options.exportDelay))
           if (options.exportError) throw { code: 'EXPORT_FAILED', message: options.exportError }
-          return { message: options.exportMessage ?? '操作完成' }
+          if (options.exportCredentialsError && request.scope === 'instance') {
+            throw { code: 'DESKTOP_FULL_CREDENTIALS_UNAVAILABLE', message: options.exportCredentialsError }
+          }
+          return { message: options.exportMessage ?? '操作完成', messageKey: options.exportMessageKey }
         case 'updateInstanceLogin':
           if (options.holdLoginUpdateOnce) {
             options.holdLoginUpdateOnce = false

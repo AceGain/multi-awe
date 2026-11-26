@@ -9,6 +9,7 @@ const profile = { id: 'instance-b', name: 'B', app: 'chatgpt', source: 'managed'
 const start = { action: 'startInstance', target: 'B' }
 const requests = []
 let tavilySecret = null
+let fullExportError = null
 let server, manager, prepare, submit
 let conversation
 
@@ -32,6 +33,11 @@ async function invoke(command, { request, secret, legacySnapshot, snapshot, revi
   requests.push(request)
   if (request.action === 'snapshot') return { configRevision: manager.config.revision, profiles: [] }
   if (request.action === 'logs') return []
+  if (request.action === 'exportInstance') {
+    if (request.scope === 'instance' && fullExportError) throw fullExportError
+    if (request.scope === 'data') return { message: 'native fallback', messageKey: 'migration.dataOnlyExportedHelp', path: request.path }
+    return { message: '已加密导出。', path: request.path }
+  }
   if (request.action === 'importInstance') {
     const imported = { app: request.app, id: crypto.randomUUID(), source: 'managed', name: request.name,
       note: request.note ?? '', color: request.color ?? '#be185d', root: request.root, proxy: request.proxy, createdAt: '2026-01-01' }
@@ -61,6 +67,7 @@ beforeEach(async () => {
   manager.config = { revision: 1, profiles: [profile] }
   requests.length = 0
   tavilySecret = null
+  fullExportError = null
   conversation = { snapshot: null, revision: 0 }
 })
 
@@ -90,6 +97,7 @@ test('authorized calls still collect missing targets and private form inputs', a
   assert.equal((await submit(chooser, { selectedId: profile.id }, true)).output.status, 'pending')
   const card = await prepare({ action: 'exportInstance', target: 'B' }, true)
   assert.equal(card.kind, 'form')
+  assert.deepEqual(card.fields.find(field => field.name === 'scope').options.map(option => option.value), ['login', 'instance'])
   const result = await submit(card, {
     scope: 'login', path: 'private/export', password: 'secret-password', confirmPassword: 'secret-password',
   }, true, async (operation, confirmed) => {
@@ -137,7 +145,7 @@ test('the assistant can export and import Antigravity and Claude credentials and
     const id = importResult.output.data.instanceId
     const exported = await prepare({ action: 'exportInstance', target: id }, true)
     assert.equal(exported.kind, 'form')
-    assert.ok(exported.fields.some(field => field.name === 'scope'))
+    assert.deepEqual(exported.fields.find(field => field.name === 'scope').options.map(option => option.value), ['login', 'instance', 'data'])
     const exportResult = await submit(exported, { path, password, confirmPassword: password }, true)
     assert.equal(exportResult.output.status, 'ok')
     assert.deepEqual(requests.findLast(request => request.action === 'exportInstance'),
@@ -148,6 +156,50 @@ test('the assistant can export and import Antigravity and Claude credentials and
     await submit(loginOnly, { password }, true)
     assert.equal(requests.findLast(request => request.action === 'importInstance').scope, 'login')
   }
+})
+
+test('a failed full export keeps its cause and waits for a newly approved data-only export', async () => {
+  const claude = { ...profile, id: 'instance-claude', name: 'Claude Test', app: 'claude' }
+  manager.config.profiles.push(claude)
+  fullExportError = { code: 'DESKTOP_FULL_CREDENTIALS_UNAVAILABLE', message: '无法迁移凭证：凭证数据未找到。' }
+  const password = 'migration-fixture'
+  const path = 'C:/fixtures/claude.mawemig'
+  const approvedScopes = []
+  async function authorize(operation, confirmed) {
+    assert.equal(confirmed, true)
+    assert.equal(operation.target.id, claude.id)
+    assert.equal(operation.parameters.path, path)
+    assert.doesNotMatch(JSON.stringify(operation), /migration-fixture/)
+    approvedScopes.push(operation.parameters.scope)
+    return { decision: 'allow', expiresAt: Date.now() + 1000, approval: { approved: true, reason: '已确认导出', audit: {
+      source: 'reviewer', requestId: 'request-export', decidedAt: Date.now(), operation,
+    } } }
+  }
+
+  const unsupported = await prepare({ action: 'exportInstance', target: profile.id, values: { scope: 'data' } }, true)
+  assert.equal(unsupported.output.status, 'error')
+  assert.deepEqual(requests, [])
+
+  const full = await prepare({ action: 'exportInstance', target: claude.id, values: { scope: 'instance' } }, true)
+  const values = { path, password, confirmPassword: password }
+  const failed = await submit(full, values, true, authorize)
+  assert.equal(failed.output.status, 'error')
+  assert.equal(failed.details, fullExportError.message)
+  assert.equal(failed.output.data.code, fullExportError.code)
+  assert.match(failed.output.message, /仅(?:实例)?资料/)
+  assert.deepEqual(approvedScopes, ['instance'])
+  assert.deepEqual(requests.filter(request => request.action === 'exportInstance').map(request => request.scope), ['instance'])
+
+  const dataOnly = await prepare({ action: 'exportInstance', target: claude.id, values: { scope: 'data' } }, true)
+  assert.equal(dataOnly.values.scope, 'data')
+  const exported = await submit(dataOnly, values, true, authorize)
+  assert.equal(exported.output.status, 'ok')
+  assert.equal(exported.output.data.scope, 'data')
+  assert.match(exported.details, /^本地实例资料已加密导出。/)
+  assert.ok(exported.details.endsWith(`\n${path}`))
+  assert.deepEqual(approvedScopes, ['instance', 'data'])
+  assert.deepEqual(requests.filter(request => request.action === 'exportInstance').map(request => request.scope), ['instance', 'data'])
+  assert.doesNotMatch(JSON.stringify([failed.output, exported.output]), /migration-fixture/)
 })
 
 test('desktop execution stops when the approved configuration, authorization or target is stale', async () => {

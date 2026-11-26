@@ -23,7 +23,7 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 
 const MAGIC: &[u8; 8] = b"MAWEB04\n";
-const MAX_LOGIN: usize = 8 * 1024 * 1024;
+pub(super) const MAX_LOGIN: usize = 8 * 1024 * 1024;
 
 pub(super) fn no_login(message: impl Into<String>) -> Error {
     let mut error = Error::new(message);
@@ -129,6 +129,10 @@ pub(super) fn write_header(
     scope: ExportScope,
     bytes: &[u8],
 ) -> Result<()> {
+    require(
+        matches!(scope, ExportScope::Login | ExportScope::Instance),
+        "凭证包导出范围无效。",
+    )?;
     require(bytes.len() <= MAX_LOGIN, "实例凭证超过迁移大小限制。")?;
     let header = serde_json::to_vec(&archive::DataHeader {
         app: profile.app.clone(),
