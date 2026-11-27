@@ -12,47 +12,71 @@ fn env_path(name: &str) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
+pub(crate) fn windows_user_home() -> Option<PathBuf> {
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Profile, SHGetKnownFolderPath};
+    let mut path = std::ptr::null_mut();
+    unsafe {
+        // Child processes can inherit an isolated USERPROFILE from Antigravity.
+        if SHGetKnownFolderPath(&FOLDERID_Profile, 0, std::ptr::null_mut(), &mut path) >= 0
+            && !path.is_null()
+        {
+            let result = PathBuf::from(string(path));
+            CoTaskMemFree(path.cast());
+            return Some(result);
+        }
+    }
+    env_path("USERPROFILE")
+}
+
 fn shell_env_path(name: &str) -> Option<PathBuf> {
-    use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
-    };
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
     // AppsFolder starts the source instance from the shell environment. A manager launched
     // from a different Codex instance can inherit that instance's private overrides.
-    let name = wide(name);
-    for (key, subkey) in [
+    [
         (HKEY_CURRENT_USER, "Environment"),
         (
             HKEY_LOCAL_MACHINE,
             "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
         ),
-    ] {
-        let subkey = wide(subkey);
-        let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
-        let mut size = 0;
-        let read = |buffer, size| unsafe {
-            RegGetValueW(
-                key,
-                subkey.as_ptr(),
-                name.as_ptr(),
-                flags,
-                std::ptr::null_mut(),
-                buffer,
-                size,
-            )
-        };
-        if read(std::ptr::null_mut(), &mut size) == 0 && (2..=65_536).contains(&size) {
-            let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
-            if read(buffer.as_mut_ptr().cast(), &mut size) == 0 {
-                let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-                let path = PathBuf::from(OsString::from_wide(&buffer[..end]));
-                if path.is_absolute() {
-                    return Some(path);
-                }
-            }
-        }
+    ]
+    .into_iter()
+    .find_map(|(key, subkey)| {
+        registry_string(key, subkey, name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    })
+}
+
+pub(super) fn registry_string(
+    key: windows_sys::Win32::System::Registry::HKEY,
+    subkey: &str,
+    name: &str,
+) -> Option<OsString> {
+    use windows_sys::Win32::System::Registry::{RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
+    let subkey = wide(subkey);
+    let name = wide(name);
+    let read = |buffer, size| unsafe {
+        RegGetValueW(
+            key,
+            subkey.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            std::ptr::null_mut(),
+            buffer,
+            size,
+        )
+    };
+    let mut size = 0;
+    if read(std::ptr::null_mut(), &mut size) != 0 || !(2..=65_536).contains(&size) {
+        return None;
     }
-    None
+    let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+    if read(buffer.as_mut_ptr().cast(), &mut size) != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    Some(OsString::from_wide(&buffer[..end]))
 }
 
 pub(crate) fn source_codex_home() -> Result<PathBuf> {
@@ -86,12 +110,18 @@ pub(crate) fn source_chatgpt_desktop_override() -> Option<PathBuf> {
     shell_env_path("CODEX_ELECTRON_USER_DATA_PATH")
 }
 
-pub(crate) fn source_profile_directory() -> Result<PathBuf> {
-    source_codex_home()
-        .ok()
-        .filter(|home| home.is_dir())
-        .or_else(source_chatgpt_desktop)
-        .ok_or_else(|| Error::new("源实例的资料目录尚未初始化，请先启动应用。"))
+pub(crate) fn source_profile_directory(app: &str) -> Result<PathBuf> {
+    let path = if app == crate::models::ANTIGRAVITY {
+        env_path("APPDATA")
+            .map(|roaming| roaming.join("Antigravity"))
+            .filter(|path| path.is_dir())
+    } else {
+        source_codex_home()
+            .ok()
+            .filter(|home| home.is_dir())
+            .or_else(source_chatgpt_desktop)
+    };
+    path.ok_or_else(|| Error::new("源实例的资料目录尚未初始化，请先启动应用。"))
 }
 
 pub(crate) fn validate_source_archive_root(root: &Path) -> Result<()> {

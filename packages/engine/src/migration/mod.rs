@@ -416,7 +416,10 @@ pub fn export(
     password: &Password,
     scope: ExportScope,
 ) -> Result<serde_json::Value> {
-    require(profile.app == "chatgpt", "目前支持导出 ChatGPT 实例。")?;
+    require(
+        profile.app == crate::models::CHATGPT,
+        "此入口仅适用于 ChatGPT 实例。",
+    )?;
     let (home, desktop) = if profile.source == "default" {
         (paths::source_codex_home()?, paths::source_chatgpt_desktop())
     } else {

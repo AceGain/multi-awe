@@ -1,6 +1,6 @@
 use crate::{
     error::{Error, Result, require},
-    models::{Installation, Profile},
+    models::{ANTIGRAVITY, Installation, Profile},
 };
 use std::{
     io::Cursor,
@@ -26,81 +26,39 @@ pub(crate) fn ensure_shortcut(data: &Path) -> Result<PathBuf> {
     Ok(target)
 }
 
-fn word(bytes: &[u8], offset: usize) -> Result<u32> {
-    bytes
-        .get(offset..offset + 4)
-        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-        .ok_or_else(|| Error::new("图标文件损坏。"))
-}
 pub fn recolor(source: &Path, target: &Path, color: &str) -> Result<()> {
     recolor_bytes(&std::fs::read(source)?, target, color)
 }
+
 fn recolor_bytes(input: &[u8], target: &Path, color: &str) -> Result<()> {
-    require(input.len() >= 6, "图标格式无效。")?;
-    let count = u16::from_le_bytes([input[4], input[5]]) as usize;
-    require(count > 0 && input.len() >= 6 + count * 16, "图标目录损坏。")?;
-    let rgb = [
-        u8::from_str_radix(&color[1..3], 16).map_err(|_| Error::new("颜色无效。"))?,
-        u8::from_str_radix(&color[3..5], 16).map_err(|_| Error::new("颜色无效。"))?,
-        u8::from_str_radix(&color[5..7], 16).map_err(|_| Error::new("颜色无效。"))?,
-    ];
-    let mut frames = Vec::new();
-    for i in 0..count {
-        let entry = 6 + i * 16;
-        let len = word(input, entry + 8)? as usize;
-        let start = word(input, entry + 12)? as usize;
-        let data = input
-            .get(start..start + len)
-            .ok_or_else(|| Error::new("图标帧损坏。"))?;
-        let mut decoder = png::Decoder::new(Cursor::new(data));
-        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-        let mut reader = decoder.read_info().map_err(|e| Error::new(e.to_string()))?;
-        let mut buffer = vec![
-            0;
-            reader
-                .output_buffer_size()
-                .ok_or_else(|| Error::new("图标过大。"))?
-        ];
-        let info = reader
-            .next_frame(&mut buffer)
-            .map_err(|e| Error::new(e.to_string()))?;
-        let channels = info.color_type.samples();
-        let mut rgba = Vec::with_capacity((info.width * info.height * 4) as usize);
-        for pixel in buffer[..info.buffer_size()].chunks_exact(channels) {
-            let alpha = match info.color_type {
-                png::ColorType::Rgba => pixel[3],
-                png::ColorType::GrayscaleAlpha => pixel[1],
-                _ => 255,
-            };
-            rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], alpha]);
+    let color = color
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6)
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .ok_or_else(|| Error::new("颜色无效。"))?;
+    let rgb = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
+    let directory = ico::IconDir::read(Cursor::new(input))?;
+    require(!directory.entries().is_empty(), "图标缺少有效尺寸。")?;
+    let mut output = ico::IconDir::new(ico::ResourceType::Icon);
+    for entry in directory.entries() {
+        let image = entry.decode()?;
+        let mut rgba = image.rgba_data().to_vec();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel[..3].copy_from_slice(&rgb);
         }
-        let mut output = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut output, info.width, info.height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            encoder
-                .write_header()
-                .map_err(|e| Error::new(e.to_string()))?
-                .write_image_data(&rgba)
-                .map_err(|e| Error::new(e.to_string()))?;
-        }
-        frames.push(output);
+        let image = ico::IconImage::from_rgba_data(image.width(), image.height(), rgba);
+        output.add_entry(ico::IconDirEntry::encode_as_png(&image)?);
     }
-    let mut output = input[..6 + count * 16].to_vec();
-    let mut offset = output.len();
-    for (i, frame) in frames.iter().enumerate() {
-        let entry = 6 + i * 16;
-        output[entry + 8..entry + 12].copy_from_slice(&(frame.len() as u32).to_le_bytes());
-        output[entry + 12..entry + 16].copy_from_slice(&(offset as u32).to_le_bytes());
-        offset += frame.len();
+    let mut bytes = Vec::new();
+    output.write(&mut bytes)?;
+    for index in 0..directory.entries().len() {
+        let entry = 6 + index * 16;
+        bytes[entry..entry + 8].copy_from_slice(&input[entry..entry + 8]);
     }
-    for frame in frames {
-        output.extend(frame);
-    }
-    std::fs::write(target, output)?;
+    std::fs::write(target, bytes)?;
     Ok(())
 }
+
 pub fn ensure(data: &Path, profile: &Profile, installation: &Installation) -> Result<PathBuf> {
     let dir = data.join("assets");
     std::fs::create_dir_all(&dir)?;
@@ -110,32 +68,114 @@ pub fn ensure(data: &Path, profile: &Profile, installation: &Installation) -> Re
         profile.color.trim_start_matches('#').to_lowercase(),
         installation.version
     ));
-    if !target.is_file() {
-        let source = Path::new(&installation.path)
-            .parent()
-            .unwrap()
-            .join("resources/chatgpt-app-light.ico");
-        let temp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let installed_icon = match std::fs::read(&source) {
-            Ok(bytes) => Some(bytes),
+    if target.is_file() {
+        return Ok(target);
+    }
+    let executable = Path::new(&installation.path);
+    let input = if profile.app == ANTIGRAVITY {
+        executable_icon(executable)?
+    } else {
+        let source = executable
+            .with_file_name("resources")
+            .join("chatgpt-app-light.ico");
+        match std::fs::read(source) {
+            Ok(bytes) => bytes,
             Err(error)
                 if matches!(
                     error.kind(),
                     std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
                 ) =>
             {
-                None
+                include_bytes!("../../../assets/chatgpt-app-light.ico").to_vec()
             }
             Err(error) => return Err(error.into()),
-        };
-        recolor_bytes(
-            installed_icon
-                .as_deref()
-                .unwrap_or(include_bytes!("../../../assets/chatgpt-app-light.ico")),
-            &temp,
-            &profile.color,
-        )?;
-        super::paths::replace(&temp, &target, None)?;
+        }
+    };
+    let temp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = recolor_bytes(&input, &temp, &profile.color)
+        .and_then(|()| super::paths::replace(&temp, &target, None));
+    if result.is_err() {
+        let _ = std::fs::remove_file(temp);
+        result?;
     }
     Ok(target)
+}
+
+fn executable_icon(executable: &Path) -> Result<Vec<u8>> {
+    use super::ffi::{FreeLibrary, wide};
+    use windows_sys::Win32::{
+        Foundation::HMODULE,
+        System::LibraryLoader::{
+            EnumResourceNamesW, FindResourceW, LOAD_LIBRARY_AS_DATAFILE,
+            LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW, LoadResource, LockResource,
+            SizeofResource,
+        },
+    };
+
+    struct Resources(HMODULE);
+    impl Drop for Resources {
+        fn drop(&mut self) {
+            unsafe { FreeLibrary(self.0) };
+        }
+    }
+    let resources = Resources(unsafe {
+        LoadLibraryExW(
+            wide(executable).as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+        )
+    });
+    require(!resources.0.is_null(), "无法读取 Antigravity 图标资源。")?;
+    let read = |resource: windows_sys::Win32::Foundation::HRSRC| -> Option<&[u8]> {
+        if resource.is_null() {
+            return None;
+        }
+        let data = unsafe { LockResource(LoadResource(resources.0, resource)) };
+        let size = unsafe { SizeofResource(resources.0, resource) } as usize;
+        if data.is_null() || size == 0 {
+            return None;
+        }
+        Some(unsafe { std::slice::from_raw_parts(data.cast(), size) })
+    };
+    unsafe extern "system" fn first_group(
+        module: HMODULE,
+        kind: *const u16,
+        name: *const u16,
+        target: isize,
+    ) -> i32 {
+        unsafe {
+            *(target as *mut windows_sys::Win32::Foundation::HRSRC) =
+                FindResourceW(module, name, kind)
+        };
+        0
+    }
+    let mut group = std::ptr::null_mut();
+    unsafe {
+        EnumResourceNamesW(
+            resources.0,
+            14 as *const u16,
+            Some(first_group),
+            (&mut group as *mut _) as isize,
+        )
+    };
+    let group = read(group).ok_or_else(|| Error::new("Antigravity 缺少图标资源。"))?;
+    require(group.len() >= 6, "图标目录损坏。")?;
+    let count = u16::from_le_bytes([group[4], group[5]]) as usize;
+    require(count > 0 && group.len() >= 6 + count * 14, "图标目录损坏。")?;
+    // PE group icons store resource IDs where an ICO file stores frame offsets.
+    let mut entries = group[..6].to_vec();
+    let mut images = Vec::new();
+    for entry in group[6..].chunks_exact(14).take(count) {
+        let id = u16::from_le_bytes([entry[12], entry[13]]);
+        let frame =
+            unsafe { FindResourceW(resources.0, id as usize as *const u16, 3 as *const u16) };
+        let frame = read(frame).ok_or_else(|| Error::new("Antigravity 图标帧缺失。"))?;
+        let offset = (6 + count * 16 + images.len()) as u32;
+        entries.extend_from_slice(&entry[..8]);
+        entries.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+        entries.extend_from_slice(&offset.to_le_bytes());
+        images.extend_from_slice(frame);
+    }
+    entries.extend(images);
+    Ok(entries)
 }

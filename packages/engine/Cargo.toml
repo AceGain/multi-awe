@@ -10,7 +10,7 @@ serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 url = "2"
-png = "0.18"
+ico = "0.6"
 ts-rs = "11"
 aes = "0.8"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "stream"] }
@@ -23,9 +23,10 @@ getrandom = "0.3"
 toml = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Etw", "Win32_System_Time", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Etw", "Win32_System_Time", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
+png = "0.18"
 tempfile = "3"
 
 [[bin]]

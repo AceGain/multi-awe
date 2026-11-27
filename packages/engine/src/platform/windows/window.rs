@@ -289,7 +289,7 @@ pub struct Appearance {
     names: HashMap<usize, String>,
 }
 
-fn labeled_title(current: &str, name: &str, previous: Option<&str>) -> String {
+fn labeled_title(current: &str, name: &str, previous: Option<&str>, app: &str) -> String {
     let prefix = format!("[{name}] ");
     let previous_prefix = previous.map(|previous| format!("[{previous}] "));
     let mut title = current;
@@ -300,7 +300,7 @@ fn labeled_title(current: &str, name: &str, previous: Option<&str>) -> String {
     }) {
         title = rest;
     }
-    if title.trim().eq_ignore_ascii_case("ChatGPT") || title == name || previous == Some(title) {
+    if title.trim().eq_ignore_ascii_case(app) || title == name || previous == Some(title) {
         return name.to_owned();
     }
     format!("{prefix}{title}")
@@ -354,7 +354,12 @@ impl Appearance {
                 let previous = self.names.get(&window).map(String::as_str).or_else(|| {
                     (current_id == id && !current_name.is_empty()).then_some(current_name.as_str())
                 });
-                let title = labeled_title(&current, name, previous);
+                let app = if profile.app == crate::models::ANTIGRAVITY {
+                    "Antigravity"
+                } else {
+                    "ChatGPT"
+                };
+                let title = labeled_title(&current, name, previous, app);
                 let mut result = 0;
                 if title == current
                     || SendMessageTimeoutW(
@@ -516,18 +521,22 @@ mod tests {
     #[test]
     fn chatgpt_default_title_displays_the_instance_name() {
         for title in ["ChatGPT", "[ChatGPT C] ChatGPT", "ChatGPT C"] {
-            assert_eq!(labeled_title(title, "ChatGPT C", None), "ChatGPT C");
+            assert_eq!(
+                labeled_title(title, "ChatGPT C", None, "ChatGPT"),
+                "ChatGPT C"
+            );
         }
         assert_eq!(
             labeled_title(
                 "[ChatGPT C] [ChatGPT C] ChatGPT",
                 "工作账号",
                 Some("ChatGPT C"),
+                "ChatGPT",
             ),
             "工作账号",
         );
         assert_eq!(
-            labeled_title("ChatGPT C", "工作账号", Some("ChatGPT C")),
+            labeled_title("ChatGPT C", "工作账号", Some("ChatGPT C"), "ChatGPT"),
             "工作账号"
         );
     }
@@ -535,7 +544,12 @@ mod tests {
     #[test]
     fn named_windows_keep_their_subject_after_renaming() {
         assert_eq!(
-            labeled_title("[ChatGPT C] [草稿] 研究计划", "工作账号", Some("ChatGPT C")),
+            labeled_title(
+                "[ChatGPT C] [草稿] 研究计划",
+                "工作账号",
+                Some("ChatGPT C"),
+                "ChatGPT"
+            ),
             "[工作账号] [草稿] 研究计划",
         );
     }

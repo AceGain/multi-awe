@@ -50,7 +50,7 @@ pub(crate) async fn assistant_recent_codex_chats(
             .iter()
             .find(|profile| profile.id == id)
             .ok_or_else(|| Error::new("实例不存在。"))?;
-        if profile.source == "default" {
+        if profile.app != multi_awe_engine::models::CHATGPT || profile.source == "default" {
             return Err(Error::new("此入口仅适用于独立 ChatGPT 实例。"));
         }
         Ok(tray_chats::for_profile(profile))

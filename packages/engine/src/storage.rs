@@ -129,7 +129,10 @@ pub fn write_json(path: &Path, value: &impl serde::Serialize, backup: Option<&Pa
     result
 }
 pub fn validate_profile(input: &ProfileInput) -> Result<()> {
-    require(input.app == "chatgpt", "应用类型无效。")?;
+    require(
+        [CHATGPT, ANTIGRAVITY].contains(&input.app.as_str()),
+        "应用类型无效。",
+    )?;
     require(
         !input.name.trim().is_empty()
             && input.name.chars().count() <= 40
@@ -167,7 +170,7 @@ pub fn validate_config(config: &Config) -> Result<()> {
 fn validate_config_at(config: &Config, data: Option<&Path>) -> Result<()> {
     require(config.version == 1, "不支持的配置版本。")?;
     let mut ids = HashSet::new();
-    let mut has_default = false;
+    let mut defaults = HashSet::new();
     for profile in &config.profiles {
         require(
             uuid::Uuid::parse_str(&profile.id).is_ok() && ids.insert(profile.id.clone()),
@@ -175,8 +178,10 @@ fn validate_config_at(config: &Config, data: Option<&Path>) -> Result<()> {
         )?;
         validate_profile(profile)?;
         if profile.source == "default" {
-            require(!has_default, "系统默认实例重复。")?;
-            has_default = true;
+            require(
+                defaults.insert(&profile.app),
+                "同一应用的系统默认实例重复。",
+            )?;
             require(
                 profile.root.is_empty(),
                 "系统默认实例不能指定独立资料位置。",
@@ -211,10 +216,8 @@ fn validate_root_at(
             "资料目录与其他实例重复或嵌套。",
         )?;
     }
-    let home = std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .ok_or_else(|| Error::new("用户资料路径不可用。"))?;
-    let mut reserved_paths = vec![home.join(".codex")];
+    let home = paths::windows_user_home().ok_or_else(|| Error::new("用户资料路径不可用。"))?;
+    let mut reserved_paths = vec![home.join(".codex"), home.join(".gemini")];
     if let Some(data) = data {
         reserved_paths.push(data.to_owned());
     }
@@ -222,6 +225,7 @@ fn validate_root_at(
         let roaming = PathBuf::from(roaming);
         reserved_paths.push(roaming.join("ChatGPT"));
         reserved_paths.push(roaming.join("Codex"));
+        reserved_paths.push(roaming.join("Antigravity"));
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         reserved_paths.push(
@@ -248,7 +252,7 @@ fn validate_root_at(
         )?;
     }
     let mut children: Vec<PathBuf> = Vec::new();
-    for child in ["desktop-data", "codex-home"] {
+    for child in profile_subdirectories(&profile.app) {
         let path = root.join(child);
         if profile.source == "imported" {
             require(path.is_dir(), &format!("已有资料缺少 {child} 子目录。"))?;
@@ -269,14 +273,40 @@ fn validate_root_at(
         )?;
         children.push(resolved);
     }
+    if profile.app == ANTIGRAVITY {
+        let home = &children[1];
+        for child in [".gemini", ".gemini/antigravity", ".gemini/config"] {
+            let expected = home.join(child);
+            require(
+                paths::same(
+                    &paths::real(&expected)?.to_string_lossy(),
+                    &expected.to_string_lossy(),
+                ),
+                "Antigravity 后端资料目录包含重定向，无法确认隔离。",
+            )?;
+        }
+    }
     Ok(root)
 }
+
+pub(crate) fn profile_subdirectories(app: &str) -> [&'static str; 2] {
+    [
+        "desktop-data",
+        if app == ANTIGRAVITY {
+            "home"
+        } else {
+            "codex-home"
+        },
+    ]
+}
+
 pub fn initialize_root(root: &Path, new_credentials: bool) -> Result<()> {
-    for dir in [
-        root.to_owned(),
-        root.join("desktop-data"),
-        root.join("codex-home"),
-    ] {
+    initialize_app_root(root, CHATGPT, new_credentials)
+}
+
+pub(crate) fn initialize_app_root(root: &Path, app: &str, new_credentials: bool) -> Result<()> {
+    let [desktop, backend] = profile_subdirectories(app);
+    for dir in [root.to_owned(), root.join(desktop), root.join(backend)] {
         fs::create_dir_all(&dir)?;
         let probe = dir.join(format!(".multiawe-write-{}", uuid::Uuid::new_v4()));
         File::create(&probe)?;
@@ -284,7 +314,7 @@ pub fn initialize_root(root: &Path, new_credentials: bool) -> Result<()> {
     }
     // Existing profiles may rely on Codex's default credential store when this file is absent.
     // Changing that default while importing or reopening can make an existing login disappear.
-    if !new_credentials {
+    if app != CHATGPT || !new_credentials {
         return Ok(());
     }
     let config = root.join("codex-home/config.toml");

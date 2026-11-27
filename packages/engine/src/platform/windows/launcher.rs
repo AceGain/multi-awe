@@ -1,7 +1,7 @@
 use super::ffi::*;
 use crate::{
     error::{Error, Result},
-    models::{Installation, ProcessInfo, Profile},
+    models::{ANTIGRAVITY, Installation, ProcessInfo, Profile},
 };
 use std::{
     ffi::c_void,
@@ -62,6 +62,70 @@ pub(crate) fn chatgpt_command(
         .env("CODEX_HOME", root.join("codex-home"))
         .env("CODEX_ELECTRON_USER_DATA_PATH", desktop);
     configure_proxy(&mut command, proxy);
+    Ok(command)
+}
+
+pub(crate) fn antigravity_command(
+    executable: &Path,
+    root: &Path,
+    proxy: Option<&str>,
+) -> Result<Command> {
+    let home = root.join("home");
+    let mut command = antigravity_base_command(executable)?;
+    command
+        .arg(format!(
+            "--user-data-dir={}",
+            root.join("desktop-data").display()
+        ))
+        .arg("--wsl-distro=")
+        // Electron uses the command-line directory, while its local Go backend uses USERPROFILE.
+        .env("USERPROFILE", &home)
+        .env("HOME", &home);
+    configure_proxy(&mut command, proxy);
+    Ok(command)
+}
+
+pub(crate) fn start(
+    installation: &Installation,
+    exe: &Path,
+    data: &Path,
+    profile: &Profile,
+) -> Result<()> {
+    if profile.app != ANTIGRAVITY {
+        return start_chatgpt(installation, exe, data, profile);
+    }
+    if profile.source == "default" {
+        return start_antigravity_source(installation);
+    }
+    hidden(exe)
+        .args(["--isolated-launch", "--data-dir"])
+        .arg(data)
+        .args(["--profile", &profile.id])
+        .spawn()?;
+    Ok(())
+}
+
+pub(crate) fn start_antigravity_source(installation: &Installation) -> Result<()> {
+    let home =
+        super::paths::windows_user_home().ok_or_else(|| Error::new("用户资料路径不可用。"))?;
+    antigravity_base_command(Path::new(&installation.path))?
+        .env("USERPROFILE", &home)
+        .env("HOME", &home)
+        .spawn()?;
+    Ok(())
+}
+
+fn antigravity_base_command(image: &Path) -> Result<Command> {
+    let mut command = hidden(image);
+    command
+        .current_dir(
+            image
+                .parent()
+                .ok_or_else(|| Error::new("Antigravity 安装路径无效。"))?,
+        )
+        .env_remove("DEV_URL")
+        .env_remove("ELECTRON_RUN_AS_NODE")
+        .env_remove("ELECTRON_OZONE_PLATFORM_HINT");
     Ok(command)
 }
 

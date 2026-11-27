@@ -18,7 +18,10 @@ fn arg(args: &[String], name: &str) -> Result<String> {
 pub fn dispatch(args: &[String]) -> Option<Result<()>> {
     if args.get(1).is_some_and(|arg| arg == "--chatgpt-admin") {
         Some(chatgpt_admin(args))
-    } else if args.iter().any(|a| a == "--package-launch") {
+    } else if args
+        .iter()
+        .any(|a| a == "--package-launch" || a == "--isolated-launch")
+    {
         Some(launch(args, false))
     } else if args.iter().any(|a| a == "--package-reopen") {
         Some(launch(args, true))
@@ -84,6 +87,7 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         let _lock = store.lock()?;
         let config = store.read()?;
         let profile = profiles::get(&config, &id)?;
+        require(profile.source != "default", "此入口仅适用于独立实例。")?;
         let mut run = store.runtime(&id);
         if reopen {
             let pid = arg(args, "--pid")?
@@ -91,7 +95,7 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
                 .map_err(|_| Error::new("实例进程 ID 无效。"))?;
             let created = arg(args, "--created")?;
             require(
-                profile.source != "default" && ["running", "unknown"].contains(&run.phase.as_str()),
+                ["running", "unknown"].contains(&run.phase.as_str()),
                 "实例已退出或正在变更，无法重新打开窗口。",
             )?;
             require(
@@ -107,11 +111,11 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             require(run.phase == "starting", "启动请求已失效。")?;
         }
         storage::validate_root(profile, &config, &store.data, false)?;
-        let installation =
-            installation::detect().ok_or_else(|| Error::new("桌面应用安装状态已经变化。"))?;
+        let installation = installation::for_app(&profile.app)
+            .ok_or_else(|| Error::new("桌面应用安装状态已经变化。"))?;
         let executable = std::path::Path::new(&installation.path);
         let profile_root = std::path::Path::new(&profile.root);
-        let use_alias = args.iter().any(|a| a == "--chatgpt-use-alias");
+        let use_alias = profile.app == CHATGPT && args.iter().any(|a| a == "--chatgpt-use-alias");
         let alias = if use_alias {
             installation::chatgpt_alias()?
         } else {
@@ -121,21 +125,26 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             !reopen || !use_alias || alias.is_some(),
             "ChatGPT 的 Windows 执行别名已不可用，请重试。",
         )?;
-        let mut command = launcher::chatgpt_command(
-            alias.as_deref().unwrap_or(executable),
-            executable,
-            profile_root,
-            run.proxy.as_deref(),
-        )?;
+        let mut command = if profile.app == ANTIGRAVITY {
+            launcher::antigravity_command(executable, profile_root, run.proxy.as_deref())?
+        } else {
+            launcher::chatgpt_command(
+                alias.as_deref().unwrap_or(executable),
+                executable,
+                profile_root,
+                run.proxy.as_deref(),
+            )?
+        };
         if reopen {
             // In a running Electron instance, the same userData directory routes this
             // launch to the existing process's second-instance activation handler.
             if args.iter().any(|arg| arg == "--codex-link") {
                 let link = arg(args, "--codex-link")?;
                 require(
-                    link.strip_prefix("codex://threads/").is_some_and(|thread| {
-                        thread == "new" || uuid::Uuid::parse_str(thread).is_ok()
-                    }),
+                    profile.app == CHATGPT
+                        && link.strip_prefix("codex://threads/").is_some_and(|thread| {
+                            thread == "new" || uuid::Uuid::parse_str(thread).is_ok()
+                        }),
                     "会话链接无效。",
                 )?;
                 command.arg(link);
@@ -240,8 +249,8 @@ fn watch(args: &[String]) -> Result<()> {
         let result: Result<()> = (|| {
             let config = store.read()?;
             let profile = profiles::get(&config, &id)?;
-            let install =
-                installation::detect().ok_or_else(|| Error::new("桌面应用安装不可用。"))?;
+            let install = installation::for_app(&profile.app)
+                .ok_or_else(|| Error::new("桌面应用安装不可用。"))?;
             let icon = icon::ensure(&store.data, profile, &install)?;
             appearance.apply(pid, profile, &icon, &std::env::current_exe()?)
         })();
