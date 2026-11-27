@@ -30,7 +30,7 @@ export const assistantActions = [
   'getSettings', 'updateSettings', 'createInstance', 'editInstance', 'reorderInstances', 'removeInstance',
   'startInstance', 'focusInstance', 'stopInstance', 'forceStopInstance', 'restartInstance', 'applyAppearance',
   'checkProxy', 'createShortcut', 'openFolder', 'exportInstance', 'importInstance', 'restoreConfig',
-  'enableIoSampling', 'retryIoSampling', 'listCodexChats', 'openCodexChat', 'newCodexChat', 'exitManager',
+  'listCodexChats', 'openCodexChat', 'newCodexChat', 'exitManager',
 ] as const
 
 export type AssistantAction = (typeof assistantActions)[number]
