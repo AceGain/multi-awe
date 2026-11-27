@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronDown, LoaderCircle, RefreshCw } from 'lucide-react'
 import { Button } from '@astryxdesign/core/Button'
-import { CommandPalette, CommandPaletteInput } from '@astryxdesign/core/CommandPalette'
+import { CommandPalette } from '@astryxdesign/core/CommandPalette'
+import CommandSearchInput from '../CommandSearchInput'
 import { Field } from '@astryxdesign/core/Field'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { createStaticSource } from '@astryxdesign/core/Typeahead'
+import { createCommandSource } from '@/lib/command-search'
 import { notify } from '@/services/notifications'
 import { useAssistantStore, type AssistantCatalogModel, type AssistantProfile } from '@/stores/assistant'
 
@@ -50,7 +51,7 @@ export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, m
   const configured = assistant.model?.configured
   const inputError = catalogInputError(provider, baseUrl, defaultAddress)
   const label = models.find(item => item.id === modelId)?.label ?? modelId
-  const source = useMemo(() => createStaticSource(models.map(entry => ({ ...entry, label: entry.label ?? entry.id })),
+  const source = useMemo(() => createCommandSource(models.map(entry => ({ ...entry, label: entry.label ?? entry.id })),
     { keywords: entry => [entry.id] }), [models])
   const status = error ? { type: 'error' as const, message: error } : undefined
 
@@ -119,7 +120,8 @@ export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, m
           <div className="min-w-[min(9rem,100%)] flex-1">
             {models.length && !manual ? <Button id={id} label={label || '选择默认模型'} width="100%"
               endContent={<ChevronDown size={14} />} isDisabled={disabled} aria-haspopup="dialog"
-              aria-expanded={choosing} onClick={() => setChoosing(true)} /> : modelInput}
+              aria-expanded={choosing} aria-invalid={status ? true : undefined}
+              aria-describedby={status ? id + '-status' : undefined} onClick={() => setChoosing(true)} /> : modelInput}
           </div>
           {!!models.length && <Button variant="ghost" label={manual ? '使用列表' : '手动输入'} isDisabled={disabled} onClick={() => setManual(!manual)} />}
           <Button label={loading ? '正在获取…' : models.length ? '刷新模型' : '获取模型'} aria-busy={loading}
@@ -130,8 +132,9 @@ export default function AssistantModelPicker({ provider, baseUrl, api, apiKey, m
       {catalogError ? <p className="mt-1 text-sm text-muted-foreground" role="status">{catalogError}</p> : models.length ?
         <p className="mt-1 break-all text-sm text-muted-foreground" role="status">已获取 {models.length} 个模型{!manual && label !== modelId ? ' · ' + modelId : ''}</p> :
         provider && !defaultAddress && !baseUrl && <p className="mt-1 text-sm text-muted-foreground">填写 API 地址后可获取模型列表。</p>}
-      <CommandPalette isOpen={choosing} label="选择默认模型" onOpenChange={setChoosing} searchSource={source}
-        input={<CommandPaletteInput placeholder="搜索模型…" label="搜索模型" />} emptySearchText="没有匹配的模型"
+      <CommandPalette isOpen={choosing} label="选择默认模型" aria-description="搜索供应商返回的模型。"
+        onOpenChange={setChoosing} searchSource={source}
+        input={<CommandSearchInput placeholder="搜索模型…" label="搜索模型" />} emptySearchText="没有匹配的模型"
         onValueChange={value => { onChange(value); setChoosing(false); setManual(false) }}
         renderItem={item => <div className="flex min-w-0 flex-col"><span className="truncate">{item.label}</span>
           {item.label !== item.id && <span className="truncate text-xs text-muted-foreground">{item.id}</span>}</div>}

@@ -2,6 +2,43 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openWorkspace } from './workspace.mjs'
 
+test('助手深链接使用匹配的页面标题、布局和侧栏选中项', async t => {
+  const page = await openWorkspace(t, { path: '/Assistant/', desktop: false })
+  await page.getByRole('region', { name: 'MultiAWE 助手对话' }).waitFor()
+  assert.equal(await page.locator('header h1').innerText(), '助手')
+  assert.equal(await page.getByRole('link', { name: '助手', exact: true }).getAttribute('aria-current'), 'page')
+  assert.equal(await page.locator('#main-content').evaluate(node => getComputedStyle(node).overflowY), 'hidden')
+})
+
+test('命令搜索按名称、备注匹配重音和全角字符', async t => {
+  const page = await openWorkspace(t, { profiles: [{
+    id: '11111111-1111-4111-8111-111111111111', name: 'Café', app: 'chatgpt', note: '部署Ａ',
+    color: '#be185d', source: 'managed', root: 'C:/fixture/cafe', proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01T00:00:00Z',
+  }] })
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
+  await page.keyboard.press('Control+k')
+  const dialog = page.getByRole('dialog', { name: '搜索实例或命令' })
+  for (const query of ['cafe', '部署a']) {
+    await dialog.getByRole('combobox').fill(query)
+    await dialog.getByRole('option', { name: 'Café', exact: true }).waitFor({ timeout: 3000 })
+  }
+})
+
+test('侧栏中的编辑器在本机移除对应实例后关闭', async t => {
+  const page = await openWorkspace(t)
+  const profile = page.getByRole('navigation', { name: '工作空间导航' }).getByRole('link', { name: '测试 A' })
+  await profile.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '编辑配置' }).click()
+  const editor = page.getByRole('dialog').filter({ has: page.getByRole('textbox', { name: '实例名称' }) })
+  await editor.waitFor()
+  await page.evaluate(async () => {
+    await window.__TAURI_INTERNALS__.invoke('engine_request', { request: { action: 'removeProfile', id: '11111111-1111-4111-8111-111111111111' } })
+    window.testRuntime({})
+  })
+  await editor.waitFor({ state: 'detached', timeout: 3000 })
+  assert.equal(await page.getByRole('link', { name: '测试 A' }).count(), 0)
+})
+
 test('neutral follows the existing theme setting through navigation and reload', async t => {
   const page = await openWorkspace(t, { desktop: false })
   const list = page.getByRole('region', { name: '实例列表' })

@@ -5,6 +5,51 @@ import { openWorkspace } from './workspace.mjs'
 const id = '11111111-1111-4111-8111-111111111111'
 const path = '/instances/' + id
 
+test('配置移除实例后，旧采样不再显示该实例的外观修复操作', async t => {
+  const page = await openWorkspace(t, { path, runtimes: [{
+    id, state: 'stopped', appearanceOwned: true, appearanceError: '窗口外观设置失败',
+  }] })
+  const retry = page.getByRole('button', { name: '重新应用外观' })
+  await retry.waitFor()
+  await page.evaluate(async id => {
+    const ipc = window.__TAURI_INTERNALS__
+    const request = args => ipc.invoke('engine_request', { request: args })
+    const { config } = await request({ action: 'bootstrap' })
+    await request({ action: 'saveSettings', settings: { ...config.settings, theme: 'dark' } })
+    const previous = await request({ action: 'snapshot' })
+    await request({ action: 'removeProfile', id })
+    // This delayed event reloads the latest config, where the instance has since been removed.
+    window.testRuntime(previous)
+  }, id)
+  await page.getByRole('heading', { name: '实例不存在' }).waitFor()
+  await retry.waitFor({ state: 'hidden', timeout: 3000 })
+})
+
+test('关闭再打开快捷方式弹窗会保留正在创建的状态', async t => {
+  const page = await openWorkspace(t, { path })
+  const trigger = page.getByRole('button', { name: '桌面快捷方式', exact: true })
+  await trigger.click()
+  await page.evaluate(() => {
+    const ipc = window.__TAURI_INTERNALS__
+    const invoke = ipc.invoke.bind(ipc)
+    ipc.invoke = async (command, args) => {
+      if (command === 'engine_request' && args.request.action === 'shortcut') {
+        await new Promise(resolve => { window.completeShortcut = resolve })
+      }
+      return invoke(command, args)
+    }
+  })
+  const dialog = page.getByRole('dialog', { name: '创建桌面快捷方式' })
+  await dialog.getByRole('button', { name: '创建快捷方式' }).click()
+  await page.waitForFunction(() => typeof window.completeShortcut === 'function')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await trigger.click()
+  assert.ok(await dialog.getByRole('button', { name: '创建中…' }).isDisabled({ timeout: 3000 }))
+  await page.evaluate(() => window.completeShortcut())
+  await dialog.getByRole('button', { name: '创建快捷方式' }).waitFor()
+  assert.equal(await page.evaluate(() => window.testRequests.filter(r => r.action === 'shortcut').length), 1)
+})
+
 test('详情展示全部应用进程和采样状态，折叠子进程后仍汇总其用量', async t => {
   const main = {
     pid: 450, parentPid: 1, role: 'main', profileId: id, name: 'ChatGPT.exe',

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
-import { CommandPalette, CommandPaletteInput } from '@astryxdesign/core/CommandPalette'
+import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { Selector } from '@astryxdesign/core/Selector'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { ArrowUp, ChevronDown, LoaderCircle, Plus, Square } from 'lucide-react'
+import CommandSearchInput from '@/components/CommandSearchInput'
+import { createCommandSource } from '@/lib/command-search'
 import { attachmentAccept } from '@/services/assistant-attachments'
 import type { Effort, PermissionMode } from '@/services/assistant-conversation'
 import { useAssistantStore, type AssistantCatalogModel } from '@/stores/assistant'
@@ -34,12 +36,12 @@ function ModelPicker({ onClose }: { onClose: () => void }) {
   }, [assistant])
   const source = useMemo(() => {
     const items = catalog.map(entry => ({ id: entry.id, label: entry.label ?? entry.id, showId: !!entry.label && entry.label !== entry.id }))
+    const source = createCommandSource(items, { keywords: entry => [entry.id] })
     return {
-      bootstrap: () => items,
+      bootstrap: source.bootstrap,
       search: (query: string) => {
         const id = query.trim()
-        const term = id.toLowerCase()
-        const matches = items.filter(item => item.id.toLowerCase().includes(term) || item.label.toLowerCase().includes(term))
+        const matches = source.search(query)
         if (/^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{0,239}$/.test(id) && !items.some(item => item.id === id))
           return [{ id, label: '使用 ' + id, showId: false }, ...matches]
         return matches
@@ -48,7 +50,7 @@ function ModelPicker({ onClose }: { onClose: () => void }) {
   }, [catalog])
   return <CommandPalette isOpen label="切换模型" searchSource={source} value={assistant.activeModelId}
     onValueChange={id => assistant.selectModel(id)} onOpenChange={open => { if (!open) onClose() }}
-    input={<CommandPaletteInput placeholder="搜索或输入模型 ID…" label="搜索或输入模型 ID" />}
+    input={<CommandSearchInput placeholder="搜索或输入模型 ID…" label="搜索或输入模型 ID" />}
     emptyBootstrapText="没有匹配的模型" emptySearchText="没有匹配的模型"
     footer={<div className="px-3 py-2 text-sm text-muted-foreground">{loading || error ?
       <p role="status">{loading ? '正在读取模型列表…' : error}</p> : '从供应商列表选择，或输入模型 ID。'}</div>}
@@ -86,7 +88,7 @@ export default function AssistantComposer({ onSend }: { onSend: () => void }) {
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1">
           <div className="flex min-w-0 items-center gap-1">
-            <Button label="附件" aria-label="添加附件" tooltip="添加附件" size="sm" variant="ghost" isDisabled={locked}
+            <Button label="附件" aria-label="添加附件" aria-haspopup="dialog" tooltip="添加附件" size="sm" variant="ghost" isDisabled={locked}
               aria-busy={assistant.uploading} icon={assistant.uploading ? <LoaderCircle size={14} className="animate-spin" /> : <Plus size={14} />}
               onClick={() => picker.current?.click()} />
             <Selector label="权限" isLabelHidden size="sm" options={permissions} value={assistant.permission}

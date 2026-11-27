@@ -33,13 +33,14 @@ export type DetailProps = {
   retrySampling: () => Promise<void>
 }
 
-function ShortcutDialog({ profile, createShortcut, close }: {
+function ShortcutDialog({ profile, createShortcut, close, busy, onBusyChange }: {
   profile: Profile
   createShortcut: DetailProps['createShortcut']
   close: () => void
+  busy: boolean
+  onBusyChange: (value: boolean) => void
 }) {
   const [name, setName] = useState(profile.name)
-  const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<{ name: string; exists: boolean; message: string }>()
   const active = useRef(true)
   useEffect(() => {
@@ -50,7 +51,7 @@ function ShortcutDialog({ profile, createShortcut, close }: {
   const replace = feedback?.exists ?? false
   async function submit() {
     if (busy) return
-    setBusy(true)
+    onBusyChange(true)
     try {
       const outcome = await createShortcut(profile.id, name, replace)
       if (!active.current) {
@@ -60,7 +61,7 @@ function ShortcutDialog({ profile, createShortcut, close }: {
       if (outcome.kind === 'created') close()
       else setFailure({ name, exists: outcome.kind === 'exists', message: outcome.message })
     } finally {
-      if (active.current) setBusy(false)
+      onBusyChange(false)
     }
   }
   function changeOpen(open: boolean) { if (!open) close() }
@@ -110,6 +111,7 @@ function SamplingStatus({ sampling, retry }: { sampling?: IoSampling; retry: () 
 
 export default function InstanceDetailPage(props: DetailProps) {
   const [dialog, setDialog] = useState<'shortcut' | 'remove' | 'export' | null>(null)
+  const [shortcutBusy, setShortcutBusy] = useState(false)
   const { profile, runtime, sampledAt, metrics, sampling, processes, logs } = props
   if (!profile) return (
     <EmptyState title="实例不存在" description="它可能已经被移除，请返回实例列表。"
@@ -177,7 +179,8 @@ export default function InstanceDetailPage(props: DetailProps) {
           ) : <p className="text-(--color-text-secondary)">暂无操作记录</p>}
         </div>
       </section>
-      {dialog === 'shortcut' && <ShortcutDialog profile={profile} createShortcut={props.createShortcut} close={() => setDialog(null)} />}
+      {dialog === 'shortcut' && <ShortcutDialog profile={profile} createShortcut={props.createShortcut}
+        busy={shortcutBusy} onBusyChange={setShortcutBusy} close={() => setDialog(null)} />}
       {dialog === 'export' && <InstanceExportDialog profile={profile} onExported={props.onExported} close={() => setDialog(null)} />}
       <AlertDialog isOpen={dialog === 'remove'} onOpenChange={open => { if (!open) setDialog(null) }}
         title={'移除 ' + profile.name + ' 的管理记录？'} description="资料文件与登录资料将保留。已有快捷方式会提示实例不存在。"

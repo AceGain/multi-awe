@@ -220,7 +220,7 @@ export default function AssistantModelForm({ settings, onBusy, onClose }: Props)
       {numeric('maxOutputTokens', '输出 Token 上限', '模型默认', 1, 200000, 1)}
     </div>
     <Divider />
-    <Collapsible trigger="高级设置">
+    <Collapsible trigger="高级设置" defaultIsOpen={false}>
       <div className="grid gap-3 py-2 @min-[32rem]/settings:grid-cols-2">
         {supportsAssistantReasoning(endpoint) && <Field label="推理强度" inputID={id + 'effort'} isGroupLabel
           description="较高的强度通常需要更长的响应时间和更多 Token。">

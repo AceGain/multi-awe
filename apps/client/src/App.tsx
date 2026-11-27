@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router'
+import { Navigate, Route, Routes, useMatch, useNavigate } from 'react-router'
 import { AppShell, useAppShellMobile } from '@astryxdesign/core/AppShell'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { Button } from '@astryxdesign/core/Button'
@@ -12,7 +12,7 @@ import { useDesktopSession } from '@/services/useDesktopSession'
 import AppSidebar, { SearchCommands } from '@/components/AppSidebar'
 import AppNotifications from '@/components/AppNotifications'
 import { InstanceStatusBadge, instanceStatus } from '@/components/InstanceControls'
-import ProfileEditor, { type EditorOptions } from '@/components/ProfileEditor'
+import ProfileEditor from '@/components/ProfileEditor'
 
 const InstancesView = lazy(() => import('./views/InstancesView'))
 const InstanceDetailView = lazy(() => import('./views/InstanceDetailView'))
@@ -28,14 +28,12 @@ function SettingsRoute({ assistant = false }: { assistant?: boolean }) {
   return null
 }
 
-function WorkspaceContent({ collapsed, setCollapsed, search, version }: {
-  collapsed: boolean; setCollapsed: (value: boolean) => void; search: () => void; version: string
+function WorkspaceContent({ collapsed, setCollapsed, search, version, assistant }: {
+  collapsed: boolean; setCollapsed: (value: boolean) => void; search: () => void; version: string; assistant: boolean
 }) {
   const manager = useManagerStore()
   const settings = useSettingsDialogStore()
-  const { pathname } = useLocation()
   const match = useMatch('/instances/:id')
-  const assistant = pathname === '/assistant'
   const profile = match && manager.profiles.find(p => p.id === match.params.id)
   const title = assistant ? '助手' : match ? profile?.name ?? '实例详情' : '实例'
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
@@ -91,13 +89,17 @@ function WorkspaceContent({ collapsed, setCollapsed, search, version }: {
 export default function App() {
   const manager = useManagerStore()
   const settings = useSettingsDialogStore()
-  const { pathname } = useLocation()
+  const assistant = !!useMatch('/assistant')
   const navigate = useNavigate()
   const version = useDesktopSession()
   const [collapsed, setCollapsedState] = useState(() => document.cookie.split('; ').includes('sidebar_state=false'))
   const [drawer, setDrawer] = useState(false)
   const [command, setCommand] = useState(false)
-  const [editor, setEditor] = useState<EditorOptions>()
+  const [editor, setEditor] = useState<{ id?: string }>()
+  const editingProfile = editor?.id ? manager.profiles.find(p => p.id === editor.id) : undefined
+  useEffect(() => {
+    if (editor?.id && !editingProfile) setEditor(undefined)
+  }, [editor, editingProfile])
   const setCollapsed = useCallback((value: boolean) => {
     setCollapsedState(value)
     document.cookie = 'sidebar_state=' + !value + '; path=/; max-age=604800; SameSite=Lax'
@@ -113,12 +115,14 @@ export default function App() {
       if (event.target instanceof Element && event.target.closest('a[href="#astryx-app-shell-main"]')) event.preventDefault()
     }} mobileNav={{ isOpen: drawer, onOpenChange: setDrawer, hasToggle: false, breakpoint: 'md' }}
       sideNav={<AppSidebar collapsed={!drawer && collapsed} setCollapsed={setCollapsed} closeDrawer={() => setDrawer(false)}
-        search={search} edit={options => { setDrawer(false); setEditor(options) }} />}>
-      <WorkspaceContent collapsed={collapsed} setCollapsed={setCollapsed} search={search} version={version} />
+        commandOpen={command} createOpen={!!editor && !editor.id} settingsOpen={settings.open}
+        search={search} edit={id => { setDrawer(false); setEditor({ id }) }} />}>
+      <WorkspaceContent collapsed={collapsed} setCollapsed={setCollapsed} search={search} version={version} assistant={assistant} />
     </AppShell>
     {command && <SearchCommands close={() => setCommand(false)} />}
-    {editor && <ProfileEditor {...editor} close={() => setEditor(undefined)} imported={id => void navigate('/instances/' + encodeURIComponent(id))} />}
+    {editor && (!editor.id || editingProfile) && <ProfileEditor key={editor.id ?? 'new'} profile={editingProfile}
+      close={() => setEditor(undefined)} imported={id => void navigate('/instances/' + encodeURIComponent(id))} />}
     {settings.open && <Suspense fallback={null}><SettingsDialog /></Suspense>}
-    <AppNotifications inlineRecovery={pathname === '/assistant' || settings.open} />
+    <AppNotifications inlineRecovery={assistant || settings.open} />
   </>
 }

@@ -22,7 +22,7 @@ function installAssistant({ approval, failConnection, actionForm } = {}) {
   window.fetch = async (input, init) => {
     const url = new URL(input)
     if (url.origin !== root) return fetch(input, init)
-    if (url.pathname.endsWith('/models')) return Response.json({ models: [{ id: 'model-b', label: '模型乙' }] })
+    if (url.pathname.endsWith('/models')) return Response.json({ models: [{ id: 'model-b', label: 'Café 模型乙' }] })
     if (url.pathname.includes('/attachments/')) return new Response('预览文本', { headers: { 'Content-Type': 'text/plain' } })
     if (url.pathname.endsWith('/turn/reset') || url.pathname.endsWith('/tavily')) return Response.json({})
     if (url.pathname.endsWith('/turn')) {
@@ -80,8 +80,12 @@ test('restores chat, previews attachments, selects a manual model and streams a 
   await page.keyboard.press('Escape')
   await chat.getByRole('button', { name: '切换模型' }).click()
   const picker = page.getByRole('dialog')
-  await picker.getByPlaceholder('搜索或输入模型 ID…').fill('manual-model')
-  await picker.getByRole('option', { name: '使用 manual-model' }).click()
+  const searchModel = picker.getByRole('combobox', { name: '搜索或输入模型 ID' })
+  await searchModel.fill('ｃａｆｅ')
+  await picker.getByRole('option', { name: /Café 模型乙/ }).waitFor()
+  await searchModel.fill('manual-model')
+  await picker.getByRole('option', { name: '使用 manual-model' }).waitFor()
+  await searchModel.press('Enter')
   await page.getByRole('button', { name: '继续当前对话' }).click()
   const draft = chat.getByRole('textbox', { name: '发给助手的指令' })
   assert.equal(await draft.inputValue(), '保存的草稿')
