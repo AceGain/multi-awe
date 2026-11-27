@@ -1,4 +1,10 @@
-import type { ProfileRuntime, ProxyConfig } from './generated/native'
+import type { ProfileInput, ProfileRuntime, ProxyConfig } from './generated/native'
+
+export const appLabels = {
+  chatgpt: 'ChatGPT',
+  antigravity: 'Antigravity',
+} satisfies Record<ProfileInput['app'], string>
+
 export type RuntimeState = ProfileRuntime['state']
 export const stateLabels: Record<RuntimeState, string> = {
   stopped: '未运行',

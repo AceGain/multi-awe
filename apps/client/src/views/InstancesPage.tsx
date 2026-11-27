@@ -6,11 +6,11 @@ import { Card } from '@astryxdesign/core/Card'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Boxes, FolderInput, GripVertical, Plus, RefreshCw } from 'lucide-react'
-import { formatBytes, proxyLabels, type Candidate, type Profile } from '@multi-awe/shared'
+import { appLabels, formatBytes, proxyLabels, type Candidate, type Profile } from '@multi-awe/shared'
 import {
   InstanceActionButtons, InstanceStatusBadge, type InstanceActionProps, type instanceStatus,
 } from '@/components/InstanceControls'
-import mark from '@/assets/chatgpt-mark.png'
+import InstanceMark from '@/components/InstanceMark'
 
 type InstanceRow = {
   profile: Profile
@@ -96,17 +96,14 @@ function InstanceGrid(props: GridProps) {
     <div ref={grid} role="list" aria-label="实例" aria-busy={reordering || undefined}
       className="grid min-w-0 grid-cols-1 gap-3 @min-[90rem]/workspace:grid-cols-2">
       {rows.map(({ profile, href, metrics, controls, status }) => {
-        const description = profile.note || sourceLabels[profile.source]
+        const description = [appLabels[profile.app], profile.note || sourceLabels[profile.source]].join(' · ')
         const proxy = profile.source === 'default' ? '应用自行管理' : proxyLabels[profile.proxy.mode]
         return (
           <Card key={profile.id} data-profile-id={profile.id} role="listitem" className="min-w-0">
             <div className="flex h-full min-w-0 flex-col gap-3">
               <div className="flex min-w-0 items-center gap-3">
                 <a href={href} className="group flex min-w-0 flex-1 items-center gap-3 rounded-sm focus-visible:outline-2">
-                  <span className="size-7 shrink-0 bg-current" aria-hidden="true" style={{
-                    color: profile.source === 'default' ? undefined : profile.color,
-                    mask: `url(${mark}) center / contain no-repeat`,
-                  }} />
+                  <InstanceMark profile={profile} className="size-7 shrink-0" />
                   <div className="min-w-0">
                     <div className="truncate font-medium group-hover:underline" title={profile.name}>{profile.name}</div>
                     <div className="truncate text-xs text-muted-foreground" title={description}>{description}</div>
@@ -125,7 +122,7 @@ function InstanceGrid(props: GridProps) {
                 <Metric label="代理" value={proxy} />
               </dl>
               <div className="mt-auto">
-                <InstanceActionButtons controls={controls} profileName={profile.name} editable detailsHref={href}
+                <InstanceActionButtons controls={controls} profileName={profile.name} app={profile.app} editable detailsHref={href}
                   onEdit={() => onEdit(profile)} onAction={kind => onAction(profile.id, kind)} />
               </div>
             </div>

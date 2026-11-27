@@ -56,7 +56,7 @@ function Detail({ id }: { id: string }) {
   }
   const toolbar = document.getElementById('page-actions')
   return <>
-    {profile && toolbar && createPortal(<InstanceActionButtons expanded responsive profileName={profile.name}
+    {profile && toolbar && createPortal(<InstanceActionButtons expanded responsive profileName={profile.name} app={profile.app}
       controls={instanceControlState(manager, id)} onAction={action => void manager.action(id, action)} />, toolbar)}
     <InstanceDetailPage profile={profile} runtime={runtime} sampledAt={manager.snapshot?.sampledAt} metrics={manager.metrics(id)}
       sampling={manager.snapshot?.ioSampling} processes={manager.snapshot?.processes.filter(proc => proc.profileId === id) ?? []}

@@ -67,9 +67,17 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
       <SettingsRow title="本机环境">
         <div className="grid gap-3">
           <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-            <dt>ChatGPT</dt><dd>{manager.installation?.version ?? '未检测到'}</dd>
+            {([
+              ['ChatGPT', manager.installation],
+              ['Antigravity', manager.antigravityInstallation],
+            ] as const).map(([label, installation]) => <div key={label} className="contents">
+              <dt>{label}</dt>
+              <dd className="min-w-0">
+                {installation ? (installation.version === 'unknown' ? '版本未知' : installation.version) : '未检测到'}
+                {installation && <p className="select-text break-all text-xs text-muted-foreground">{installation.path}</p>}
+              </dd>
+            </div>)}
             <dt>管理器数据</dt><dd className="select-text break-all">{manager.dataDir}</dd>
-            {manager.installation && <><dt>应用路径</dt><dd className="select-text break-all">{manager.installation.path}</dd></>}
           </dl>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" label="重新检测" icon={<RefreshCw size={14} />} isDisabled={manager.loading} onClick={() => manager.load()} />

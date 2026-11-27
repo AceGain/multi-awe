@@ -3,7 +3,7 @@ import { AlertDialog } from '@astryxdesign/core/AlertDialog'
 import { Badge, type BadgeVariant } from '@astryxdesign/core/Badge'
 import { Button, type ButtonProps } from '@astryxdesign/core/Button'
 import { Crosshair, Info, LoaderCircle, OctagonX, Pencil, Play, RotateCw, Square } from 'lucide-react'
-import { stateLabels, type ProfileRuntime } from '@multi-awe/shared'
+import { stateLabels, type ProfileInput, type ProfileRuntime } from '@multi-awe/shared'
 import type { useManagerStore } from '@/stores/manager'
 
 type Manager = ReturnType<typeof useManagerStore>
@@ -38,6 +38,7 @@ export function InstanceStatusBadge({ state, label }: ReturnType<typeof instance
 
 export type InstanceActionProps = {
   profileName: string
+  app: ProfileInput['app']
   controls: ReturnType<typeof instanceControlState>
   expanded?: boolean
   responsive?: boolean
@@ -62,7 +63,7 @@ function ActionButton(props: ButtonProps) {
 }
 
 export function InstanceActionButtons({
-  profileName, controls, expanded, responsive, editable, detailsHref, onEdit, onAction,
+  profileName, app, controls, expanded, responsive, editable, detailsHref, onEdit, onAction,
 }: InstanceActionProps) {
   const [confirm, setConfirm] = useState<ConfirmedAction>()
   const { state, hasRuntime, canFocus, disabled, editDisabled } = controls
@@ -71,6 +72,9 @@ export function InstanceActionButtons({
   const transitioning = state === 'starting' || state === 'stopping'
   const label = canStart ? '启动' : canStop ? '停止' : stateLabels[state]
   const LifecycleIcon = transitioning ? LoaderCircle : canStart ? Play : Square
+  const explanation = app === 'antigravity' && confirm === 'restart'
+    ? '先尝试关闭窗口，必要时结束实例进程，确认退出后再启动。'
+    : confirm && confirmations[confirm].explanation
   return (
     <>
       <div className={`flex items-center gap-2 ${detailsHref ? 'flex-nowrap' : 'flex-wrap'} ${responsive ? 'workspace-actions' : ''}`}>
@@ -95,7 +99,7 @@ export function InstanceActionButtons({
         </>}
       </div>
       {confirm && <AlertDialog isOpen title={`${confirmations[confirm].title} ${profileName}？`}
-        description={`此操作可能中断这个实例正在进行的 Codex 任务。${confirmations[confirm].explanation}`}
+        description={'此操作可能中断实例中正在进行的任务。' + explanation}
         cancelLabel="取消" actionLabel={confirmations[confirm].label}
         actionVariant={confirm === 'restart' ? 'primary' : 'destructive'}
         onOpenChange={open => { if (!open) setConfirm(undefined) }}

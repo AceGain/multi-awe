@@ -3,24 +3,26 @@ import { parseConfig, type Config, type Profile, type ProfileInput, type Request
 import { chooseDirectory, native } from '@/services/native'
 import { notify } from '@/services/notifications'
 import { useManagerStore } from '@/stores/manager'
+import { suggestProfileName } from '@/lib/profile-name'
 import ProfileEditorForm from './ProfileEditorForm'
 
 export interface EditorOptions {
   profile?: Profile
+  app?: ProfileInput['app']
   source?: ProfileInput['source']
   initialRoot?: string
   initialName?: string
 }
 
-export default function ProfileEditor({ profile, source, initialRoot, initialName, close, imported }: EditorOptions & {
+export default function ProfileEditor({ profile, app = 'chatgpt', source, initialRoot, initialName, close, imported }: EditorOptions & {
   close: () => void
   imported?: (id: string) => void
 }) {
   const manager = useManagerStore()
   // Monitoring can update the profile while this draft is open.
   const [defaults] = useState<ProfileInput>(() => profile ? { ...profile, proxy: { ...profile.proxy } } : {
-    app: 'chatgpt',
-    name: initialName ?? (source === 'default' ? 'ChatGPT A' : 'ChatGPT ' + (manager.profiles.length + 1)),
+    app,
+    name: initialName ?? suggestProfileName(app, source ?? 'managed', manager.profiles),
     note: '', color: '#be185d', source: source ?? 'managed', root: initialRoot ?? '',
     proxy: { ...(manager.config?.settings.defaultProxy ?? { mode: 'system', url: '' }) },
   })
@@ -44,6 +46,7 @@ export default function ProfileEditor({ profile, source, initialRoot, initialNam
     close()
   }
   return <ProfileEditorForm defaults={defaults} editing={!!profile} saving={!!manager.busy.saveProfile}
+    lockApp={!!profile || !!initialRoot} suggestName={(app, source) => suggestProfileName(app, source, manager.profiles)}
     defaultRoot={manager.config?.settings.defaultRoot ?? ''} close={close} save={save}
     importProfile={importProfile} browseRoot={chooseDirectory} />
 }
