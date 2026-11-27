@@ -1,8 +1,12 @@
 
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/inter";
 
 @import "tailwindcss";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
 @import "tw-animate-css";
 @import "shadcn-vue/tailwind.css";
 

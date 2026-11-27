@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { openWorkspace } from './workspace.mjs'
+
+const id = '11111111-1111-4111-8111-111111111111'
+const path = '/instances/' + id
+
+test('详情展示全部应用进程和采样状态，折叠子进程后仍汇总其用量', async t => {
+  const main = {
+    pid: 450, parentPid: 1, role: 'main', profileId: id, name: 'ChatGPT.exe',
+    createdAt: '2026-01-20T15:00:00Z', visible: true, cpuSeconds: 10, cpu: 5, memory: 1048576, disk: null, network: 0,
+  }
+  const child = { ...main, pid: 451, parentPid: 450, role: 'child', name: '子进程.exe', cpu: 1.5, disk: 1024 }
+  const helper = { ...main, pid: 452, parentPid: 450, role: 'helper', name: '辅助进程.exe' }
+  const page = await openWorkspace(t, { path, processes: [main, child, helper], sampling: { state: 'permissionRequired', message: '磁盘采样等待授权' } })
+  const table = page.getByRole('table', { name: '实例进程' })
+  await table.getByText(child.name, { exact: true }).waitFor()
+  assert.equal(await table.getByText(helper.name).count(), 0)
+  assert.equal(await table.getByRole('columnheader').count(), 6)
+  await table.getByText('需权限', { exact: true }).waitFor()
+  await table.getByText('1.0 KB/s', { exact: true }).waitFor()
+  await page.getByText('采样需权限', { exact: true }).waitFor()
+  const total = page.locator('dl[aria-label="资源状态"]')
+  assert.match(await total.innerText(), /6\.5%/)
+  await table.getByRole('button', { name: '折叠子进程' }).press('Enter')
+  await table.getByText(child.name).waitFor({ state: 'hidden' })
+  assert.match(await total.innerText(), /6\.5%/)
+  await table.getByRole('button', { name: '展开子进程' }).press('Enter')
+  await table.getByText(child.name).waitFor()
+  await page.getByRole('button', { name: '授权磁盘和网络采样' }).click()
+  await page.getByText('采样需权限', { exact: true }).waitFor({ state: 'hidden' })
+  await page.evaluate(() => window.testRuntime({ processes: [] }))
+  await table.getByText('暂无已识别进程').waitFor()
+  assert.match(await total.innerText(), /应用进程\s+0/)
+})
+
+test('同名快捷方式须明确替换，改名或取消不会覆盖', async t => {
+  const page = await openWorkspace(t, { path, shortcutExists: true })
+  const trigger = page.getByRole('button', { name: '桌面快捷方式', exact: true })
+  const dialog = page.getByRole('dialog', { name: '创建桌面快捷方式' })
+  const field = dialog.getByRole('textbox', { name: '快捷方式名称' })
+  const create = dialog.getByRole('button', { name: '创建快捷方式', exact: true })
+  const replace = dialog.getByRole('button', { name: '确认替换同名快捷方式', exact: true })
+  await trigger.click()
+  assert.equal(await field.inputValue(), '测试 A')
+  assert.equal(await field.getAttribute('maxlength'), '80')
+  await create.click()
+  await replace.waitFor()
+  assert.match(await dialog.getByRole('alert').innerText(), /快捷方式已存在/)
+  await field.fill('新名称')
+  await create.waitFor()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await trigger.click()
+  await create.click()
+  await replace.click()
+  await dialog.waitFor({ state: 'hidden' })
+  const requests = await page.evaluate(() => window.testRequests.filter(request => request.action === 'shortcut'))
+  assert.deepEqual(requests.map(request => [request.id, request.name, request.replace]), [
+    [id, '测试 A', false], [id, '测试 A', false], [id, '测试 A', true],
+  ])
+})
+
+test('快捷方式创建失败时在弹窗内给出原因并允许改名', async t => {
+  const page = await openWorkspace(t, { path, shortcutError: '名称无效' })
+  await page.getByRole('button', { name: '桌面快捷方式', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '创建桌面快捷方式' })
+  await dialog.getByRole('button', { name: '创建快捷方式' }).click()
+  assert.match(await dialog.getByRole('alert').innerText(), /名称无效/)
+  assert.equal(await dialog.getByRole('button', { name: '确认替换同名快捷方式' }).count(), 0)
+  await dialog.getByRole('textbox', { name: '快捷方式名称' }).fill('另一个名称')
+  await dialog.getByRole('alert').waitFor({ state: 'hidden' })
+  assert.equal(await dialog.getByRole('button', { name: '创建快捷方式' }).isEnabled(), true)
+})
+
+test('只在确认后移除该实例，并返回列表', async t => {
+  const page = await openWorkspace(t, { path })
+  const trigger = page.getByRole('button', { name: '移除管理记录' })
+  const dialog = page.getByRole('alertdialog', { name: '移除 测试 A 的管理记录？' })
+  await trigger.click()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => window.testRequests.some(request => request.action === 'removeProfile')), false)
+  await trigger.click()
+  await dialog.getByRole('button', { name: '移除记录' }).click()
+  await page.waitForURL('**/#/instances')
+  assert.deepEqual(await page.evaluate(() => window.testRequests.filter(request => request.action === 'removeProfile').map(request => request.id)), [id])
+})
+
+test('导出会验证路径和两次密码，再向桌面端提交所选范围', async t => {
+  const page = await openWorkspace(t, { path })
+  await page.getByRole('button', { name: '导出实例', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '导出实例' })
+  const submit = dialog.getByRole('button', { name: '加密导出' })
+  const password = dialog.locator('#export-password')
+  const confirmation = dialog.locator('#export-confirm')
+  assert.equal(await dialog.getByRole('radio', { name: '仅登录状态' }).getAttribute('aria-checked'), 'true')
+  await dialog.getByRole('radio', { name: '登录状态和实例' }).click()
+  await submit.click()
+  assert.equal(await dialog.locator('#export-path').getAttribute('aria-invalid'), 'true')
+  await dialog.getByRole('button', { name: '选择保存位置' }).click()
+  await password.fill('短')
+  await confirmation.fill('不一致')
+  await submit.click()
+  assert.equal(await password.getAttribute('aria-invalid'), 'true')
+  assert.equal(await confirmation.getAttribute('aria-invalid'), 'true')
+  assert.equal(await page.evaluate(() => window.testRequests.some(request => request.action === 'exportInstance')), false)
+  await password.fill('样例密码🔑🔑')
+  await confirmation.fill('样例密码🔑🔑')
+  await submit.click()
+  await dialog.waitFor({ state: 'hidden' })
+  const requests = await page.evaluate(() => window.testRequests.filter(request => request.action === 'exportInstance'))
+  assert.deepEqual(requests, [{ action: 'exportInstance', id, path: 'C:/fixture/test.mawemig', password: '样例密码🔑🔑', scope: 'instance' }])
+  await page.getByText('实例已加密导出', { exact: true }).waitFor()
+})
+
+test('导出时禁止重复提交和关闭，失败后清空密码并允许重试', async t => {
+  const page = await openWorkspace(t, { path, viewport: { width: 720, height: 520 }, exportError: '保存迁移包失败', exportDelay: 750 })
+  const open = page.getByRole('button', { name: '导出实例', exact: true })
+  await open.click()
+  const dialog = page.getByRole('dialog', { name: '导出实例' })
+  await dialog.locator('#export-path').fill('C:/fixture/example.mawemig')
+  await dialog.locator('#export-password').fill('test-only')
+  await dialog.locator('#export-confirm').fill('test-only')
+  await dialog.getByRole('button', { name: '加密导出' }).click()
+  assert.equal(await page.getByRole('button', { name: '导出中…' }).isDisabled(), true)
+  await page.keyboard.press('Escape')
+  await dialog.getByText('保存迁移包失败', { exact: true }).waitFor()
+  assert.equal(await dialog.locator('#export-password').inputValue(), '')
+  assert.equal(await dialog.locator('#export-confirm').inputValue(), '')
+  assert.equal(await dialog.locator('#export-path').inputValue(), 'C:/fixture/example.mawemig')
+  await dialog.locator('#export-password').fill('another-example')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await open.click()
+  assert.equal(await dialog.locator('#export-password').inputValue(), '')
+  assert.deepEqual(await page.evaluate(() => window.testRequests.filter(request => request.action === 'exportInstance').map(request => request.scope)), ['login'])
+})
