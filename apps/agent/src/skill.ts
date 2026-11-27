@@ -2,7 +2,7 @@ import { createSkill } from '@mastra/core/skills'
 
 export const multiAweSkill = createSkill({
   name: 'multi-awe',
-  description: '使用 MultiAWE 管理 Windows 上的 ChatGPT 实例、查看运行状态、配置代理与外观、迁移资料和打开 Codex 会话。',
+  description: '使用 MultiAWE 管理 Windows 上的 ChatGPT 和 Antigravity 实例，查看运行状态与配置代理和外观。支持 ChatGPT 资料迁移和 Codex 会话。',
   instructions: `
 根据用户的意图选择桌面工具及其 action。查询诊断用 multi_awe_query，控制实例用 multi_awe_control，管理设置和实例配置用 multi_awe_config，迁移和恢复用 multi_awe_migration，操作 Codex 会话用 multi_awe_codex。每次只发出一个桌面工具调用，再根据本机结果决定下一步。
 
