@@ -18,6 +18,7 @@
     "@astryxdesign/core": "0.7.17",
     "@astryxdesign/theme-neutral": "0.7.17",
     "@comark/react": "^0.9.2",
+    "@heroicons/react": "^2.2.0",
     "@multi-awe/shared": "workspace:*",
     "@stylexjs/stylex": "^0.19.0",
     "@tanstack/react-form": "1.33.5",

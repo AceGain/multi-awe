@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Button } from '@astryxdesign/core/Button'
-import { Divider } from '@astryxdesign/core/Divider'
+import { Card } from '@astryxdesign/core/Card'
+import { Text } from '@astryxdesign/core/Text'
+import { VStack } from '@astryxdesign/core/VStack'
 
 type Props = {
   title: string
@@ -26,22 +28,23 @@ export default function SettingsRow({ title, children, summary, actions, editor,
   }, [editing])
 
   return (
-    <section aria-labelledby={headingId} className="min-w-0">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4">
-        <div className="min-w-[min(10rem,100%)] flex-1">
-          <h3 id={headingId} className="text-sm font-semibold">{title}</h3>
-          {summary && <div className="mt-1 wrap-anywhere text-sm text-muted-foreground">{summary}</div>}
+    <Card variant="muted" width="100%" padding={4}>
+      <VStack as="section" aria-labelledby={headingId} gap={3}>
+        <div className="flex flex-col items-start gap-2 @min-[480px]/settings:flex-row @min-[480px]/settings:items-center">
+          <div className="min-w-0 flex-1">
+            <Text as="h3" id={headingId} type="label">{title}</Text>
+            {summary && <div className="mt-1 wrap-anywhere text-sm text-muted-foreground">{summary}</div>}
+          </div>
+          {(actions || editor) && <div className="flex max-w-full flex-wrap items-center gap-2">
+            {actions}
+            {editor && <Button ref={trigger} size="sm" variant="ghost" label={editing ? '取消' : editLabel}
+              aria-label={(editing ? '取消编辑' : editLabel) + title} aria-expanded={editing} aria-controls={editorId}
+              isDisabled={editDisabled} onClick={() => onEditingChange?.(!editing)} />}
+          </div>}
         </div>
-        {(actions || editor) && <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-          {actions}
-          {editor && <Button ref={trigger} size="sm" variant="ghost" label={editing ? '取消' : editLabel}
-            aria-label={(editing ? '取消编辑' : editLabel) + title} aria-expanded={editing} aria-controls={editorId}
-            isDisabled={editDisabled} onClick={() => onEditingChange?.(!editing)} />}
-        </div>}
-      </div>
-      {editing && editor && <div id={editorId} className="pb-4">{editor}</div>}
-      {children}
-      <Divider />
-    </section>
+        {editing && editor && <div id={editorId}>{editor}</div>}
+        {children}
+      </VStack>
+    </Card>
   )
 }

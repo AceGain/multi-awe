@@ -17,7 +17,7 @@ import ProfileEditor from '@/components/ProfileEditor'
 const InstancesView = lazy(() => import('./views/InstancesView'))
 const InstanceDetailView = lazy(() => import('./views/InstanceDetailView'))
 const AssistantView = lazy(() => import('./views/AssistantView'))
-const SettingsDialog = lazy(() => import('./components/SettingsDialog'))
+const SettingsDialog = lazy(() => import('./app/settings-dialog/page'))
 
 function SettingsRoute({ assistant = false }: { assistant?: boolean }) {
   const navigate = useNavigate()
