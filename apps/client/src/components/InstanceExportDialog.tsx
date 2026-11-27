@@ -8,7 +8,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { FolderOpen } from 'lucide-react'
 import type { Profile, Request } from '@multi-awe/shared'
-import { native, NativeError, nativeMessage, type NativeMessage } from '@/services/native'
+import { native, nativeMessage, type NativeMessage } from '@/services/native'
 import { translate as t, useTranslate } from '@/i18n'
 
 export type ExportScope = NonNullable<Extract<Request, { action: 'exportInstance' }>['scope']>
@@ -30,35 +30,23 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
 }) {
   const t = useTranslate()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<{ message: string; canSwitchToData?: boolean } | null>(null)
+  const [error, setError] = useState('')
   const pending = useRef(false)
   const mounted = useRef(true)
-  const passwordInput = useRef<HTMLInputElement>(null)
-  const supportsDataOnly = profile.app !== 'chatgpt'
-  const scopeHelp = {
-    login: supportsDataOnly ? 'migration.desktopSignInExportHelp' : 'migration.signInExportHelp',
-    instance: 'migration.fullExportHelp',
-    data: 'migration.dataOnlyExportHelp',
-  } as const
+  const signInExportHelp = profile.app === 'chatgpt' ? 'migration.signInExportHelp' : 'migration.desktopSignInExportHelp'
   const form = useForm({
     defaultValues: { scope: 'login' as ExportScope, path: '', password: '', confirm: '' },
     onSubmit: async ({ value: { path, scope, password }, formApi }) => {
       if (pending.current) return
       pending.current = true
       setBusy(true)
-      setError(null)
+      setError('')
       let message: string | undefined
       try {
         const response = await native<NativeMessage | null>({ action: 'exportInstance', id: profile.id, path, password, scope })
         message = response ? nativeMessage(response) : undefined
       } catch (reason) {
-        if (mounted.current) {
-          setError({
-            message: reason instanceof Error ? reason.message : t('migration.exportFailed'),
-            canSwitchToData: supportsDataOnly && scope === 'instance' && reason instanceof NativeError
-              && reason.code === 'DESKTOP_FULL_CREDENTIALS_UNAVAILABLE',
-          })
-        }
+        if (mounted.current) setError(reason instanceof Error ? reason.message : t('migration.exportFailed'))
         return
       } finally {
         formApi.setFieldValue('password', '')
@@ -80,16 +68,12 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
   }, [form])
 
   function changeOpen(open: boolean) { if (!open && !pending.current) close() }
-  function changeScope(scope: ExportScope) {
-    form.setFieldValue('scope', scope)
-    if (error?.canSwitchToData) setError(null)
-  }
   async function browse() {
     try {
       const path = await native<string | null>({ action: 'chooseMigrationFile', save: true })
       if (mounted.current && !pending.current && path) form.setFieldValue('path', path)
     } catch (reason) {
-      if (mounted.current) setError({ message: reason instanceof Error ? reason.message : String(reason) })
+      if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason))
     }
   }
   return (
@@ -106,15 +90,12 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
               <div className="flex flex-col items-start gap-2">
                 <SegmentedControl id="export-scope" label={t('migration.exportContents')}
                   aria-describedby="export-scope-help" value={field.state.value} isDisabled={busy}
-                  onChange={value => {
-                    if (value === 'login' || value === 'instance' || (supportsDataOnly && value === 'data')) changeScope(value)
-                  }}>
+                  onChange={value => { if (value === 'login' || value === 'instance') field.handleChange(value) }}>
                   <SegmentedControlItem value="login" label={t('migration.credentialsOnly')} />
                   <SegmentedControlItem value="instance" label={t('migration.fullExport')} />
-                  {supportsDataOnly && <SegmentedControlItem value="data" label={t('migration.dataOnly')} />}
                 </SegmentedControl>
                 <p id="export-scope-help" aria-live="polite" className="text-xs text-(--color-text-secondary)">
-                  {t(scopeHelp[field.state.value])}
+                  {t(field.state.value === 'instance' ? 'migration.fullExportHelp' : signInExportHelp)}
                 </p>
               </div>
             </Field>
@@ -128,7 +109,7 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
             </div>
           )}</form.Field>
           <form.Field name="password" validators={{ onChange: validatePassword, onSubmit: validatePassword }}>{field => (
-            <TextInput id="export-password" ref={passwordInput} type="password" autoComplete="new-password" label={t('migration.password')}
+            <TextInput id="export-password" type="password" autoComplete="new-password" label={t('migration.password')}
               description={t('migration.exportPasswordHelp')} value={field.state.value}
               onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy} />
           )}</form.Field>
@@ -140,11 +121,7 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
             <TextInput id="export-confirm" type="password" autoComplete="new-password" label={t('migration.confirmPassword')}
               value={field.state.value} onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy} />
           )}</form.Field>
-          {error && <div className="flex flex-col items-start gap-2">
-            <p role="alert" className="text-(--color-text-error)">{error.message}</p>
-            {error.canSwitchToData && <Button type="button" size="sm" label={t('migration.switchToDataOnly')}
-              onClick={() => { changeScope('data'); passwordInput.current?.focus() }} />}
-          </div>}
+          {error && <p role="alert" className="text-(--color-text-error)">{error}</p>}
         </form>
         <div className="flex shrink-0 justify-end gap-2 border-t px-5 py-3">
           <Button label={t('common.cancel')} isDisabled={busy} onClick={() => changeOpen(false)} />

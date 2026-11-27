@@ -43,7 +43,6 @@ const KEYRING_AUTH: &str = "secrets/codex_auth.age";
 #[serde(rename_all = "lowercase")]
 pub enum ExportScope {
     Login,
-    Data,
     Instance,
 }
 
@@ -488,8 +487,8 @@ pub fn export(
     match (profile.app.as_str(), scope) {
         (CHATGPT, _) => export_chatgpt(profile, file, password, scope),
         (_, ExportScope::Login) => desktop_login::export(profile, file, password),
-        (_, ExportScope::Data | ExportScope::Instance) => {
-            desktop_data::export(profile, file, password, scope, config, manager)
+        (_, ExportScope::Instance) => {
+            desktop_data::export_full(profile, file, password, config, manager)
         }
     }
 }
@@ -500,7 +499,6 @@ fn export_chatgpt(
     password: &Password,
     scope: ExportScope,
 ) -> Result<serde_json::Value> {
-    require(scope != ExportScope::Data, "ChatGPT 不支持仅导出实例资料。")?;
     let (home, desktop) = if profile.source == "default" {
         (paths::source_codex_home()?, paths::source_chatgpt_desktop())
     } else {
@@ -1021,13 +1019,23 @@ mod tests {
     }
 
     #[test]
-    fn desktop_data_packages_work_without_portable_credentials_and_match_their_app() {
+    fn desktop_full_export_preserves_credential_errors_and_leaves_no_package() {
         let temp = tempfile::tempdir().unwrap();
         let engine = engine(temp.path());
         let pw = password(TEST_PASSWORD);
-        for (app, other, backend_file) in [
-            (ANTIGRAVITY, CLAUDE, "home/.gemini/会话.json"),
-            (CLAUDE, ANTIGRAVITY, "claude-config/projects/会话.json"),
+        for (app, config_file, missing_reason, invalid_reason) in [
+            (
+                ANTIGRAVITY,
+                "desktop-data/app_storage.json",
+                "此 Antigravity 实例尚未登录。",
+                "Antigravity 桌面配置格式无效。",
+            ),
+            (
+                CLAUDE,
+                "desktop-data/config.json",
+                "此 Claude 实例尚未记录登录账号。",
+                "Claude 本地登录配置无效。",
+            ),
         ] {
             let source = temp.path().join(app);
             let saved = engine
@@ -1048,96 +1056,39 @@ mod tests {
                 })
                 .unwrap();
             let profile: Profile = serde_json::from_value(saved["profile"].clone()).unwrap();
-            let backend = source.join(backend_file);
-            fs::create_dir_all(backend.parent().unwrap().join("empty")).unwrap();
-            fs::write(&backend, b"synthetic backend data").unwrap();
-            fs::write(
-                source.join("desktop-data/example.db"),
-                b"synthetic desktop data",
-            )
-            .unwrap();
-            fs::write(source.join("unrelated.txt"), b"outside instance data").unwrap();
             let package = temp.path().join(format!("{app}.mawemig"));
-            let export = |scope| {
+            let export_full = || {
                 engine.execute(crate::Request::ExportInstance {
                     id: profile.id.clone(),
                     path: package.to_string_lossy().into_owned(),
                     password: pw.clone(),
-                    scope,
+                    scope: ExportScope::Instance,
                 })
             };
-            assert!(export(ExportScope::Login).is_err());
+            let missing = export_full().unwrap_err();
+            assert_eq!(missing.code, "LOGIN_NOT_FOUND");
+            assert_eq!(missing.message, missing_reason);
             assert!(!package.exists());
-            let missing = export(ExportScope::Instance).unwrap_err();
-            assert_eq!(missing.code, "DESKTOP_FULL_CREDENTIALS_UNAVAILABLE");
-            assert!(missing.message.contains("登录"));
-            assert!(!package.exists());
-            let config_file = if app == ANTIGRAVITY {
-                "desktop-data/app_storage.json"
-            } else {
-                "desktop-data/config.json"
-            };
             fs::write(source.join(config_file), b"synthetic unrecognized config").unwrap();
-            let unsupported = export(ExportScope::Instance).unwrap_err();
-            assert_eq!(unsupported.code, "DESKTOP_FULL_CREDENTIALS_UNAVAILABLE");
-            assert!(unsupported.message.contains("配置"));
-            assert!(unsupported.message_key.is_none());
+            let invalid = export_full().unwrap_err();
+            assert_eq!(invalid.code, "ENGINE_ERROR");
+            assert_eq!(invalid.message, invalid_reason);
             assert!(!package.exists());
-            let response = export(ExportScope::Data).unwrap();
-            assert_eq!(response["messageKey"], "migration.dataOnlyExportedHelp");
-            assert!(
-                fs::read(&package)
-                    .unwrap()
-                    .starts_with(encrypted::DATA_MAGIC)
-            );
-
-            let target = temp.path().join(format!("{app}-restored"));
-            let import = |selected: Option<&str>, scope, password: &Password| {
-                engine.execute(crate::Request::ImportInstance {
-                    path: package.to_string_lossy().into_owned(),
-                    destination: ImportDestination {
-                        app: selected.map(str::to_owned),
-                        ..destination_for(&target, &format!("{app} restored"))
-                    },
-                    password: password.clone(),
-                    scope,
-                })
-            };
-            assert!(import(None, ImportScope::Package, &pw).is_err());
-            assert!(import(Some(other), ImportScope::Package, &pw).is_err());
-            assert!(import(Some(app), ImportScope::Login, &pw).is_err());
-            assert!(import(Some(app), ImportScope::Package, &password("wrong-password")).is_err());
-            assert!(!target.exists());
-
-            let imported = import(Some(app), ImportScope::Package, &pw).unwrap();
-            let profile: Profile = serde_json::from_value(imported["profile"].clone()).unwrap();
-            assert_eq!(profile.app, app);
-            assert_eq!(profile.source, "managed");
-            assert_eq!(profile.note, "迁移备注");
-            assert_eq!(profile.color, "#123456");
-            assert_eq!(
-                fs::read(target.join(backend_file)).unwrap(),
-                b"synthetic backend data"
-            );
-            assert!(
-                target
-                    .join(backend_file)
-                    .parent()
-                    .unwrap()
-                    .join("empty")
-                    .is_dir()
-            );
-            assert_eq!(
-                fs::read(target.join("desktop-data/example.db")).unwrap(),
-                b"synthetic desktop data"
-            );
-            assert_eq!(
-                fs::read(target.join(config_file)).unwrap(),
-                b"synthetic unrecognized config"
-            );
-            assert!(!target.join("unrelated.txt").exists());
-            assert!(import(Some(app), ImportScope::Package, &pw).is_err());
         }
+    }
+
+    #[test]
+    fn export_requests_only_accept_the_two_credential_scopes() {
+        assert!(
+            serde_json::from_value::<crate::Request>(serde_json::json!({
+                "action": "exportInstance",
+                "id": "fixture",
+                "path": "fixture.mawemig",
+                "password": TEST_PASSWORD,
+                "scope": "data",
+            }))
+            .is_err()
+        );
     }
 
     struct TestCredential {

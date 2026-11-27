@@ -35,7 +35,6 @@ async function invoke(command, { request, secret, legacySnapshot, snapshot, revi
   if (request.action === 'logs') return []
   if (request.action === 'exportInstance') {
     if (request.scope === 'instance' && fullExportError) throw fullExportError
-    if (request.scope === 'data') return { message: 'native fallback', messageKey: 'migration.dataOnlyExportedHelp', path: request.path }
     return { message: '已加密导出。', path: request.path }
   }
   if (request.action === 'importInstance') {
@@ -145,7 +144,7 @@ test('the assistant can export and import Antigravity and Claude credentials and
     const id = importResult.output.data.instanceId
     const exported = await prepare({ action: 'exportInstance', target: id }, true)
     assert.equal(exported.kind, 'form')
-    assert.deepEqual(exported.fields.find(field => field.name === 'scope').options.map(option => option.value), ['login', 'instance', 'data'])
+    assert.deepEqual(exported.fields.find(field => field.name === 'scope').options.map(option => option.value), ['login', 'instance'])
     const exportResult = await submit(exported, { path, password, confirmPassword: password }, true)
     assert.equal(exportResult.output.status, 'ok')
     assert.deepEqual(requests.findLast(request => request.action === 'exportInstance'),
@@ -158,7 +157,7 @@ test('the assistant can export and import Antigravity and Claude credentials and
   }
 })
 
-test('a failed full export keeps its cause and waits for a newly approved data-only export', async () => {
+test('a failed full export keeps its cause and never retries with a different scope', async () => {
   const claude = { ...profile, id: 'instance-claude', name: 'Claude Test', app: 'claude' }
   manager.config.profiles.push(claude)
   fullExportError = { code: 'DESKTOP_FULL_CREDENTIALS_UNAVAILABLE', message: '无法迁移凭证：凭证数据未找到。' }
@@ -176,7 +175,7 @@ test('a failed full export keeps its cause and waits for a newly approved data-o
     } } }
   }
 
-  const unsupported = await prepare({ action: 'exportInstance', target: profile.id, values: { scope: 'data' } }, true)
+  const unsupported = await prepare({ action: 'exportInstance', target: claude.id, values: { scope: 'data' } }, true)
   assert.equal(unsupported.output.status, 'error')
   assert.deepEqual(requests, [])
 
@@ -185,20 +184,17 @@ test('a failed full export keeps its cause and waits for a newly approved data-o
   const failed = await submit(full, values, true, authorize)
   assert.equal(failed.output.status, 'error')
   assert.equal(failed.details, fullExportError.message)
-  assert.equal(failed.output.data.code, fullExportError.code)
-  assert.match(failed.output.message, /仅(?:实例)?资料/)
+  assert.equal(failed.output.approval.audit.operation.parameters.scope, 'instance')
   assert.deepEqual(approvedScopes, ['instance'])
   assert.deepEqual(requests.filter(request => request.action === 'exportInstance').map(request => request.scope), ['instance'])
 
-  const dataOnly = await prepare({ action: 'exportInstance', target: claude.id, values: { scope: 'data' } }, true)
-  assert.equal(dataOnly.values.scope, 'data')
-  const exported = await submit(dataOnly, values, true, authorize)
+  const credentialsOnly = await prepare({ action: 'exportInstance', target: claude.id, values: { scope: 'login' } }, true)
+  const exported = await submit(credentialsOnly, values, true, authorize)
   assert.equal(exported.output.status, 'ok')
-  assert.equal(exported.output.data.scope, 'data')
-  assert.match(exported.details, /^本地实例资料已加密导出。/)
-  assert.ok(exported.details.endsWith(`\n${path}`))
-  assert.deepEqual(approvedScopes, ['instance', 'data'])
-  assert.deepEqual(requests.filter(request => request.action === 'exportInstance').map(request => request.scope), ['instance', 'data'])
+  assert.equal(exported.output.data.scope, 'login')
+  assert.equal(exported.details, `已加密导出。\n${path}`)
+  assert.deepEqual(approvedScopes, ['instance', 'login'])
+  assert.deepEqual(requests.filter(request => request.action === 'exportInstance').map(request => request.scope), ['instance', 'login'])
   assert.doesNotMatch(JSON.stringify([failed.output, exported.output]), /migration-fixture/)
 })
 

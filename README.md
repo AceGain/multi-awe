@@ -124,4 +124,4 @@ npx @astryxdesign/cli theme add neutral
 
 ChatGPT、Antigravity 和 Claude Desktop 均可从实例详情导出加密的 `.mawemig` 包。要恢复资料，在实例列表选择「添加实例」，选中与迁移包相同的应用，将实例来源设为「导入实例」，选择包并输入迁移密码。
 
-三款应用均可选择「仅凭证」或「凭证和数据」，也可用同一账号的包在原实例「更新凭证」。Antigravity 和 Claude Desktop 还可选择「仅资料」。如果凭证读取失败，可以手动切换到「仅资料」完成备份。这两款应用的资料导入兼容两种早期 `MAWEB03` 包，凭证导入及原地更新使用 `MAWEB04` 包。ChatGPT 兼容文件存储、keyring 加密 secrets 存储和旧版登录状态包。见 [实例迁移说明](docs/login-migration.md)。
+三款应用均可选择「仅凭证」或「凭证和资料」，也可用同一账号的包在原实例「更新凭证」。Antigravity 和 Claude Desktop 的资料导入兼容两种早期 `MAWEB03` 包，凭证导入及原地更新使用 `MAWEB04` 包。ChatGPT 兼容文件存储、keyring 加密 secrets 存储和旧版登录状态包。见 [实例迁移说明](docs/login-migration.md)。
