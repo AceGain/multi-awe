@@ -155,8 +155,9 @@ test('switching from high effort to Agnes thinking streams labeled blocks and cl
   assert.equal(prompts[1].providerOptions?.openai?.reasoningEffort, undefined)
 })
 
-test('a native tool suspends, is reviewed by an independent tool-free model call, and resumes exactly once', { timeout: 30_000 }, async () => {
+test('a desktop restart is reviewed with the confirmed instance ID and resumes exactly once', { timeout: 30_000 }, async () => {
   const sessionId = randomUUID()
+  const operation = { action: 'restartInstance', target: { id: 'instance-b', name: 'B' }, parameters: {} }
   let steps = 0
   let reviews = 0
   const post = await client(options => {
@@ -165,8 +166,14 @@ test('a native tool suspends, is reviewed by an independent tool-free model call
       reviews += 1
       assert.ok(!options.tools?.length)
       assert.equal(options.providerOptions?.openai?.reasoningSummary, undefined)
-      assert.match(contents, /重启 B/)
-      assert.match(contents, /restartInstance/)
+      const review = JSON.parse(options.prompt.find(message => message.role === 'user').content[0].text)
+      assert.equal(review.userRequest, '请重启 B')
+      assert.deepEqual(review.operation, operation)
+      assert.equal(review.risk.level, 'high')
+      assert.equal(review.authorization.source, 'confirmation')
+      assert.equal(review.authorization.toolCallId, 'restart-b')
+      assert.equal(review.authorization.remainingUses, 1)
+      assert.ok(review.authorization.expiresAt > review.authorization.confirmedAt)
       return [...reasoning('review', ['审批者内部文本']), ...reply('{"decision":"allow","reason":"目标与用户指令一致。"}')]
     }
     if (++steps === 1) return [
@@ -181,8 +188,20 @@ test('a native tool suspends, is reviewed by an independent tool-free model call
   const first = await events(await post('/turn', input))
   assert.ok(first[0].id)
   assert.deepEqual(first, [{ type: 'reasoning-summary', id: first[0].id, text: '确认目标' },
-    { type: 'tool', toolCallId: 'restart-b', input: { action: 'restartInstance', target: 'B' }, approval: { approved: true, reason: '目标与用户指令一致。' } }, { type: 'done' }])
+    { type: 'tool', toolCallId: 'restart-b', input: { action: 'restartInstance', target: 'B' }, requiresApproval: true }, { type: 'done' }])
   const result = { sessionId, requestId: randomUUID(), input: { type: 'tool-result', toolCallId: 'restart-b', output: { status: 'ok', message: '已完成重启' } } }
+  assert.equal((await post('/turn', result)).status, 409)
+  const authorize = (confirmed, finalOperation = operation) => post('/turn/desktop', { sessionId, toolCallId: 'restart-b', operation: finalOperation, confirmed })
+  assert.equal((await authorize(true, { ...operation, target: undefined })).status, 400)
+  assert.equal((await authorize(true, { ...operation, action: 'startInstance' })).status, 400)
+  assert.equal((await (await authorize(false)).json()).decision, 'confirm')
+  assert.equal(reviews, 0)
+  const attempts = await Promise.all([authorize(true), authorize(true)])
+  assert.deepEqual(attempts.map(response => response.status).sort(), [200, 409])
+  const receipt = await attempts.find(response => response.ok).json()
+  assert.equal(receipt.decision, 'allow')
+  assert.equal(receipt.approval.audit.requestId, input.requestId)
+  assert.deepEqual(receipt.approval.audit.operation, operation)
   const continued = await events(await post('/turn', result))
   assert.ok(continued[0].id)
   assert.notEqual(first[0].id, continued[0].id)
@@ -223,12 +242,13 @@ test('desktop tools advertise five action groups and resume a validated migratio
   const turn = input => post('/turn', { sessionId, requestId: randomUUID(), input }).then(events)
   const operation = { action: 'exportInstance', target: 'B', values: { path, scope: 'instance' } }
   const [approval] = await turn({ type: 'message', text: '导出 B 的登录状态和资料' })
-  assert.equal(approval.requiresConfirmation, true)
-  assert.deepEqual(approval.input, { action: 'agentTool', tool: 'multiAwe', args: operation })
-  const receipt = await post('/turn/local', { sessionId, toolCallId: approval.toolCallId, decision: 'confirm' })
-  assert.equal(receipt.status, 200)
-  const approved = await turn({ type: 'tool-result', toolCallId: approval.toolCallId, output: await receipt.json() })
-  assert.deepEqual(approved.find(event => event.type === 'tool'), { type: 'tool', toolCallId: 'export-b', input: operation })
+  assert.deepEqual(approval, { type: 'tool', toolCallId: 'export-b', input: operation, requiresApproval: true })
+  const authorize = confirmed => post('/turn/desktop', { sessionId, toolCallId: 'export-b', confirmed,
+    operation: { action: 'exportInstance', target: { id: 'instance-b', name: 'B' }, parameters: { path, scope: 'instance', passwordProvided: true } } })
+  assert.equal((await (await authorize(false)).json()).decision, 'confirm')
+  const receipt = await (await authorize(true)).json()
+  assert.equal(receipt.decision, 'allow')
+  assert.equal(receipt.approval.audit.source, 'user')
   assert.deepEqual(await turn({ type: 'tool-result', toolCallId: 'export-b', output: { status: 'ok', message: 'B 已导出' } }),
     [{ type: 'text', text: '导出完成。' }, { type: 'done' }])
   assert.equal(steps, 2)
@@ -430,7 +450,7 @@ test('manual workspace-relative write shows the resolved path, executes once and
   assert.equal((await turn.decide('confirm')).status, 409)
 })
 
-test('auto reviews the exact read before executing and caches a denial across retries', { timeout: 30_000 }, async () => {
+test('automatic denial cancels the exact file read without offering an override', { timeout: 30_000 }, async () => {
   const operation = { action: 'readFile', path: join(tmpdir(), 'unread-' + randomUUID()) }
   let reviews = 0
   const turn = await localTurn({ operation, permission: 'auto', message: '读取 ' + operation.path, review: prompt => {
@@ -441,12 +461,10 @@ test('auto reviews the exact read before executing and caches a denial across re
     reviews++
     return '{"decision":"deny","reason":"拒绝读文件"}'
   } })
-  assert.equal(turn.event.requiresConfirmation, true)
-  assert.equal(turn.event.reviewReason, '拒绝读文件')
-  assert.equal((await turn.decide('approve')).status, 403)
-  const denied = await turn.finish('decline')
+  const denied = turn.direct
   assert.equal(denied.status, 'cancelled')
   assert.equal(denied.approval.approved, false)
+  assert.equal(denied.approval.reason, '拒绝读文件')
   assert.equal(reviews, 1)
 })
 
@@ -473,29 +491,35 @@ test('native PowerShell binary write and Base64 read deliver exact bytes through
   assert.equal(loaded.data.split('\n').at(-1), content)
 })
 
-test('AI approval runs directly, human approval overrides a referral exactly once', async t => {
+test('create-only writes can run directly and an overwrite needs user confirmation followed by an allow', async t => {
   const root = await mkdtemp(join(tmpdir(), 'multi-awe-reviewed-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  for (const decision of ['allow', 'deny']) {
+  for (const [overwrite, decision] of [[false, 'allow'], [true, 'allow'], [true, 'deny']]) {
     let reviews = 0
-    const operation = { action: 'writeFile', path: join(root, decision), content: '完整的新文件内容' }
+    const operation = { action: 'writeFile', path: join(root, `${overwrite}-${decision}`), content: '完整的新文件内容', overwrite }
+    if (overwrite) await writeFile(operation.path, '原有内容')
     const turn = await localTurn({ operation, permission: 'auto', message: '写个说明', review: prompt => {
-      assert.match(JSON.stringify(prompt), /完整的新文件内容/)
+      const review = JSON.parse(prompt.find(message => message.role === 'user').content[0].text)
+      assert.deepEqual(review.operation, operation)
+      assert.equal(review.risk.level, overwrite ? 'high' : 'low')
+      assert.equal(review.authorization.source, overwrite ? 'confirmation' : 'request')
       reviews++
       return JSON.stringify({ decision, reason: decision })
     } })
-    if (decision === 'allow') assert.equal(turn.direct.approval.approved, true)
+    if (!overwrite) assert.equal(turn.direct.approval.approved, true)
     else {
-      await assert.rejects(readFile(operation.path), { code: 'ENOENT' })
-      assert.equal(turn.event.reviewReason, 'deny')
+      assert.equal(reviews, 0)
+      assert.equal(await readFile(operation.path, 'utf8'), '原有内容')
+      assert.match(turn.event.reviewReason, /覆盖现有内容/)
       const receipts = await Promise.all([turn.decide('confirm'), turn.decide('confirm')].map(async r => (await r).json()))
       assert.deepEqual(receipts[0], receipts[1])
       const stream = await events(await turn.resume(receipts[0]))
-      assert.equal(stream[0].output.status, 'ok')
-      assert.equal(stream[0].output.approval.approved, false)
+      assert.equal(stream[0].output.status, decision === 'allow' ? 'ok' : 'cancelled')
+      assert.equal(stream[0].output.approval.approved, decision === 'allow')
+      assert.ok(stream[0].output.approval.audit.confirmedAt)
     }
     assert.equal(reviews, 1)
-    assert.equal(await readFile(operation.path, 'utf8'), operation.content)
+    assert.equal(await readFile(operation.path, 'utf8'), decision === 'allow' ? operation.content : '原有内容')
   }
 })
 
@@ -593,7 +617,7 @@ test('manual mode requests separate approval for duplicate writes and replays a 
 test('reset during AI review releases the old call without running it', { timeout: 20_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'multi-awe-local-reset-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const operation = { action: 'writeFile', path: join(root, 'untouched'), content: 'discard' }
+  const operation = { action: 'writeFile', path: join(root, 'untouched'), content: 'discard', overwrite: false }
   let enter, release
   const reviewing = new Promise(resolve => { enter = resolve })
   const wait = new Promise(resolve => { release = resolve })
@@ -634,18 +658,22 @@ test('one step can contain both a workspace approval and a MultiAWE suspension',
     let stream = await turn({ type: 'message', text: '列出实例和时间' })
     const actions = []
     const results = []
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       const { toolCallId, input } = stream.find(event => event.type === 'tool')
       actions.push(input.action)
+      if (input.action === 'listInstances') {
+        const response = await post('/turn/desktop', { sessionId, toolCallId, confirmed: true, operation: { action: input.action, parameters: {} } })
+        assert.equal((await response.json()).decision, 'allow')
+      }
       const output = input.action !== 'listInstances'
         ? await (await post('/turn/local', { sessionId, toolCallId, decision: 'confirm' })).json()
         : { status: 'ok', message: '已列出实例' }
       stream = await turn({ type: 'tool-result', toolCallId, output })
       results.push(...stream.filter(event => event.type === 'local-result'))
     }
-    assert.deepEqual(actions.sort(), ['agentTool', 'listInstances', 'runCommand'])
+    assert.deepEqual(actions.sort(), ['listInstances', 'runCommand'])
     assert.ok(stream.some(event => event.type === 'text' && event.text === '已完成两项查询'), JSON.stringify(stream))
-    assert.equal(results.length, 2)
+    assert.equal(results.length, 1)
     if (process.platform === 'win32') assert.match(results.find(event => event.output.data).output.data, /\d{1,2}:\d{2}/)
   }
 })
@@ -726,16 +754,24 @@ test('configured maximum steps bounds the native tool loop across desktop contin
   assert.deepEqual(stream, [{ type: 'done' }])
 })
 
-test('malformed AI decisions leave the call waiting for a human and abort invalidates it', async () => {
+test('an invalid review prevents a confirmed action and abort invalidates the pending call', async () => {
   const post = await client(({ prompt }) => JSON.stringify(prompt).includes('独立审批者') ? reply('大概可以')
     : [{ type: 'tool-call', toolCallId: 'remove', toolName: 'multi_awe_config', input: '{"action":"removeInstance","target":"A"}' },
       { type: 'finish', finishReason: { unified: 'tool-calls' }, usage }])
   const sessionId = randomUUID()
   const [event] = await events(await post('/turn', { sessionId, requestId: randomUUID(), permission: 'auto', input: { type: 'message', text: '移除 A' } }))
-  assert.equal(event.input.tool, 'multiAwe')
-  assert.match(event.reviewReason, /人工审批/)
+  assert.equal(event.input.action, 'removeInstance')
+  const authorize = confirmed => post('/turn/desktop', { sessionId, toolCallId: event.toolCallId, confirmed,
+    operation: { action: 'removeInstance', target: { id: 'instance-a', name: 'A' }, parameters: {} } })
+  assert.equal((await (await authorize(false)).json()).decision, 'confirm')
+  const denied = await (await authorize(true)).json()
+  assert.equal(denied.decision, 'deny')
+  assert.match(denied.approval.reason, /未返回有效裁决/)
+  const execution = await post('/turn', { sessionId, requestId: randomUUID(),
+    input: { type: 'tool-result', toolCallId: event.toolCallId, output: { status: 'ok', message: '已移除' } } })
+  assert.equal(execution.status, 409)
   await post('/turn/abort', { sessionId })
-  assert.equal((await post('/turn/local', { sessionId, toolCallId: event.toolCallId, decision: 'confirm' })).status, 409)
+  assert.equal((await authorize(true)).status, 409)
 })
 
 test('restored binary file content reaches the model and is checked again on model switch', async t => {
@@ -770,7 +806,7 @@ test('ask_user uses the same approval gate and resumes with text or selected lab
     const args = { question: '请选择', ...(selectionMode && { selectionMode, options: [{ label: '红色' }, { label: '蓝色' }] }) }
     const post = await client(options => {
       const prompt = JSON.stringify(options.prompt)
-      if (prompt.includes('独立审批者')) { reviews++; return reply('{"decision":"deny","reason":"请用户决定"}') }
+      if (prompt.includes('独立审批者')) { reviews++; return reply('{"decision":"allow","reason":"用户要求提问"}') }
       if (steps++) { for (const value of [answer].flat()) assert.ok(prompt.includes(value)); return reply('收到回答') }
       return [{ type: 'tool-call', toolCallId: 'question', toolName: 'ask_user', input: JSON.stringify(args) },
         { type: 'finish', finishReason: { unified: 'tool-calls' }, usage }]
@@ -778,10 +814,10 @@ test('ask_user uses the same approval gate and resumes with text or selected lab
     const sessionId = randomUUID()
     const send = input => post('/turn', { sessionId, requestId: randomUUID(), permission, input }).then(events)
     let stream = await send({ type: 'message', text: '请问我' })
-    if (permission !== 'full') {
+    if (permission === 'manual') {
       const gate = stream.find(e => e.type === 'tool')
       assert.equal(gate.input.tool, 'ask_user')
-      assert.equal(gate.reviewReason, permission === 'auto' ? '请用户决定' : undefined)
+      assert.equal(gate.reviewReason, undefined)
       const output = await (await post('/turn/local', { sessionId, toolCallId: gate.toolCallId, decision: 'confirm' })).json()
       stream = await send({ type: 'tool-result', toolCallId: gate.toolCallId, output })
     }
@@ -792,6 +828,44 @@ test('ask_user uses the same approval gate and resumes with text or selected lab
     assert.ok(final.some(e => e.type === 'text' && e.text === '收到回答'), JSON.stringify(final))
     assert.equal(reviews, permission === 'auto' ? 1 : 0)
   }
+})
+
+test('a follow-up review receives the original request and verified answers', async () => {
+  const question = { question: '打开哪一个实例？', selectionMode: 'single_select', options: [{ label: 'A' }, { label: 'B' }] }
+  const request = '打开我选中的实例'
+  const operation = { action: 'startInstance', target: { id: 'instance-b', name: 'B' }, parameters: {} }
+  let steps = 0
+  const post = await client(({ prompt }) => {
+    if (JSON.stringify(prompt).includes('独立审批者')) {
+      const review = JSON.parse(prompt.find(message => message.role === 'user').content[0].text)
+      if (review.tool !== 'ask_user') {
+        assert.equal(review.userRequest, '继续')
+        assert.deepEqual(review.previousRequests, [{ text: request, answers: [{ question: question.question, answer: 'B' }] }])
+        assert.deepEqual(review.operation, operation)
+      }
+      return reply('{"decision":"allow","reason":"符合用户选择。"}')
+    }
+    switch (steps++) {
+      case 0: return [{ type: 'tool-call', toolCallId: 'question', toolName: 'ask_user', input: JSON.stringify(question) },
+        { type: 'finish', finishReason: { unified: 'tool-calls' }, usage }]
+      case 1: return reply('已收到选择。')
+      default: return [{ type: 'tool-call', toolCallId: 'start', toolName: 'multi_awe_control', input: '{"action":"startInstance","target":"B"}' },
+        { type: 'finish', finishReason: { unified: 'tool-calls' }, usage }]
+    }
+  })
+  const sessionId = randomUUID()
+  const send = input => post('/turn', { sessionId, requestId: randomUUID(), permission: 'auto', input }).then(events)
+  const first = await send({ type: 'message', text: request })
+  assert.deepEqual(first.find(event => event.type === 'tool').input, question)
+  await send({ type: 'tool-result', toolCallId: 'question', output: { status: 'ok', message: question.question, data: 'B' } })
+  await send({ type: 'message', text: '继续' })
+  const authorize = async id => (await post('/turn/desktop', { sessionId: id, toolCallId: 'start', confirmed: false, operation })).json()
+  assert.equal((await authorize(sessionId)).decision, 'allow')
+
+  const restored = randomUUID()
+  await events(await post('/turn', { sessionId: restored, requestId: randomUUID(), permission: 'auto', input: { type: 'message', text: '继续' },
+    history: [{ role: 'user', text: request }, { role: 'assistant', text: '已收到选择。', userAnswers: [{ question: question.question, answer: 'B' }] }] }))
+  assert.equal((await authorize(restored)).decision, 'allow')
 })
 
 test('web_search runs the native Tavily integration only after approval and honors key rotation', async t => {

@@ -4,7 +4,8 @@ import {
   type Config, type LogEntry, type Profile, type ProxyConfig, type Request, type Snapshot,
 } from '@multi-awe/shared'
 import {
-  parseAssistantToolInput, type AssistantAction, type AssistantToolInput,
+  parseAssistantToolInput, type AssistantAction, type AssistantApproval, type AssistantToolInput,
+  type DesktopApprovalResponse, type DesktopOperation,
 } from '@multi-awe/shared/assistant'
 import * as v from 'valibot'
 import { desktop, native, NativeError } from '@/services/native'
@@ -28,8 +29,9 @@ export type AssistantToolOutput = {
   status: 'ok' | 'pending' | 'error' | 'cancelled'
   message: string
   data?: unknown
-  approval?: { approved: boolean; reason: string }
+  approval?: AssistantApproval
 }
+export type DesktopAuthorizer = (operation: DesktopOperation, confirmed: boolean) => Promise<DesktopApprovalResponse>
 
 type Result = { kind: 'result'; output: AssistantToolOutput; details?: string }
 type Form = {
@@ -51,6 +53,7 @@ type Form = {
 }
 
 export type AssistantPlan = Form | Result
+type ExecuteDesktopAction = (parameters: DesktopOperation['parameters'], execute: () => Promise<AssistantPlan>) => Promise<AssistantPlan>
 
 type CodexChat = { id: string; title: string; project: string }
 type NativeMessage = { message: string; path?: string }
@@ -63,6 +66,7 @@ const lifecycle = {
   forceStopInstance: { command: 'forceStop', label: '强制结束' },
   applyAppearance: { command: 'applyAppearance', label: '重新应用外观' },
 } as const
+const directQueries = new Set<AssistantAction>(['listInstances', 'inspectInstance', 'readLogs', 'refresh', 'getSettings', 'listCodexChats'])
 
 const proxyOptions = Object.entries(proxyLabels).map(([value, label]) => ({ value, label }))
 const sourceOptions = [
@@ -204,7 +208,7 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
     })
   }
   return form(input.action, profile ? `编辑 ${profile.name}` : input.action === 'importInstance' ? '导入实例' : '添加实例', {
-    description: '新建或导入时，留空资料目录可使用默认位置。',
+    description: !profile ? '新建或导入时，留空资料目录可使用默认位置。' : undefined,
     targetId: profile?.id,
     ready: profile
       ? Object.keys(prefill ?? {}).some(name => ['name', 'note', 'color', 'proxyMode', 'proxyAddress'].includes(name))
@@ -230,6 +234,7 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
 function settingsForm(input: AssistantToolInput, config: Config): Form {
   const settings = config.settings
   return form(input.action, '修改全局设置', {
+    description: '保存管理器全局设置，新的默认值可影响多个实例。',
     ready: Object.keys(input.values ?? {}).some(name => ['theme', 'closeBehavior', 'defaultRoot', 'proxyMode', 'proxyAddress'].includes(name)),
     fields: [
       options('theme', '界面主题', themes),
@@ -361,11 +366,23 @@ async function executeLifecycle(action: keyof typeof lifecycle, profile: Profile
   return result(`${profile.name} 的${item.label}请求已提交，正在等待运行状态确认。`, data, nativeResult.message, 'pending')
 }
 
-async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
+async function prepare(input: AssistantToolInput, bindConfig: boolean): Promise<AssistantPlan> {
+  const plan = await buildActionPlan(input)
+  if (!bindConfig) return plan
+  if (plan.kind === 'form') {
+    plan.data = { configRevision: useManagerStore().config?.revision, ...plan.data, input }
+  } else if (plan.output.status === 'ok') {
+    // A preflight can finish without an executable action, for example an empty chat list.
+    plan.output.status = 'cancelled'
+  }
+  return plan
+}
+
+async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan> {
   const manager = useManagerStore()
   const action = input.action
   const prefill = input.values
-  if (action === 'refresh') return loadConfiguration('bootstrap')
+  if (action === 'refresh') return form(action, '刷新配置和安装信息', { submitLabel: '刷新' })
   if (action === 'restoreConfig') {
     if (!manager.backupAvailable) return result('当前没有可在助手中恢复的配置备份。', undefined, manager.error, 'error')
     return confirmation(action, '从备份恢复管理器配置', '恢复配置', '使用可用备份恢复实例列表和设置。')
@@ -376,23 +393,10 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
   if (!config) throw new Error('无法读取管理器配置。')
 
   switch (action) {
-    case 'listInstances': {
-      const snapshot = await readSnapshot()
-      const items = config.profiles.map(({ id, name, source }) => ({
-        id, name, source, state: snapshot.profiles.find(p => p.id === id)?.state ?? 'unknown',
-      }))
-      return result(`共 ${items.length} 个实例。`, items, items.map(p => `${p.name} · ${stateLabels[p.state]}`).join('\n'))
-    }
-    case 'getSettings': {
-      const { theme, closeBehavior, defaultProxy, defaultRoot } = config.settings
-      return result('已读取全局设置。', {
-        theme, closeBehavior, proxyMode: defaultProxy.mode, installationVersion: manager.installation?.version ?? null,
-      },
-        [`主题 ${themes.find(t => t.value === theme)?.label}`, `关闭窗口 ${closeBehaviors.find(t => t.value === closeBehavior)?.label}`,
-          `默认资料目录 ${defaultRoot}`, `默认代理 ${proxyLabels[defaultProxy.mode]} ${defaultProxy.url}`.trimEnd(),
-          `安装版本 ${manager.installation?.version ?? '未检测到'}`, manager.installation?.path,
-          manager.dataDir && `管理器目录 ${manager.dataDir}`].filter(Boolean).join('\n'))
-    }
+    case 'listInstances':
+      return form(action, '查询实例列表和运行状态', { submitLabel: '查询' })
+    case 'getSettings':
+      return form(action, '读取全局设置', { submitLabel: '读取' })
     case 'updateSettings':
       return settingsForm(input, config)
     case 'createInstance':
@@ -409,7 +413,7 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
       })
     }
     case 'readLogs':
-      if (!input.target) return readLogs()
+      if (!input.target) return form(action, '读取全局操作记录', { submitLabel: '读取' })
       break
     case 'openFolder': {
       const folder = prefill?.folder ?? (input.target ? 'profile' : undefined)
@@ -433,9 +437,9 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
   if ('kind' in profile) return profile
   switch (action) {
     case 'inspectInstance':
-      return processResult(profile, await readSnapshot())
+      return form(action, `查询 ${profile.name} 的运行状态`, { targetId: profile.id, submitLabel: '查询' })
     case 'readLogs':
-      return readLogs(profile)
+      return form(action, `读取 ${profile.name} 的操作记录`, { targetId: profile.id, submitLabel: '读取' })
     case 'editInstance':
       return profileForm(input, config, profile)
     case 'removeInstance':
@@ -466,6 +470,7 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
       })
     case 'exportInstance':
       return form(action, `导出 ${profile.name}`, {
+        description: '将所选范围内的实例资料写入指定迁移包。',
         fields: [
           options('scope', '导出范围', exportScopes),
           { name: 'path', label: '保存位置', kind: 'saveFile', required: true },
@@ -476,11 +481,9 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
         targetId: profile.id, submitLabel: '导出',
       })
     case 'listCodexChats':
+      return form(action, `读取 ${profile.name} 的近期 Codex 会话`, { targetId: profile.id, submitLabel: '读取' })
     case 'openCodexChat': {
       const chats = await invoke<CodexChat[]>('assistant_recent_codex_chats', { id: profile.id })
-      if (action === 'listCodexChats') return result(`${profile.name} 有 ${chats.length} 条近期会话。`,
-        { instanceId: profile.id, threadIds: chats.map(({ id }) => id) },
-        chats.map(({ title, project }) => project ? `${title} · ${project}` : title).join('\n'))
       if (!chats.length) return result(`${profile.name} 暂无可打开的近期会话。`)
       const requested = prefill?.threadId?.trim()
       const matchingTitles = chats.filter(({ title }) => title === requested)
@@ -502,13 +505,13 @@ async function prepare(input: AssistantToolInput): Promise<AssistantPlan> {
   }
 }
 
-export async function prepareAssistantAction(input: unknown, authorized = false): Promise<AssistantPlan> {
+export async function prepareAssistantAction(input: unknown, authorized = false, authorize?: DesktopAuthorizer): Promise<AssistantPlan> {
   if (!desktop) return result('请在 MultiAWE 桌面应用中使用本机管理功能。', undefined, undefined, 'error')
   const parsed = parseAssistantToolInput(input)
   if (!parsed) return result('助手收到的操作参数无效。', undefined, undefined, 'error')
   try {
-    const plan = await prepare(parsed)
-    return await dispatch(plan, authorized)
+    const plan = await prepare(parsed, !!authorize)
+    return await dispatch(plan, authorized, authorize)
   } catch (reason) {
     const error = readableError(reason)
     return result('本机操作未完成。', { diagnostic: diagnosticSummary(error) }, error, 'error')
@@ -538,7 +541,7 @@ async function openCodex(profile: Profile, threadId: string | null) {
   return result(threadId ? '已提交打开 Codex 会话的请求。' : '已提交新建 Codex 会话的请求。', { instanceId: profile.id })
 }
 
-async function saveProfile(plan: Form, values: Values, current?: Profile): Promise<Result> {
+async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction, current?: Profile): Promise<AssistantPlan> {
   const isImport = !current && (plan.action === 'importInstance' || values.source === 'migration')
   const source = current?.source ?? (isImport ? 'managed' : values.source)
   const profileInput = parseProfileInput({
@@ -558,18 +561,25 @@ async function saveProfile(plan: Form, values: Values, current?: Profile): Promi
     color: profileInput.color === '#be185d' ? undefined : profileInput.color,
     proxy: profileInput.proxy, scope: values.scope === 'login' ? 'login' : 'package',
   } : { action: 'saveProfile', profile: profileInput, id: current?.id ?? null }
-  const { config, profile } = await native<{ config: Config; profile: Profile }>(request)
-  acceptConfig(config)
-  const saved = isImport ? '已导入' : current ? '已保存' : '已创建'
-  if (!current && values.launchAfter === true) {
-    try {
-      const startup = await executeLifecycle('startInstance', profile)
-      return result(`${saved} ${profile.name}。${startup.output.message}`, startup.output.data, startup.details, startup.output.status)
-    } catch (reason) {
-      return result(`${saved} ${profile.name}，启动请求失败。`, { instanceId: profile.id }, readableError(reason), 'error')
+  const launchAfter = !current && values.launchAfter === true
+  const parameters = request.action === 'importInstance'
+    ? { profile: profileInput, path: request.path, scope: request.scope, passwordProvided: true, launchAfter }
+    : { profile: profileInput, launchAfter }
+  const defaultRoot = !profileInput.root && profileInput.source === 'managed' ? useManagerStore().config?.settings?.defaultRoot : undefined
+  return run({ ...parameters, defaultRoot }, async () => {
+    const { config, profile } = await native<{ config: Config; profile: Profile }>(request)
+    acceptConfig(config)
+    const saved = isImport ? '已导入' : current ? '已保存' : '已创建'
+    if (launchAfter) {
+      try {
+        const startup = await executeLifecycle('startInstance', profile)
+        return result(`${saved} ${profile.name}。${startup.output.message}`, startup.output.data, startup.details, startup.output.status)
+      } catch (reason) {
+        return result(`${saved} ${profile.name}，启动请求失败。`, { instanceId: profile.id }, readableError(reason), 'error')
+      }
     }
-  }
-  return result(`${saved} ${profile.name}。`, { instanceId: profile.id })
+    return result(`${saved} ${profile.name}。`, { instanceId: profile.id })
+  })
 }
 
 function fieldError(plan: Form, values: Values): string | undefined {
@@ -589,13 +599,13 @@ function fieldError(plan: Form, values: Values): string | undefined {
   }
 }
 
-async function dispatch(plan: AssistantPlan, authorized: boolean): Promise<AssistantPlan> {
-  if (plan.kind === 'result' || !authorized) return plan
+async function dispatch(plan: AssistantPlan, authorized: boolean, authorize?: DesktopAuthorizer): Promise<AssistantPlan> {
+  if (plan.kind === 'result' || (!authorized && !(directQueries.has(plan.action) && !plan.fields.length))) return plan
   if (plan.fields.length && (!plan.ready || fieldError(plan, plan.values))) return plan
-  return submitAssistantAction(plan, plan.values, authorized)
+  return submitAssistantAction(plan, plan.values, authorized, authorize, false)
 }
 
-export async function submitAssistantAction(plan: Form, submitted: Values, authorized = false): Promise<AssistantPlan> {
+export async function submitAssistantAction(plan: Form, submitted: Values, authorized = false, authorize?: DesktopAuthorizer, confirmed = true): Promise<AssistantPlan> {
   const manager = useManagerStore()
   // A decision applies to this snapshot, including any values edited in the local form.
   const values: Values = Object.fromEntries(Object.entries(plan.fields.length ? { ...plan.values, ...submitted } : plan.values)
@@ -605,11 +615,11 @@ export async function submitAssistantAction(plan: Form, submitted: Values, autho
   if (plan.fields.some(({ name }) => name === 'selectedId') && plan.data?.input) {
     const target = text(values, 'selectedId', '目标实例')
     if (!manager.profiles.some(({ id }) => id === target)) throw new Error('所选实例已变化，请重新选择。')
-    const resolved = await prepare({ ...plan.data.input, target })
-    return dispatch(resolved, authorized)
+    const resolved = await prepare({ ...plan.data.input, target }, !!authorize)
+    return dispatch(resolved, authorized, authorize)
   }
   if (plan.data?.configRevision !== undefined && manager.config?.revision !== plan.data.configRevision && plan.data.input) {
-    const refreshed = await prepare(plan.data.input)
+    const refreshed = await prepare(plan.data.input, !!authorize)
     if (refreshed.kind === 'form') {
       refreshed.details = '配置已发生变化，请核对最新参数后提交。'
     }
@@ -619,80 +629,155 @@ export async function submitAssistantAction(plan: Form, submitted: Values, autho
   const target = plan.targetId ?? selected
   const profile = target ? manager.profiles.find(({ id }) => id === target) : undefined
   if (target && !profile) throw new Error('实例不存在，可能已被移除。')
-  return dispatch(await execute(plan, values, profile), authorized)
+  const run: ExecuteDesktopAction = async (parameters, start) => {
+    if (!authorize) return start()
+    const revision = manager.config?.revision
+    const instance = profile && { id: profile.id, name: profile.name }
+    const operation = { action: plan.action, target: instance, parameters }
+    const scope = JSON.stringify(operation)
+    const receipt = await authorize(operation, confirmed)
+    if (receipt.decision === 'confirm') return { ...plan, values, description: plan.description ?? receipt.reason }
+    const { approval } = receipt
+    if (receipt.decision === 'deny' || !approval.approved) {
+      return { kind: 'result', output: { status: 'cancelled', message: approval.reason, approval } }
+    }
+    if (Date.now() >= receipt.expiresAt || revision !== manager.config?.revision ||
+        scope !== JSON.stringify(approval.audit?.operation) || scope !== JSON.stringify(operation)) {
+      return { kind: 'result', output: { status: 'cancelled', message: '审批已失效或执行参数已变化，请按最新参数重新发起操作。', approval } }
+    }
+    try {
+      const outcome = await start()
+      if (outcome.kind === 'result') outcome.output.approval = approval
+      return outcome
+    } catch (cause) {
+      const error = readableError(cause)
+      return { kind: 'result', details: error, output: { status: 'error', message: '本机操作未完成。', data: { diagnostic: diagnosticSummary(error) }, approval } }
+    }
+  }
+  return execute(plan, values, run, profile)
 }
 
-async function execute(plan: Form, values: Values, profile?: Profile): Promise<AssistantPlan> {
+async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, profile?: Profile): Promise<AssistantPlan> {
   const manager = useManagerStore()
   const action = plan.action
   switch (action) {
+    case 'refresh':
+      return run({}, () => loadConfiguration('bootstrap'))
+    case 'listInstances': {
+      const profiles = manager.profiles.map(({ id, name, source }) => ({ id, name, source }))
+      return run({}, async () => {
+        const snapshot = await readSnapshot()
+        const items = profiles.map(profile => ({ ...profile, state: snapshot.profiles.find(p => p.id === profile.id)?.state ?? 'unknown' }))
+        return result(`共 ${items.length} 个实例。`, items, items.map(p => `${p.name} · ${stateLabels[p.state]}`).join('\n'))
+      })
+    }
+    case 'inspectInstance':
+      return run({}, async () => processResult(profile!, await readSnapshot()))
+    case 'readLogs':
+      return run({ scope: profile ? 'instance' : 'global' }, () => readLogs(profile))
+    case 'getSettings': {
+      const { theme, closeBehavior, defaultProxy, defaultRoot } = manager.config!.settings
+      return run({}, async () => result('已读取全局设置。', {
+        theme, closeBehavior, proxyMode: defaultProxy.mode, installationVersion: manager.installation?.version ?? null,
+      }, [
+        `主题 ${themes.find(t => t.value === theme)?.label}`, `关闭窗口 ${closeBehaviors.find(t => t.value === closeBehavior)?.label}`,
+        `默认资料目录 ${defaultRoot}`, `默认代理 ${proxyLabels[defaultProxy.mode]} ${defaultProxy.url}`.trimEnd(),
+        `安装版本 ${manager.installation?.version ?? '未检测到'}`, manager.installation?.path,
+        manager.dataDir && `管理器目录 ${manager.dataDir}`,
+      ].filter(Boolean).join('\n')))
+    }
     case 'restoreConfig':
       if (!manager.backupAvailable) throw new Error('当前没有可恢复的配置备份。')
-      return loadConfiguration('restore')
+      return run({ dataDir: manager.dataDir }, () => loadConfiguration('restore'))
     case 'createInstance':
     case 'editInstance':
     case 'importInstance':
-      return saveProfile(plan, values, profile)
+      return saveProfile(plan, values, run, profile)
     case 'reorderInstances': {
       if (!Array.isArray(values.ids)) throw new Error('请选择实例顺序。')
-      acceptConfig(await native<Config>({ action: 'reorderProfiles', ids: values.ids }))
-      return result('已保存实例顺序。')
+      const ids = values.ids
+      return run({ ids }, async () => {
+        acceptConfig(await native<Config>({ action: 'reorderProfiles', ids }))
+        return result('已保存实例顺序。')
+      })
     }
     case 'updateSettings': {
       const settings = parseSettings({
         defaultRoot: text(values, 'defaultRoot', '默认资料目录'), defaultProxy: proxyFrom(values),
         theme: values.theme, closeBehavior: values.closeBehavior,
       })
-      acceptConfig(await native<Config>({ action: 'saveSettings', settings }))
-      return result('已保存全局设置。')
+      return run({ settings }, async () => {
+        acceptConfig(await native<Config>({ action: 'saveSettings', settings }))
+        return result('已保存全局设置。')
+      })
     }
     case 'removeInstance':
-      acceptConfig(await native<Config>({ action: 'removeProfile', id: profile!.id }))
-      return result(`已移除 ${profile!.name} 的管理记录，原资料已保留。`)
+      return run({}, async () => {
+        acceptConfig(await native<Config>({ action: 'removeProfile', id: profile!.id }))
+        return result(`已移除 ${profile!.name} 的管理记录，原资料已保留。`)
+      })
     case 'startInstance':
     case 'focusInstance':
     case 'applyAppearance':
     case 'stopInstance':
     case 'forceStopInstance':
     case 'restartInstance':
-      return executeLifecycle(action, profile!)
-    case 'checkProxy':
-      return checkProxy(proxyFrom(values))
+      return run({}, () => executeLifecycle(action, profile!))
+    case 'checkProxy': {
+      const proxy = proxyFrom(values)
+      return run({ proxy }, () => checkProxy(proxy))
+    }
     case 'createShortcut': {
       const name = text(values, 'name', '快捷方式名称')
       const replace = plan.data?.replace === true
-      try {
-        await native<NativeMessage>({ action: 'shortcut', id: profile!.id, name, replace })
-        void manager.refreshLogs().catch(() => {})
-        return result('桌面快捷方式已创建。')
-      } catch (reason) {
-        if (replace || !(reason instanceof NativeError) || reason.code !== 'SHORTCUT_EXISTS') throw reason
-        return result('同名快捷方式已存在。要覆盖它，请重新调用并指定 replace。', undefined, undefined, 'error')
-      }
+      return run({ name, replace }, async () => {
+        try {
+          await native<NativeMessage>({ action: 'shortcut', id: profile!.id, name, replace })
+          void manager.refreshLogs().catch(() => {})
+          return result('桌面快捷方式已创建。')
+        } catch (reason) {
+          if (replace || !(reason instanceof NativeError) || reason.code !== 'SHORTCUT_EXISTS') throw reason
+          return result('同名快捷方式已存在。要覆盖它，请重新调用并指定 replace。', undefined, undefined, 'error')
+        }
+      })
     }
     case 'openFolder': {
       const target = v.parse(v.picklist(['profile', 'data', 'logs']), values.folder)
-      return openFolder(target, target === 'profile' ? profile?.id ?? text(values, 'selectedId', '目标实例') : null)
+      const id = target === 'profile' ? profile?.id ?? text(values, 'selectedId', '目标实例') : null
+      const path = target === 'profile' ? profile?.root
+        : target === 'logs' && manager.dataDir ? manager.dataDir.replace(/[\\/]+$/, '') + '\\logs' : manager.dataDir
+      return run({ folder: target, path }, () => openFolder(target, id))
     }
     case 'exportInstance': {
-      const response = await native<NativeMessage>({
-        action: 'exportInstance', id: profile!.id, path: text(values, 'path', '保存位置'),
-        password: migrationPassword(values, true), scope: v.parse(v.picklist(['login', 'instance']), values.scope),
+      const path = text(values, 'path', '保存位置')
+      const password = migrationPassword(values, true)
+      const scope = v.parse(v.picklist(['login', 'instance']), values.scope)
+      return run({ path, scope, passwordProvided: true }, async () => {
+        const response = await native<NativeMessage>({ action: 'exportInstance', id: profile!.id, path, password, scope })
+        void manager.refreshLogs().catch(() => {})
+        return result('实例已导出。', { instanceId: profile!.id }, response.path ?? response.message)
       })
-      void manager.refreshLogs().catch(() => {})
-      return result('实例已导出。', { instanceId: profile!.id }, response.path ?? response.message)
     }
+    case 'listCodexChats':
+      return run({}, async () => {
+        const chats = await invoke<CodexChat[]>('assistant_recent_codex_chats', { id: profile!.id })
+        return result(`${profile!.name} 有 ${chats.length} 条近期会话。`,
+          { instanceId: profile!.id, threadIds: chats.map(({ id }) => id) },
+          chats.map(({ title, project }) => project ? `${title} · ${project}` : title).join('\n'))
+      })
     case 'openCodexChat': {
       const threadId = text(values, 'threadId', '会话')
       const field = plan.fields.find(({ name }) => name === 'threadId')
       if (!field?.options?.some(({ value }) => value === threadId)) throw new Error('请选择列表中的会话。')
-      return openCodex(profile!, threadId)
+      return run({ threadId }, () => openCodex(profile!, threadId))
     }
     case 'newCodexChat':
-      return openCodex(profile!, null)
+      return run({}, () => openCodex(profile!, null))
     case 'exitManager':
-      await invoke('exit_manager')
-      return result('已提交退出请求。')
+      return run({}, async () => {
+        await invoke('exit_manager')
+        return result('已提交退出请求。')
+      })
     default:
       return result('此操作已完成或无需表单。', undefined, undefined, 'error')
   }

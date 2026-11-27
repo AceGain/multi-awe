@@ -190,23 +190,26 @@ test('OpenAI Responses null placeholders reach manual approval, automatic review
     for (const [key, value] of Object.entries(args)) {
       if (value === null) assert.ok(schema.properties[key].anyOf.some(branch => branch.type === 'null'), key)
     }
-    let card = first.find(event => event.type === 'tool')
+    const card = first.find(event => event.type === 'tool')
     assert.ok(card, JSON.stringify({ events: first, modelInput: captured.at(-1).body.input.filter(item => item.type === 'function_call_output') }))
-    if (permission === 'manual') {
-      assert.equal(card.requiresConfirmation, true)
-      assert.deepEqual(card.input, { action: 'agentTool', tool: 'multiAwe', args: operation })
-      const receipt = await post('/api/assistant/turn/local', { sessionId, toolCallId: card.toolCallId, decision: 'confirm' })
-      assert.equal(receipt.status, 200)
-      const continued = await turn({ type: 'tool-result', toolCallId: card.toolCallId, output: await receipt.json() })
-      card = continued.find(event => event.type === 'tool')
-    }
     assert.equal(card.toolCallId, toolCallId)
     assert.deepEqual(card.input, operation)
+    assert.equal(card.requiresApproval, permission !== 'full' || undefined)
+    let approval
+    if (permission !== 'full') {
+      const receipt = await post('/api/assistant/turn/desktop', { sessionId, toolCallId, confirmed: permission === 'manual',
+        operation: { ...operation, parameters: {} } })
+      assert.equal(receipt.status, 200, await receipt.clone().text())
+      const authorized = await receipt.json()
+      assert.equal(authorized.decision, 'allow')
+      approval = authorized.approval
+    }
     const reviews = captured.slice(before).filter(({ body }) => !body.stream)
     assert.equal(reviews.length, permission === 'auto' ? 1 : 0)
     if (permission === 'auto') {
       assert.match(JSON.stringify(reviews[0].body), /独立审批者/)
-      assert.deepEqual(card.approval, { approved: true, reason: verdict.reason })
+      assert.equal(approval.approved, true)
+      assert.equal(approval.reason, verdict.reason)
     }
     const completed = await turn({ type: 'tool-result', toolCallId, output: { status: 'ok', message: '查询完成' } })
     assert.equal(completed.filter(event => event.type === 'text').map(event => event.text).join(''), answer)

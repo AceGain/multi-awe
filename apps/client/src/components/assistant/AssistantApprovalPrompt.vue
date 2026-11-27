@@ -62,7 +62,7 @@ onMounted(() => {
               {{ category }}
             </div>
             <CardTitle :id="titleId" class="break-words">{{ title }}</CardTitle>
-            <CardDescription v-if="local?.reviewReason" class="whitespace-pre-wrap">AI 转交人工审批 · {{ local.reviewReason }}</CardDescription>
+            <CardDescription v-if="local?.reviewReason" class="whitespace-pre-wrap">{{ local.reviewReason }}</CardDescription>
             <code v-if="input" dir="auto" class="block max-h-20 overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">{{ operationTarget(input) }}</code>
             <CardDescription v-if="!receipt && input?.action === 'writeFile'">{{ input.overwrite === false ? '只创建新文件，目标已存在时会停止写入。' : '如果文件已存在，将覆盖其内容。' }}</CardDescription>
             <CardDescription v-else-if="!receipt && input?.action === 'readFile'">文件内容将发送给当前模型。</CardDescription>

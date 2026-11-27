@@ -33,6 +33,7 @@ async function invoke(command, { request, secret, legacySnapshot, snapshot, revi
   requests.push(request)
   if (request.action === 'snapshot') return { configRevision: manager.config.revision, profiles: [] }
   if (request.action === 'logs') return []
+  if (request.action === 'stop') return { message: '实例已停止。' }
   if (request.action === 'shortcut' && !request.replace) throw { code: 'SHORTCUT_EXISTS', message: '快捷方式已存在。' }
   return { message: '完成' }
 }
@@ -90,10 +91,35 @@ test('authorized calls still collect missing targets and private form inputs', a
   assert.equal(card.kind, 'form')
   const result = await submit(card, {
     scope: 'login', path: 'private/export', password: 'secret-password', confirmPassword: 'secret-password',
-  }, true)
+  }, true, async (operation, confirmed) => {
+    assert.equal(confirmed, true)
+    assert.deepEqual(operation, { action: 'exportInstance', target: { id: profile.id, name: profile.name },
+      parameters: { path: 'private/export', scope: 'login', passwordProvided: true } })
+    assert.ok(!requests.some(request => request.action === 'exportInstance'))
+    return { decision: 'allow', expiresAt: Date.now() + 1000, approval: { approved: true, reason: '已确认导出', audit: {
+      source: 'reviewer', requestId: 'request-export', decidedAt: Date.now(), operation,
+    } } }
+  })
   assert.equal(result.output.status, 'ok')
+  assert.equal(result.output.approval.audit.operation.parameters.path, 'private/export')
   assert.equal(requests.find(request => request.action === 'exportInstance').password, 'secret-password')
   assert.ok(!JSON.stringify(result.output).includes('secret-password'))
+})
+
+test('desktop execution stops when the approved configuration, authorization or target is stale', async () => {
+  for (const problem of ['configuration', 'expired', 'target']) {
+    const before = requests.length
+    const cancelled = await prepare(start, true, async (operation, confirmed) => {
+      assert.equal(confirmed, false)
+      assert.deepEqual(operation.target, { id: profile.id, name: profile.name })
+      if (problem === 'configuration') manager.config = { ...manager.config, revision: manager.config.revision + 1 }
+      const approvedOperation = problem === 'target' ? { ...operation, target: { ...operation.target, id: 'instance-other' } } : operation
+      return { decision: 'allow', expiresAt: Date.now() + (problem === 'expired' ? -1 : 1000), approval: { approved: true, reason: '目标一致',
+        audit: { source: 'reviewer', requestId: 'request-start', decidedAt: Date.now(), operation: approvedOperation } } }
+    })
+    assert.equal(cancelled.output.status, 'cancelled')
+    assert.equal(requests.length, before)
+  }
 })
 
 test('overwriting requires a tool call whose arguments include replacement', async () => {
@@ -260,7 +286,7 @@ test('a saved provider restore failure can be retried without re-entering the co
   assert.equal(assistant.model.configured, true)
 })
 
-async function conversationFixture(t, input, requiresConfirmation, resolveLocal, turnParts = event => [event], settings = {}) {
+async function conversationFixture(t, input, requiresConfirmation, resolveLocal, turnParts = event => [event], settings = {}, resolveDesktop = assert.fail) {
   mockConversationStorage(t)
   const calls = []
   const localCalls = []
@@ -280,6 +306,7 @@ async function conversationFixture(t, input, requiresConfirmation, resolveLocal,
       localCalls.push(body)
       return resolveLocal(body, localCalls.length)
     }
+    if (address.pathname === '/api/assistant/turn/desktop') return resolveDesktop(body)
     assert.equal(address.pathname, '/api/assistant/turn')
     calls.push(body)
     const event = body.input.type === 'message'
@@ -296,6 +323,36 @@ async function conversationFixture(t, input, requiresConfirmation, resolveLocal,
   }
   return { open, calls, localCalls, aborts, toolCallId }
 }
+
+test('the desktop card confirms the resolved instance once and preserves the approval with the result', async t => {
+  const approvals = []
+  const fixture = await conversationFixture(t, { action: 'stopInstance', target: 'B' }, undefined, assert.fail,
+    event => [event.type === 'tool' ? { ...event, requiresApproval: true } : event], {}, ({ operation, confirmed, toolCallId }) => {
+      approvals.push({ operation, confirmed, toolCallId })
+      if (!confirmed) return Response.json({ decision: 'confirm', reason: '进行中的任务可能中断。' })
+      return Response.json({ decision: 'allow', expiresAt: Date.now() + 10_000,
+        approval: { approved: true, reason: '用户确认停止 B。', audit: { source: 'reviewer', requestId: 'request-stop',
+          decidedAt: Date.now(), confirmedAt: Date.now(), operation } } })
+    })
+  const store = await fixture.open()
+  const { useManagerStore } = await server.ssrLoadModule('/src/stores/manager.ts')
+  useManagerStore().config = manager.config
+  store.selectPermission('auto')
+  store.draft = '停止 B'
+  await store.send()
+  const { toolCallId } = fixture
+  const operation = { action: 'stopInstance', target: { id: profile.id, name: profile.name }, parameters: {} }
+  assert.deepEqual(approvals, [{ operation, confirmed: false, toolCallId }])
+  assert.deepEqual(requests, [])
+  assert.match(store.cards[toolCallId].plan.description, /可能中断/)
+  await Promise.all([store.submit(toolCallId, {}), store.submit(toolCallId, {})])
+  assert.deepEqual(approvals.at(-1), { operation, confirmed: true, toolCallId })
+  assert.equal(approvals.length, 2)
+  assert.equal(requests.filter(request => request.action === 'stop').length, 1)
+  assert.deepEqual(store.cards[toolCallId].plan.output.approval.audit.operation, operation)
+  const restored = await fixture.open()
+  assert.deepEqual(restored.cards[toolCallId].plan.output.approval.audit.operation, operation)
+})
 
 test('a failed local save leaves the message editable and never submits it to the model', async t => {
   const fixture = await conversationFixture(t, undefined, false, assert.fail)
