@@ -6,7 +6,6 @@ allowBuilds:
   '@astryxdesign/cli': false
   '@astryxdesign/core': false
   esbuild: true
-  vue-demi: false
 
 minimumReleaseAgeExclude:
   - '@ai-sdk/anthropic@4.0.107'

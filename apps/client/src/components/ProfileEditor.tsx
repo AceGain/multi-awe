@@ -1,0 +1,49 @@
+import { useState } from 'react'
+import { parseConfig, type Config, type Profile, type ProfileInput, type Request } from '@multi-awe/shared'
+import { chooseDirectory, native } from '@/services/native'
+import { notify } from '@/services/notifications'
+import { useManagerStore } from '@/stores/manager'
+import ProfileEditorForm from './ProfileEditorForm'
+
+export interface EditorOptions {
+  profile?: Profile
+  source?: ProfileInput['source']
+  initialRoot?: string
+  initialName?: string
+}
+
+export default function ProfileEditor({ profile, source, initialRoot, initialName, close, imported }: EditorOptions & {
+  close: () => void
+  imported?: (id: string) => void
+}) {
+  const manager = useManagerStore()
+  // Monitoring can update the profile while this draft is open.
+  const [defaults] = useState<ProfileInput>(() => profile ? { ...profile, proxy: { ...profile.proxy } } : {
+    app: 'chatgpt',
+    name: initialName ?? (source === 'default' ? 'ChatGPT A' : 'ChatGPT ' + (manager.profiles.length + 1)),
+    note: '', color: '#be185d', source: source ?? 'managed', root: initialRoot ?? '',
+    proxy: { ...(manager.config?.settings.defaultProxy ?? { mode: 'system', url: '' }) },
+  })
+
+  async function save(value: ProfileInput, launch: boolean) {
+    const result = await manager.saveProfile(value, profile?.id, 'caller')
+    if (!result) throw new Error(manager.error || '保存未完成，请重试。')
+    if (launch) await manager.action(result.id, 'start')
+    close()
+  }
+
+  async function importProfile(request: Extract<Request, { action: 'importInstance' }>, launch: boolean) {
+    const result = await native<{ config: Config; profile: Profile }>(request)
+    manager.config = parseConfig(result.config)
+    if (launch && !(await manager.action(result.profile.id, 'start'))) {
+      notify.warning('实例已导入，启动请求失败', { id: 'manager-error', description: manager.error, duration: 8000 })
+    } else notify.success('实例已导入')
+    void manager.refreshLogs().catch(() => {})
+    void manager.refresh()
+    imported?.(result.profile.id)
+    close()
+  }
+  return <ProfileEditorForm defaults={defaults} editing={!!profile} saving={!!manager.busy.saveProfile}
+    defaultRoot={manager.config?.settings.defaultRoot ?? ''} close={close} save={save}
+    importProfile={importProfile} browseRoot={chooseDirectory} />
+}

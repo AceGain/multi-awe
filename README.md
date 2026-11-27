@@ -1,6 +1,6 @@
 # MultiAWE
 
-Windows ChatGPT 桌面应用多实例管理器。客户端使用 TypeScript，实例管理界面采用 React 与 Meta Astryx。Tauri 提供桌面能力，Rust 引擎负责本机业务。
+Windows ChatGPT 桌面应用多实例管理器。客户端使用 React 19、TypeScript 与 Meta Astryx。Tauri 提供桌面能力，Rust 引擎负责本机业务。
 
 已接入实例配置、启动停止、独立代理、窗口标识、桌面快捷方式、进程监控和托盘。功能范围见 [业务设计](docs/business-design-v1.md)，当前架构与迁移说明见 [Rust 重构说明](docs/rust-refactor.md)。
 
@@ -15,7 +15,7 @@ Windows ChatGPT 桌面应用多实例管理器。客户端使用 TypeScript，�
 ## 目录
 
 ```text
-apps/client/          React 19、Vue 3 与 Vite 客户端
+apps/client/          React 19、Astryx 与 Vite 客户端
 apps/desktop/         Tauri 薄壳与桌面装配
 apps/agent/           TypeScript Mastra Server 与助手工具声明
 packages/shared/      Rust 生成的通信类型、Valibot 表单校验、显示工具
@@ -23,7 +23,7 @@ packages/engine/      独立 Rust 本机引擎与 Windows 平台适配
 tests/                客户端共享模型测试
 ```
 
-实例列表、详情、编辑和导出表单使用 React 与 Astryx。迁移期间，工作区外壳、设置和助手继续使用 Vue，两个界面共用 Vue Router、Pinia 和桌面事件订阅。表单使用 TanStack Form 与 Valibot。主题支持浅色、深色和跟随系统。
+工作区、实例、设置与助手共用 React Router 和 Valtio 状态。桌面事件更新实例配置与运行快照，表单使用 TanStack React Form 与 Valibot。确认弹窗使用 Astryx AlertDialog，非阻塞通知使用 Astryx Toast。
 
 ## 开发环境
 
@@ -55,13 +55,11 @@ ChatGPT 源实例通过 Windows 应用入口启动。独立实例优先使用安
 
 ## 界面预设
 
-React 界面使用 Astryx neutral。在 `apps/client` 下运行以下命令可生成主题入口 `src/astryx-themes.ts`。Windows 上的 `test:ui` 会在 Edge 内运行生产构建，并用内存中的桌面接口验证操作流程。
+界面使用 Astryx neutral 主题，支持浅色、深色和跟随系统。在 `apps/client` 下运行以下命令可生成主题入口 `src/astryx-themes.ts`。Windows 上的 `test:ui` 会在 Edge 内运行生产构建，并用内存中的桌面接口验证操作流程。
 
 ```sh
 npx @astryxdesign/cli theme add neutral
 ```
-
-现有 Vue 组件继续使用 `reka-vega` 预设。两套界面都从桌面安装包加载字体。
 
 产品名称为 MultiAWE，主程序为 `multi-awe.exe`。为保持配置、WebView 和单实例机制的兼容，Tauri 应用标识继续使用 `com.acegain.multigpt`，配置保存在 `%APPDATA%\com.acegain.multigpt`。全新管理配置的默认资料根目录为 `%LOCALAPPDATA%\MultiAWE\Profiles`；已有配置中的路径和 A/B 资料位置保持原样。
 

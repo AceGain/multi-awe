@@ -14,6 +14,7 @@ import {
 } from '@multi-awe/shared'
 import InstanceProcessTable, { samplingHint } from '@/components/InstanceProcessTable'
 import InstanceExportDialog, { type ExportScope } from '@/components/InstanceExportDialog'
+import { notify } from '@/services/notifications'
 
 export type DetailProps = {
   profile?: Profile
@@ -52,7 +53,10 @@ function ShortcutDialog({ profile, createShortcut, close }: {
     setBusy(true)
     try {
       const outcome = await createShortcut(profile.id, name, replace)
-      if (!active.current) return
+      if (!active.current) {
+        if (outcome.kind !== 'created') notify.error(outcome.kind === 'exists' ? '快捷方式已存在' : '快捷方式创建失败', { description: outcome.message })
+        return
+      }
       if (outcome.kind === 'created') close()
       else setFailure({ name, exists: outcome.kind === 'exists', message: outcome.message })
     } finally {
@@ -65,10 +69,11 @@ function ShortcutDialog({ profile, createShortcut, close }: {
       <DialogHeader title="创建桌面快捷方式" onOpenChange={changeOpen} />
       <div className="flex flex-col gap-4 py-3">
         <p id="shortcut-description">双击打开对应实例，已运行时定位窗口。</p>
-        <TextInput id="shortcut-name" label="快捷方式名称" value={name}
+        <TextInput id="shortcut-name" label="快捷方式名称" value={name} aria-invalid={!!feedback}
+          aria-describedby={feedback ? 'shortcut-error' : undefined}
           ref={input => { if (input) input.maxLength = 80 }}
           onChange={value => { setName(value); setFailure(undefined) }} />
-        {feedback && <p role="alert" className="text-(--color-text-error)">
+        {feedback && <p role="alert" id="shortcut-error" aria-label="快捷方式错误" className="text-(--color-text-error)">
           {feedback.exists ? '快捷方式已存在' : '快捷方式创建失败'}：{feedback.message}
         </p>}
         <div className="flex flex-wrap justify-end gap-2">

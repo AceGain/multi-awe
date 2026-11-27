@@ -1,0 +1,72 @@
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { getVersion } from '@tauri-apps/api/app'
+import { invoke } from '@tauri-apps/api/core'
+import { listen, type EventCallback, type UnlistenFn } from '@tauri-apps/api/event'
+import type { Snapshot } from '@multi-awe/shared'
+import { getManagerStore } from '@/stores/manager'
+import { desktop } from './native'
+
+export function useDesktopSession() {
+  const navigate = useNavigate()
+  const navigateRef = useRef(navigate)
+  useEffect(() => { navigateRef.current = navigate }, [navigate])
+  const [version, setVersion] = useState('')
+  useEffect(() => {
+    const manager = getManagerStore()
+    let disposed = false
+    let hiddenToTray = false
+    let ready = false
+    const queued: string[][] = []
+    const listeners: UnlistenFn[] = []
+    async function register<T>(name: string, callback: EventCallback<T>) {
+      const stop = await listen<T>(name, event => { if (!disposed) callback(event) })
+      if (disposed) stop()
+      else listeners.push(stop)
+    }
+    function visibility() {
+      if (desktop) void invoke('set_monitor_visible', { visible: !hiddenToTray && document.visibilityState !== 'hidden' }).catch(manager.report)
+    }
+    async function launch(args: string[]) {
+      const index = args.indexOf('--profile')
+      if (disposed || index < 0) return
+      if (!ready) { queued.push(args); return }
+      const id = args[index + 1]
+      if (!manager.profiles.some(p => p.id === id)) {
+        manager.report(new Error('快捷方式对应的实例不存在，可能已被移除。'))
+        return
+      }
+      await navigateRef.current('/instances/' + encodeURIComponent(id))
+      if (!args.includes('--details')) await manager.action(id, args.includes('--focus') && manager.canFocus(id) ? 'focus' : 'start')
+    }
+    async function start() {
+      if (desktop) {
+        void getVersion().then(value => { if (!disposed) setVersion(value) }).catch(error => console.warn('未能读取应用版本。', error))
+        await Promise.all([
+          register<{ message: string }>('runtime-error', e => { manager.monitorError = e.payload.message }),
+          register<Snapshot>('runtime-updated', e => void manager.acceptSnapshot(e.payload)),
+          register<string[]>('launch-request', e => void launch(e.payload).catch(manager.report)),
+          register('hidden-to-tray', () => { hiddenToTray = true; visibility() }),
+          register('manager-visible', () => { hiddenToTray = false; visibility(); void manager.refresh() }),
+        ])
+      }
+      if (disposed) return
+      await manager.load()
+      if (disposed) return
+      ready = true
+      if (desktop) {
+        visibility()
+        await launch(await invoke<string[]>('startup_arguments'))
+        for (const args of queued) await launch(args)
+      }
+    }
+    document.addEventListener('visibilitychange', visibility)
+    void start().catch(manager.report)
+    return () => {
+      disposed = true
+      document.removeEventListener('visibilitychange', visibility)
+      listeners.forEach(stop => stop())
+    }
+  }, [])
+  return version
+}

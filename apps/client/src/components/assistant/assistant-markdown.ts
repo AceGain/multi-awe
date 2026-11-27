@@ -127,7 +127,7 @@ function options(streaming: boolean) {
   }
 }
 
-// comark/core enables neither raw HTML nor document-authored Vue components.
+// comark/core treats raw HTML and document-authored components as text.
 const liveOptions = options(true)
 const finalOptions = options(false)
 

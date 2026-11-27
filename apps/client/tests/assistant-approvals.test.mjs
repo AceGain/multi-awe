@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
-import { after, before, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createPinia, setActivePinia } from 'pinia'
 import { createServer } from 'vite'
 
 const clientRoot = fileURLToPath(new URL('../', import.meta.url))
@@ -38,7 +37,7 @@ async function invoke(command, { request, secret, legacySnapshot, snapshot, revi
   return { message: '完成' }
 }
 
-before(async () => {
+beforeEach(async () => {
   globalThis.isTauri = true
   server = await createServer({
     root: clientRoot, configFile: false, appType: 'custom',
@@ -50,20 +49,17 @@ before(async () => {
   const actions = await server.ssrLoadModule('/src/services/assistant-actions.ts')
   prepare = actions.prepareAssistantAction
   submit = actions.submitAssistantAction
-  const { useManagerStore } = await server.ssrLoadModule('/src/stores/manager.ts')
-  setActivePinia(createPinia())
-  manager = useManagerStore()
-  globalThis.window = { __TAURI_INTERNALS__: { invoke } }
-})
+  const { getManagerStore } = await server.ssrLoadModule('/src/stores/manager.ts')
 
-beforeEach(() => {
+  manager = getManagerStore()
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } }
   manager.config = { revision: 1, profiles: [profile] }
   requests.length = 0
   tavilySecret = null
   conversation = { snapshot: null, revision: 0 }
 })
 
-after(async () => {
+afterEach(async () => {
   delete globalThis.isTauri
   delete globalThis.window
   await server?.close()
@@ -129,6 +125,13 @@ test('overwriting requires a tool call whose arguments include replacement', asy
   assert.deepEqual(requests.filter(request => request.action === 'shortcut').map(request => request.replace), [false, true])
 })
 
+async function freshAssistant(t) {
+  const { createAssistantStore } = await server.ssrLoadModule('/src/stores/assistant.ts')
+  const store = createAssistantStore()
+  t.after(store.dispose)
+  return store
+}
+
 function mockConversationStorage(t) {
   const saved = new Map()
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -146,7 +149,6 @@ function mockConversationStorage(t) {
 test('retired sampling actions keep their saved result cards and cannot run again', async t => {
   mockConversationStorage(t)
   const { newConversation } = await server.ssrLoadModule('/src/services/assistant-conversation.ts')
-  const { useAssistantStore } = await server.ssrLoadModule('/src/stores/assistant.ts')
   const actions = ['enableIoSampling', 'retryIoSampling']
   const output = { status: 'ok', message: '磁盘和网络采样已就绪。', data: { state: 'ready' } }
   const parts = actions.map(action => ({
@@ -155,8 +157,7 @@ test('retired sampling actions keep their saved result cards and cannot run agai
   }))
   conversation.snapshot = JSON.stringify({ ...newConversation(), messages: [{ id: 'previous', role: 'assistant', parts }] })
 
-  setActivePinia(createPinia())
-  const assistant = useAssistantStore()
+  const assistant = await freshAssistant(t)
   await assistant.loadConversation()
   assert.equal(assistant.hasPendingAction, false)
   for (const action of actions) {
@@ -209,9 +210,7 @@ test('migrated history is available before startup, and a queued send can be can
     return new Response('{"type":"text","text":"收到"}\n{"type":"done"}\n')
   })
 
-  const { useAssistantStore } = await server.ssrLoadModule('/src/stores/assistant.ts')
-  setActivePinia(createPinia())
-  const assistant = useAssistantStore()
+  const assistant = await freshAssistant(t)
   const connecting = assistant.connect()
   await Promise.all([assistant.loadConversation(), assistant.loadProfiles()])
   assert.deepEqual(assistant.messages, history)
@@ -244,8 +243,8 @@ test('migrated history is available before startup, and a queued send can be can
   assert.deepEqual(reply.parts, [{ type: 'text', text: '收到' }])
 
   localStorage.removeItem('multi-awe.assistant.session.v2')
-  setActivePinia(createPinia())
-  const reopened = useAssistantStore()
+
+  const reopened = await freshAssistant(t)
   await reopened.loadConversation()
   assert.deepEqual(reopened.messages, assistant.messages)
 })
@@ -271,9 +270,7 @@ test('a saved provider restore failure can be retried without re-entering the co
     return Response.json({ model: 'openai/gpt-4o', profileId: savedProfile.id, configured: true })
   })
 
-  const { useAssistantStore } = await server.ssrLoadModule('/src/stores/assistant.ts')
-  setActivePinia(createPinia())
-  const assistant = useAssistantStore()
+  const assistant = await freshAssistant(t)
   await assistant.connect()
   assert.equal(assistant.providerRestoreError, '无法读取已保存的密钥。')
   assert.equal(assistant.connectionError, '')
@@ -314,10 +311,8 @@ async function conversationFixture(t, input, requiresConfirmation, resolveLocal,
       : { type: 'text', text: '已收到本机操作结果。' }
     return new Response([...turnParts(event), { type: 'done' }].map(item => JSON.stringify(item)).join('\n'))
   })
-  const { useAssistantStore } = await server.ssrLoadModule('/src/stores/assistant.ts')
   async function open() {
-    setActivePinia(createPinia())
-    const store = useAssistantStore()
+    const store = await freshAssistant(t)
     await store.connect()
     return store
   }
@@ -335,8 +330,6 @@ test('the desktop card confirms the resolved instance once and preserves the app
           decidedAt: Date.now(), confirmedAt: Date.now(), operation } } })
     })
   const store = await fixture.open()
-  const { useManagerStore } = await server.ssrLoadModule('/src/stores/manager.ts')
-  useManagerStore().config = manager.config
   store.selectPermission('auto')
   store.draft = '停止 B'
   await store.send()

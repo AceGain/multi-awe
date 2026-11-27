@@ -28,7 +28,7 @@ Windows 任务管理器中的可执行文件名称仍可能显示为 ChatGPT 或
 
 ## 2 页面与主要操作
 
-保留当前 shadcn-vue 预设的字体、配色、圆角和组件风格。采用侧边导航加主内容区，导航包括“实例”“监控”“设置”。实例详情通过独立页面展示，创建与编辑使用对话框。
+界面组件采用 Astryx 的 neutral 主题。采用侧边导航加主内容区，导航包括“实例”“监控”“设置”。实例详情通过独立页面展示，创建与编辑使用对话框。
 
 | 页面 | 展示内容 | 主要操作 |
 | --- | --- | --- |
@@ -221,7 +221,7 @@ MultiAWE 应用数据目录/
 
 首版不增加账号密码管理、自动登录、账号额度查询、云同步或独立 HTTP 后端。也不将官方 ChatGPT 客户端重新打包为另一份程序。
 
-业务模型、校验、界面和流程编排使用 TypeScript。Vue Router 管理页面，Pinia 管理配置与运行状态，VueUse 处理窗口可见性等交互，shadcn-vue 和 Tailwind 承载界面。Tauri 提供文件、对话框、托盘和受限本机调用入口，Windows 启动、进程采样和窗口属性由本机辅助层完成。
+业务模型、校验、界面和流程编排使用 TypeScript。React Router 管理页面，Valtio 管理配置与运行状态，浏览器事件同步窗口可见性，React、Astryx 和 Tailwind 承载界面。Tauri 提供文件、对话框、托盘和受限本机调用入口，Windows 启动、进程采样和窗口属性由本机辅助层完成。
 
 当前方案采用 `apps/client` 的 TypeScript 界面、`apps/desktop` 的 Tauri 薄壳，以及 `packages/engine` 的 Rust 本机引擎。实例生命周期、资料保存、代理、监控和窗口操作统一由 Rust 执行，运行时无需 PowerShell、C#、Node、Bun、Deno 或数据库服务。
 

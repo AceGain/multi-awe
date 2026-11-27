@@ -1,149 +1,169 @@
-import { computed, ref, shallowRef } from 'vue'
-import { defineStore, storeToRefs } from 'pinia'
 import {
   parseConfig,
   parseProfileInput,
   parseSettings,
   type Bootstrap,
   type Config,
+  type Installation,
   type LogEntry,
   type ProfileInput,
   type Settings,
   type Snapshot,
 } from '@multi-awe/shared'
 import { desktop, native, NativeError } from '@/services/native'
-import { usePreferencesStore } from '@/stores/preferences'
-import { useProfilesStore } from '@/stores/profiles'
-import { useRuntimeStore } from '@/stores/runtime'
+import { getPreferencesStore } from '@/stores/preferences'
+import { proxy } from 'valtio/vanilla'
+import { bindStore } from './store'
 
 // Coordinates UI requests and cached results. Lifecycle workflows live in the Rust engine.
-export const useManagerStore = defineStore('manager', () => {
-  const profilesStore = useProfilesStore()
-  const runtimeStore = useRuntimeStore()
-  const {
-    config,
-    profiles: savedProfiles,
-    installation,
-    candidates,
-    dataDir,
-    logs,
-  } = storeToRefs(profilesStore)
-  const pendingOrder = shallowRef<string[]>()
-  const profiles = computed(() => {
-    const saved = savedProfiles.value
-    const ids = pendingOrder.value
-    if (!ids || ids.length !== saved.length) return saved
-
-    const byId = new Map(saved.map((profile) => [profile.id, profile]))
-    const ordered = ids.map((id) => byId.get(id)).filter((profile) => profile !== undefined)
-    return ordered.length === saved.length ? ordered : saved
+function createManagerStore() {
+  const state = proxy({
+    config: null as Config | null,
+    installation: null as Installation | null,
+    candidates: [] as Bootstrap['candidates'],
+    dataDir: '',
+    logs: [] as LogEntry[],
+    pendingOrder: undefined as string[] | undefined,
+    snapshot: undefined as Snapshot | undefined,
+    monitorError: '',
+    loading: true,
+    error: '',
+    errorCode: '',
+    backupAvailable: false,
+    notice: '',
+    busy: {} as Record<string, boolean>,
+    get profiles(): Config['profiles'] {
+      const saved = this.config?.profiles ?? []
+      const ids = this.pendingOrder
+      if (!ids || ids.length !== saved.length) return saved
+      const byId = new Map(saved.map(profile => [profile.id, profile]))
+      const ordered = ids.map(id => byId.get(id)).filter(profile => profile !== undefined)
+      return ordered.length === saved.length ? ordered : saved
+    },
   })
-  const { snapshot, monitorError } = storeToRefs(runtimeStore)
-  const loading = ref(true),
-    error = ref(''),
-    errorCode = ref(''),
-    backupAvailable = ref(false),
-    notice = ref('')
-  const busy = ref<Record<string, boolean>>({})
+
+  function acceptBootstrap(data: Bootstrap) {
+    state.config = parseConfig(data.config)
+    state.installation = data.installation
+    state.candidates = data.candidates
+    state.dataDir = data.dataDir
+    state.logs = data.logs
+  }
+  function runtime(id: string) {
+    return state.snapshot?.profiles.find(profile => profile.id === id)
+  }
+  function metrics(id?: string) {
+    const items = state.snapshot?.processes.filter(p => p.profileId === id && p.role !== 'helper') ?? []
+    return {
+      count: items.length,
+      cpu: items.length && items.every(p => p.cpu != null) ? items.reduce((sum, p) => sum + (p.cpu ?? 0), 0) : null,
+      memory: items.length && items.every(p => p.memory != null) ? items.reduce((sum, p) => sum + (p.memory ?? 0), 0) : null,
+    }
+  }
   function report(reason: unknown) {
-    error.value = reason instanceof Error ? reason.message : String(reason)
-    errorCode.value = reason instanceof NativeError ? reason.code : ''
-    backupAvailable.value = reason instanceof NativeError && reason.backupAvailable
+    state.error = reason instanceof Error ? reason.message : String(reason)
+    state.errorCode = reason instanceof NativeError ? reason.code : ''
+    state.backupAvailable = reason instanceof NativeError && reason.backupAvailable
   }
   function clearError() {
-    error.value = ''
-    errorCode.value = ''
-    backupAvailable.value = false
+    state.error = ''
+    state.errorCode = ''
+    state.backupAvailable = false
   }
   async function acceptSnapshot(next: Snapshot) {
-    runtimeStore.accept(next)
-    const current = config.value
+    state.snapshot = next
+    state.monitorError = ''
+    const current = state.config
     if (current && next.configRevision !== current.revision) {
       try {
         const data = await native<Bootstrap>({ action: 'bootstrap' })
-        if (config.value && config.value !== current && data.config.revision < config.value.revision) return
-        profilesStore.accept(data)
-        usePreferencesStore().setTheme(config.value!.settings.theme)
+        if (state.config && state.config !== current && data.config.revision < state.config.revision) return
+        acceptBootstrap(data)
+        getPreferencesStore().setTheme(state.config!.settings.theme)
       } catch (reason) {
         report(reason)
       }
     }
   }
   async function refresh() {
-    if (!desktop || !config.value) return
+    if (!desktop || !state.config) return
     try {
       await acceptSnapshot(await native<Snapshot>({ action: 'snapshot' }))
     } catch (reason) {
-      monitorError.value = reason instanceof Error ? reason.message : String(reason)
+      state.monitorError = reason instanceof Error ? reason.message : String(reason)
     }
   }
   async function load(action: 'bootstrap' | 'restore' = 'bootstrap') {
     if (!desktop) {
-      loading.value = false
+      state.loading = false
       return
     }
-    loading.value = true
+    state.loading = true
     try {
-      profilesStore.accept(await native<Bootstrap>({ action }))
-      usePreferencesStore().setTheme(config.value!.settings.theme)
+      acceptBootstrap(await native<Bootstrap>({ action }))
+      getPreferencesStore().setTheme(state.config!.settings.theme)
       clearError()
       await refresh()
     } catch (reason) {
       report(reason)
     } finally {
-      loading.value = false
+      state.loading = false
     }
   }
-  async function execute<T>(key: string, task: () => Promise<T>): Promise<T | undefined> {
-    if (busy.value[key]) return undefined
-    busy.value[key] = true
+  async function execute<T>(key: string, task: () => Promise<T>, errorTarget: 'manager' | 'caller' = 'manager'): Promise<T | undefined> {
+    if (state.busy[key]) return undefined
+    state.busy[key] = true
     clearError()
-    notice.value = ''
+    state.notice = ''
     try {
       return await task()
     } catch (reason) {
+      if (errorTarget === 'caller') {
+        if (reason instanceof NativeError && reason.code === 'CONFIG_CORRUPT') report(reason)
+        throw reason
+      }
       report(reason)
       return undefined
     } finally {
-      busy.value[key] = false
+      state.busy[key] = false
     }
   }
   async function refreshLogs() {
-    logs.value = await native<LogEntry[]>({ action: 'logs' })
+    state.logs = await native<LogEntry[]>({ action: 'logs' })
   }
-  async function saveProfile(value: ProfileInput, id?: string) {
+  async function saveProfile(value: ProfileInput, id?: string, errorTarget: 'manager' | 'caller' = 'manager') {
     return execute('saveProfile', async () => {
       const result = await native<{ config: Config; profile: Config['profiles'][number] }>({
         action: 'saveProfile',
         profile: parseProfileInput(value),
         id: id ?? null,
       })
-      config.value = parseConfig(result.config)
-      notice.value = '实例配置已保存。'
-      await refreshLogs()
+      state.config = parseConfig(result.config)
+      state.notice = '实例配置已保存。'
+      await refreshLogs().catch(report)
       return result.profile
-    })
+    }, errorTarget)
   }
   async function reorderProfiles(ids: string[]) {
     return execute('reorderProfiles', async () => {
-      pendingOrder.value = ids
+      state.pendingOrder = ids
       try {
         const saved = parseConfig(await native<Config>({ action: 'reorderProfiles', ids }))
-        if (!config.value || saved.revision >= config.value.revision) config.value = saved
+        if (!state.config || saved.revision >= state.config.revision) state.config = saved
       } finally {
-        pendingOrder.value = undefined
+        state.pendingOrder = undefined
       }
     })
   }
-  async function saveSettings(value: Settings) {
+  async function saveSettings(value: Settings, errorTarget: 'manager' | 'caller' = 'manager') {
     return execute('settings', async () => {
-      config.value = parseConfig(
+      state.config = parseConfig(
         await native<Config>({ action: 'saveSettings', settings: parseSettings(value) }),
       )
-      usePreferencesStore().setTheme(config.value.settings.theme)
-      notice.value = '设置已保存。'
+      getPreferencesStore().setTheme(state.config.settings.theme)
+      state.notice = '设置已保存。'
       return true
-    })
+    }, errorTarget)
   }
   async function action(
     id: string,
@@ -151,15 +171,15 @@ export const useManagerStore = defineStore('manager', () => {
   ) {
     return execute(id, async () => {
       const result = await native<{ message: string }>({ action: kind, id })
-      notice.value = result.message
+      state.notice = result.message
       await refreshLogs()
       return true
     })
   }
   async function remove(id: string) {
     return execute(id, async () => {
-      config.value = parseConfig(await native<Config>({ action: 'removeProfile', id }))
-      notice.value = '已移除管理记录，原资料完整保留。'
+      state.config = parseConfig(await native<Config>({ action: 'removeProfile', id }))
+      state.notice = '已移除管理记录，原资料完整保留。'
       await refreshLogs()
       return true
     })
@@ -168,38 +188,12 @@ export const useManagerStore = defineStore('manager', () => {
     return execute('folder', () => native({ action: 'openFolder', target, id: id ?? null }))
   }
   function canFocus(id: string) {
-    return runtimeStore.runtime(id)?.state === 'running'
+    return runtime(id)?.state === 'running'
   }
-  return {
-    config,
-    profiles,
-    installation,
-    candidates,
-    dataDir,
-    logs,
-    snapshot,
-    monitorError,
-    loading,
-    error,
-    errorCode,
-    backupAvailable,
-    notice,
-    busy,
-    report,
-    clearError,
-    acceptSnapshot,
-    refresh,
-    load,
-    execute,
-    refreshLogs,
-    saveProfile,
-    reorderProfiles,
-    saveSettings,
-    action,
-    canFocus,
-    remove,
-    openFolder,
-    runtime: runtimeStore.runtime,
-    metrics: runtimeStore.metrics,
-  }
-})
+  return Object.assign(state, {
+    report, clearError, acceptSnapshot, refresh, load, execute, refreshLogs, saveProfile,
+    reorderProfiles, saveSettings, action, canFocus, remove, openFolder, runtime, metrics,
+  })
+}
+
+export const { getStore: getManagerStore, useStore: useManagerStore } = bindStore(createManagerStore)

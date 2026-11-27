@@ -23,3 +23,70 @@ test('neutral follows the existing theme setting through navigation and reload',
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
   assert.equal(await page.evaluate(() => localStorage.getItem('multi-gpt.theme')), 'dark')
 })
+
+test('Ctrl+K 通过备注打开实例，Ctrl+B 折叠状态跨刷新保留', async t => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const page = await openWorkspace(t, { profiles: [{
+    id, name: '测试', app: 'chatgpt', note: '工作账号', color: '#be185d', source: 'managed',
+    root: 'C:/fixture/profile', proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01T00:00:00Z',
+  }] })
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
+  await page.keyboard.press('Control+k')
+  const palette = page.getByRole('dialog', { name: '搜索实例或命令' })
+  await palette.getByRole('combobox').fill('工作账号')
+  await palette.getByRole('option', { name: '测试', exact: true }).waitFor()
+  await palette.getByRole('combobox').press('Enter')
+  await page.waitForURL('**/#/instances/' + id)
+  await page.keyboard.press('Control+b')
+  assert.ok((await page.context().cookies()).some(cookie => cookie.name === 'sidebar_state' && cookie.value === 'false'))
+  await page.reload()
+  await page.getByRole('heading', { name: '测试', exact: true }).first().waitFor()
+  await page.keyboard.press('Control+b')
+  assert.ok((await page.context().cookies()).some(cookie => cookie.name === 'sidebar_state' && cookie.value === 'true'))
+  await page.getByRole('button', { name: '切换侧栏宽度' }).click()
+  assert.ok((await page.context().cookies()).some(cookie => cookie.name === 'sidebar_state' && cookie.value === 'false'))
+  await page.getByRole('link', { name: '跳至内容' }).focus()
+  await page.keyboard.press('Enter')
+  assert.equal(new URL(page.url()).hash, '#/instances/' + id)
+})
+
+test('窄窗口抽屉可导航，实例右键菜单保留资料目录操作', async t => {
+  const page = await openWorkspace(t, { viewport: { width: 720, height: 520 } })
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
+  await page.getByRole('button', { name: '展开或折叠侧栏' }).click()
+  const drawer = page.getByRole('dialog')
+  const profile = drawer.getByRole('link', { name: '测试 A', exact: true })
+  await profile.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '打开资料目录' }).click()
+  await page.waitForFunction(() => window.testRequests.some(r => r.action === 'openFolder'))
+  await profile.click()
+  await page.waitForURL('**/#/instances/11111111-1111-4111-8111-111111111111')
+  await drawer.waitFor({ state: 'hidden' })
+})
+
+test('监控错误通知可重试，停止超时通知可强制结束', async t => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const page = await openWorkspace(t)
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
+  await page.evaluate(() => window.emitDesktopEvent('runtime-error', { message: '读取采样失败' }))
+  await page.getByText('监控暂不可用', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '重试', exact: true }).click()
+  await page.getByText('监控暂不可用', { exact: true }).waitFor({ state: 'hidden' })
+  await page.evaluate(id => window.testRuntime({ profiles: [{ id, state: 'running', error: '停止超时' }] }), id)
+  await page.getByText('测试 A 停止超时', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '强制结束', exact: true }).click()
+  await page.waitForFunction(() => window.testRequests.some(r => r.action === 'forceStop'))
+})
+
+test('桌面快捷方式区分详情和定位，导航后仍响应原生事件', async t => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const page = await openWorkspace(t, { startupArguments: ['--profile', id, '--details'],
+    runtimes: [{ id, state: 'running', visible: true }] })
+  await page.waitForURL('**/#/instances/' + id)
+  assert.equal(await page.evaluate(() => window.testRequests.some(r => ['start', 'focus'].includes(r.action))), false)
+  await page.getByRole('link', { name: '实例', exact: true }).click()
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
+  await page.evaluate(id => window.emitDesktopEvent('launch-request', ['--profile', id, '--focus']), id)
+  await page.waitForURL('**/#/instances/' + id)
+  await page.waitForFunction(() => window.testRequests.some(r => r.action === 'focus'))
+})
