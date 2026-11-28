@@ -421,6 +421,26 @@ fn process_ownership_and_termination() {
     assert!(own.iter().any(|p| p.pid == main.id() && p.role == "main"));
     assert!(own.iter().any(|p| p.pid == child && p.role == "codex"));
     assert!(!own.iter().any(|p| p.pid == sentinel.id()));
+    std::fs::write(
+        PathBuf::from(&profile.root).join("codex-home/config.toml"),
+        "cli_auth_credentials_store = \"file\"\n",
+    )
+    .unwrap();
+    for scope in ["login", "instance"] {
+        let package = temp.path().join(format!("running-{scope}.mawemig"));
+        let request = serde_json::from_value(json!({
+            "action": "exportInstance",
+            "id": id,
+            "path": package,
+            "password": "synthetic-test-password",
+            "scope": scope,
+        }))
+        .unwrap();
+        let error = engine.execute(request).unwrap_err();
+        assert_eq!(error.message_key, Some("migration.stopToExport"));
+        assert_eq!(error.message, "请先停止实例，再导出迁移包。");
+        assert!(!package.exists());
+    }
     assert!(
         engine
             .execute(Request::RemoveProfile { id: id.clone() })

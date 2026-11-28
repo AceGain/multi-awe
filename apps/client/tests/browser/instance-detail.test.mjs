@@ -157,7 +157,7 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
   const confirmation = dialog.locator('#export-confirm')
   assert.equal(await dialog.getByRole('radio', { name: '仅凭证', exact: true }).getAttribute('aria-checked'), 'true')
   assert.equal(await dialog.getByRole('radio').count(), 2)
-  await scopeHelp.filter({ hasText: /^可在新的独立实例中恢复登录。$/ }).waitFor()
+  await scopeHelp.filter({ hasText: /^导出前请先停止实例。导出的凭证可用于在新的独立实例中恢复登录。$/ }).waitFor()
   await dialog.getByRole('radio', { name: '凭证和资料', exact: true }).click()
   await scopeHelp.filter({ hasText: /^包含登录凭证和本地实例资料。导出前请先停止实例。$/ }).waitFor()
   const [optionsBox, helpBox, pathBox] = await Promise.all([
@@ -217,7 +217,11 @@ test('完整导出缺少凭证时保留表单并显示错误原因', async t => 
 })
 
 test('导出时禁止重复提交和关闭，失败后清空密码并允许重试', async t => {
-  const page = await openWorkspace(t, { path, viewport: { width: 720, height: 520 }, exportError: '保存迁移包失败', exportDelay: 750 })
+  const page = await openWorkspace(t, {
+    path, viewport: { width: 720, height: 520 }, exportDelay: 750,
+    runtimes: [{ id, state: 'running' }],
+    exportError: 'Stop the instance before exporting a migration package.', exportErrorKey: 'migration.stopToExport',
+  })
   const open = page.getByRole('button', { name: '导出', exact: true })
   await open.click()
   const dialog = page.getByRole('dialog', { name: '导出实例' })
@@ -227,7 +231,7 @@ test('导出时禁止重复提交和关闭，失败后清空密码并允许重�
   await dialog.getByRole('button', { name: '加密导出' }).click()
   assert.equal(await page.getByRole('button', { name: '导出中…' }).isDisabled(), true)
   await page.keyboard.press('Escape')
-  await dialog.getByText('保存迁移包失败', { exact: true }).waitFor()
+  await dialog.getByText('请先停止实例，再导出迁移包。', { exact: true }).waitFor()
   assert.equal(await dialog.locator('#export-password').inputValue(), '')
   assert.equal(await dialog.locator('#export-confirm').inputValue(), '')
   assert.equal(await dialog.locator('#export-path').inputValue(), 'C:/fixture/example.mawemig')

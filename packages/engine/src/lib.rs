@@ -448,14 +448,13 @@ impl Engine {
                 scope,
             } => {
                 let profile = profiles::get(&config, id)?;
-                if *scope == migration::ExportScope::Instance || profile.app != CHATGPT {
-                    profiles::require_stopped_for_migration(
-                        self,
-                        &config,
-                        id,
-                        Error::new("请先停止实例，再导出实例资料。"),
-                    )?;
-                }
+                profiles::require_stopped_for_migration(
+                    self,
+                    &config,
+                    id,
+                    Error::new("请先停止实例，再导出迁移包。")
+                        .with_message_key("migration.stopToExport"),
+                )?;
                 migration::export(
                     profile,
                     Path::new(path),

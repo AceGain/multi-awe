@@ -2,7 +2,7 @@
 
 ## 导出实例
 
-打开源实例或独立实例的详情，点击「导出」，选择「仅凭证」或「凭证和资料」。Antigravity 和 Claude Desktop 的两种导出，以及 ChatGPT 的「凭证和资料」导出，都需要先停止实例。
+三款应用都要先停止实例。然后在源实例或独立实例的详情点击「导出」，选择「仅凭证」或「凭证和资料」。
 
 - **ChatGPT** 的凭证包含实例使用的 `auth.json`，或加密登录文件及恢复登录所需的 Windows 凭据。完整导出还包含实例备注、图标颜色、Codex 资料和已初始化的桌面资料。
 - **Antigravity** 的完整导出包括实例备注、图标颜色、桌面资料和本地后端资料。独立实例打包 `desktop-data` 和 `home`。源实例打包桌面资料，以及用户 `.gemini` 下现有的 `antigravity`、`config`、`AGENTS.md` 和 `GEMINI.md`。
