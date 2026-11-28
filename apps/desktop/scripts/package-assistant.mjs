@@ -57,6 +57,19 @@ if (step === 'prepare') {
   await rename(staging, packagedServer)
   await copyFile(process.execPath, join(resources, 'node.exe'))
   await copyFile(nodeLicense, join(resources, 'node-license.txt'))
+  const licenses = join(resources, 'licenses')
+  await mkdir(licenses, { recursive: true })
+  assertInsideDesktop(await realpath(licenses))
+  for (const [source, name] of [
+    ['../../LICENSE', 'multiawe'],
+    ['src-tauri/nsis/TAURI-LICENSE-MIT', 'tauri-installer'],
+    ['../client/public/licenses/astryx.txt', 'astryx'],
+    ['../client/public/licenses/lobe-icons.txt', 'lobe-icons'],
+    ['../client/node_modules/@fontsource-variable/geist/LICENSE', 'geist'],
+    ['../client/node_modules/@fontsource-variable/inter/LICENSE', 'inter'],
+  ]) {
+    await copyFile(resolve(desktop, source), join(licenses, `${name}.txt`))
+  }
 } else {
   throw new Error('Expected the assistant packaging step prepare or install.')
 }

@@ -1,6 +1,6 @@
 # 项目目录调整
 
-2026 年 11 月 14 日，项目物理目录由 `C:\Users\AceGa\GitHub\AceGain\multi-gpt` 改为 `C:\Users\AceGa\GitHub\AceGain\multi-awe`。
+2026 年 11 月 14 日，项目物理目录由 `%USERPROFILE%\GitHub\AceGain\multi-gpt` 改为 `%USERPROFILE%\GitHub\AceGain\multi-awe`。
 
 - 迁移时，旧 `multi-gpt` 地址临时作为指向新目录的 junction。用户确认当前项目已切换到新目录后，已仅删除该兼容链接，保留新项目和 A/B 资料。
 - 重新生成 pnpm 依赖链接与命令脚本，虚拟依赖仓库路径及应用命令脚本使用新目录。

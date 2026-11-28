@@ -2,6 +2,7 @@
   "name": "@multi-awe/agent",
   "version": "1.9.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "files": [
     "dist"

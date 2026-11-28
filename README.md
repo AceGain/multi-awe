@@ -2,6 +2,10 @@
 
 Windows ChatGPT、Antigravity 和 Claude Desktop 多实例管理器。客户端使用 React 19、TypeScript 与 Meta Astryx。Tauri 提供桌面能力，Rust 引擎负责本机业务。
 
+MultiAWE 采用 [MIT 许可证](LICENSE) 开源。欢迎在 [GitHub](https://github.com/AceGain/multi-awe) 提交问题或拉取请求。请勿上传登录凭证、迁移包、私人会话或未经脱敏的日志。
+
+项目使用了 [Astryx 设置模板](apps/client/public/licenses/astryx.txt)、[Lobe Icons](apps/client/public/licenses/lobe-icons.txt) 和 [Tauri 安装模板](apps/desktop/src-tauri/nsis/TAURI-LICENSE-MIT)。第三方代码、字体、图形和商标的权利归各自权利人所有。MultiAWE 是独立项目，与所管理应用的厂商没有隶属关系。
+
 ## Windows 安装
 
 运行发布方提供的 Windows x64 EXE，点击「安装」。完成后 MultiAWE 会自动打开。只需安装你要管理的官方桌面应用。已有用户可以运行新版 EXE 原地升级。使用带正式发布配置的版本时，在「设置 → 常规 → 版本与更新」检查更新。[打包、签名和发布](docs/windows-release.md)
@@ -112,7 +116,7 @@ npx @astryxdesign/cli theme add neutral
 
 产品名称为 MultiAWE，主程序为 `multi-awe.exe`。为保持配置、WebView 和单实例机制的兼容，Tauri 应用标识继续使用 `com.acegain.multigpt`，配置保存在 `%APPDATA%\com.acegain.multigpt`。全新管理配置的默认资料根目录为 `%LOCALAPPDATA%\MultiAWE\Profiles`；已有配置中的路径和 A/B 资料位置保持原样。
 
-项目目录为 `C:\Users\AceGa\GitHub\AceGain\multi-awe`，旧 `multi-gpt` 目录兼容链接已移除。新目录内的旧 `multi-gpt.exe` 入口继续转发到 MultiAWE。开发、构建和桌面快捷方式使用新路径。更名边界与验证见 [MultiAWE 更名说明](docs/multiawe-rename.md)。
+旧 `multi-gpt.exe` 入口继续转发到 MultiAWE。更名边界与验证见 [MultiAWE 更名说明](docs/multiawe-rename.md)。
 
 本机功能位于 `packages/engine`，不依赖 PowerShell 或 C#。Windows MSIX 启动、进程采样、图标处理和快捷方式均直接通过 Rust 调用系统能力。外观助手使用同一可执行程序的辅助模式，退出管理器后仍可维护对应实例的窗口标识。
 

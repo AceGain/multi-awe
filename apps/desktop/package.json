@@ -5,6 +5,7 @@
     "@tauri-apps/cli": "2.12.4"
   },
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "assistant:package": "pnpm --filter @multi-awe/agent build && node scripts/package-assistant.mjs prepare && pnpm --dir ../.. --filter @multi-awe/agent deploy --prod --node-linker=hoisted apps/desktop/dist/assistant-server && node scripts/package-assistant.mjs install",

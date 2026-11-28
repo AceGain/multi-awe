@@ -5,7 +5,7 @@
 ## 结果
 
 - B 通过 MultiGPT 的 Rust 引擎重新启动，主进程从 12540 变为 39276。
-- 沿用原实例 ID `f9f8779e-7ce0-4efa-8583-fe98603e2294` 和 `C:\Users\AceGa\AppData\Local\ChatGPT-Profiles\Account-B` 下的 desktop-data、codex-home。
+- 沿用原实例 ID `f9f8779e-7ce0-4efa-8583-fe98603e2294` 和 `%LOCALAPPDATA%\ChatGPT-Profiles\Account-B` 下的 desktop-data、codex-home。
 - 重启前后使用官方 Codex app-server 的 `account/read`（refreshToken 为 false）读取登录状态。两次均为 ChatGPT 账号登录，使用本次随机盐生成的账号指纹一致。没有调用登录、登出接口，也没有保存邮箱或令牌。
 - 使用与 B 实际 Codex 进程相同的资料路径及代理环境，另启官方随应用捆绑的 Codex 后端完成一次真实模型请求。模型为账号默认的 `gpt-6.1-sol`，turn 状态为 completed，回复为 `MULTIGPT_B_CODEX_OK`。
 - 测试使用 ephemeral 会话、只读沙箱和单独的空工作目录，未让模型执行工具或修改项目文件。测试后关闭仅为验证启动的后端，B 本身继续运行。

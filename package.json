@@ -2,6 +2,7 @@
   "name": "multi-awe",
   "version": "1.9.0",
   "private": true,
+  "license": "MIT",
   "packageManager": "pnpm@12.16.1",
   "scripts": {
     "typecheck": "pnpm --filter @multi-awe/shared typecheck && pnpm --filter @multi-awe/agent typecheck && pnpm --filter @multi-awe/client typecheck",
