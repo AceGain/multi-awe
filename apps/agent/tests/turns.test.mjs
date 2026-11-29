@@ -282,8 +282,10 @@ test('desktop inputs are checked against each action instead of its entire group
   }
   assert.deepEqual(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', source: 'default', launchAfter: false, color: null }),
     { action: 'createInstance', values: { source: 'default', launchAfter: false } })
-  assert.deepEqual(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', app: 'antigravity', source: 'default' }),
-    { action: 'createInstance', values: { app: 'antigravity', source: 'default' } })
+  for (const app of ['antigravity', 'claude']) {
+    assert.deepEqual(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', app, source: 'default' }),
+      { action: 'createInstance', values: { app, source: 'default' } })
+  }
   assert.equal(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', app: 'other' }), undefined)
   assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'importInstance', scope: 'package', note: '', target: null }),
     { action: 'importInstance', values: { scope: 'package', note: '' } })

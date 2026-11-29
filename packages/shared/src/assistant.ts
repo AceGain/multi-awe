@@ -63,7 +63,7 @@ export const desktopApprovalResponseSchema = v.union([
 export type DesktopApprovalResponse = v.InferOutput<typeof desktopApprovalResponseSchema>
 
 const valueSchema = v.object({
-  app: v.optional(v.picklist(['chatgpt', 'antigravity'] satisfies ProfileInput['app'][])),
+  app: v.optional(v.picklist(['chatgpt', 'antigravity', 'claude'] satisfies ProfileInput['app'][])),
   name: v.optional(v.string()),
   note: v.optional(v.string()),
   root: v.optional(v.string()),
