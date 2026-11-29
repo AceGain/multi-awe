@@ -1,13 +1,15 @@
 [CmdletBinding(DefaultParameterSetName = 'Static')]
 param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Static', Position = 0)][uri] $BaseUrl,
-    [Parameter(Mandatory = $true, Position = 1)][string] $UpdaterPublicKey,
+    [Parameter(Position = 1)][string] $UpdaterPublicKey,
     [Parameter(Position = 2)][string] $WindowsSignCommand = $env:MULTIAWE_WINDOWS_SIGN_COMMAND,
     [Parameter(Position = 3)][string] $NotesFile,
     [Parameter(Mandatory = $true, ParameterSetName = 'GitHub')]
     [ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9-]*/(?!\.{1,2}\z)[A-Za-z0-9_.-]+\z')]
     [string] $GitHubRepository,
-    [Parameter(ParameterSetName = 'GitHub')][string] $Tag
+    [Parameter(ParameterSetName = 'GitHub')][string] $Tag,
+    [string] $LocalSigningDirectory,
+    [switch] $SkipAuthenticode
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,22 +26,40 @@ if ($useGitHub) {
     $downloads = [uri] ($BaseUrl.AbsoluteUri.TrimEnd('/') + '/windows/x64/')
     $endpoint = [uri]::new($downloads, 'latest.json')
 }
-if ([string]::IsNullOrWhiteSpace($WindowsSignCommand)) {
-    throw 'Set MULTIAWE_WINDOWS_SIGN_COMMAND or pass -WindowsSignCommand to sign the Windows files.'
+if ($SkipAuthenticode) {
+    if ($WindowsSignCommand) { throw 'Choose either Windows signing or -SkipAuthenticode.' }
+    Write-Warning 'No Windows publisher signature. Tauri update signing and verification are still required.'
+} else {
+    if (!$WindowsSignCommand -or !$WindowsSignCommand.Contains('%1')) {
+        throw 'Provide a Windows signing command with a %1 placeholder, or explicitly use -SkipAuthenticode.'
+    }
+    $signer = if ($WindowsSignCommand.TrimStart().StartsWith('{')) { $WindowsSignCommand | ConvertFrom-Json } else { $WindowsSignCommand }
 }
-if (!$WindowsSignCommand.Contains('%1')) { throw 'The Windows signing command must include the %1 file placeholder.' }
-$signer = if ($WindowsSignCommand.TrimStart().StartsWith('{')) { $WindowsSignCommand | ConvertFrom-Json } else { $WindowsSignCommand }
-if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
-    throw 'Provide the Tauri update signing key through TAURI_SIGNING_PRIVATE_KEY.'
+if ($LocalSigningDirectory) {
+    $localKey = (Resolve-Path -LiteralPath (Join-Path $LocalSigningDirectory 'updater.key')).Path
+    $localPassword = (Resolve-Path -LiteralPath (Join-Path $LocalSigningDirectory 'password.dpapi')).Path
+} elseif ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+    throw 'Provide TAURI_SIGNING_PRIVATE_KEY or -LocalSigningDirectory.'
 }
 
-$publicKey = (Get-Content -LiteralPath $UpdaterPublicKey -Raw).Trim()
+$updater = (Get-Content -LiteralPath (Join-Path $repository 'apps/desktop/src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).plugins.updater
+$publicKey = if ($UpdaterPublicKey) { (Get-Content -LiteralPath $UpdaterPublicKey -Raw).Trim() } else { $updater.pubkey }
 if (!$publicKey) { throw 'The Tauri public key file is empty.' }
+if ($endpoint.AbsoluteUri -ceq $updater.endpoints[0] -and $publicKey -cne $updater.pubkey) {
+    throw 'The release key must match the public key installed in existing clients.'
+}
 $notes = if ($NotesFile) { Get-Content -LiteralPath $NotesFile -Encoding UTF8 -Raw } else { '' }
 
+# Only the signer needs the private key. Keep it out of the frontend, Cargo and test processes.
+$privateKey = $env:TAURI_SIGNING_PRIVATE_KEY
+$password = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+$keyPath = $env:TAURI_SIGNING_PRIVATE_KEY_PATH
 Push-Location -LiteralPath $repository
 $overlay = Join-Path ([IO.Path]::GetTempPath()) ("multiawe-release-" + [guid]::NewGuid() + '.json')
 try {
+    $env:TAURI_SIGNING_PRIVATE_KEY = $null
+    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $null
+    $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $null
     $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Expected a stable release version, found $version." }
     $expectedTag = "v$version"
@@ -60,20 +80,11 @@ try {
         throw 'The desktop Cargo package version differs from the release version.'
     }
 
-    $config = @{
-        bundle = @{
-            createUpdaterArtifacts = $true
-            windows = @{ signCommand = $signer }
-        }
-        plugins = @{
-            updater = @{
-                endpoints = @($endpoint.AbsoluteUri)
-                pubkey = $publicKey
-                requireSignedVersion = $true
-                windows = @{ installMode = 'passive' }
-            }
-        }
-    }
+    $updater.endpoints = @($endpoint.AbsoluteUri)
+    $updater.pubkey = $publicKey
+    if ($updater.requireSignedVersion -ne $true) { throw 'Release builds must require a signed version.' }
+    $config = @{ plugins = @{ updater = $updater } }
+    if (!$SkipAuthenticode) { $config.bundle = @{ windows = @{ signCommand = $signer } } }
     [IO.File]::WriteAllText($overlay, (ConvertTo-Json -InputObject $config -Depth 7))
     & pnpm desktop:build --target x86_64-pc-windows-msvc --bundles nsis --config $overlay
     if ($LASTEXITCODE -ne 0) { throw "Tauri build failed ($LASTEXITCODE)." }
@@ -81,10 +92,28 @@ try {
     $target = Join-Path $metadata.target_directory 'x86_64-pc-windows-msvc/release'
     $name = "MultiAWE_$($version)_x64-setup.exe"
     $installer = Join-Path $target "bundle/nsis/$name"
-    foreach ($signed in @($installer, (Join-Path $target 'multi-awe.exe'))) {
-        if ((Get-AuthenticodeSignature -LiteralPath $signed).Status -ne 'Valid') {
-            throw "Windows could not verify the signature for $signed."
+    if (!$SkipAuthenticode) {
+        foreach ($signed in @($installer, (Join-Path $target 'multi-awe.exe'))) {
+            if ((Get-AuthenticodeSignature -LiteralPath $signed).Status -ne 'Valid') {
+                throw "Windows could not verify the signature for $signed."
+            }
         }
+    }
+    try {
+        if ($LocalSigningDirectory) {
+            $secure = Get-Content -LiteralPath $localPassword -Raw | ConvertTo-SecureString
+            $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $localKey
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [PSCredential]::new('signer', $secure).GetNetworkCredential().Password
+        } else {
+            $env:TAURI_SIGNING_PRIVATE_KEY = $privateKey
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $password
+        }
+        & node apps/desktop/node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $version $installer
+        if ($LASTEXITCODE -ne 0) { throw 'Tauri update signing failed.' }
+    } finally {
+        $env:TAURI_SIGNING_PRIVATE_KEY = $null
+        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $null
+        $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $null
     }
     $signature = (Get-Content -LiteralPath "$installer.sig" -Raw).Trim()
     if (!$signature) { throw 'The build did not produce a Tauri signature.' }
@@ -107,9 +136,18 @@ try {
     }
     $manifestPath = Join-Path $output 'latest.json'
     [IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 6))
+    $env:MULTIAWE_RELEASE_DIR = $output
+    $env:MULTIAWE_RELEASE_CONFIG = $overlay
+    & cargo test --locked --release --target x86_64-pc-windows-msvc -p multi-awe --test updater verify_release -- --ignored --exact
+    if ($LASTEXITCODE -ne 0) { throw 'The desktop updater rejected the release.' }
     Write-Output "Versioned assets: $assets"
     Write-Output "Update manifest: $manifestPath"
 } finally {
+    $env:TAURI_SIGNING_PRIVATE_KEY = $privateKey
+    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $password
+    $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $keyPath
+    $env:MULTIAWE_RELEASE_DIR = $null
+    $env:MULTIAWE_RELEASE_CONFIG = $null
     if (Test-Path -LiteralPath $overlay) { Remove-Item -LiteralPath $overlay }
     Pop-Location
 }
