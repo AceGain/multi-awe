@@ -3,6 +3,14 @@
   "productName": "MultiAWE",
   "version": "1.9.0",
   "identifier": "com.acegain.multigpt",
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/AceGain/multi-awe/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU5NUI1RDhBMUVDOUVCNTYKUldSVzY4a2VpbDFiV2VYUFFtVTFBNVVieWduOTBhZm5RS05iTGR2R0VJeUVqV0Rxc3M3cm9aOEUK",
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
+  },
   "build": {
     "frontendDist": "../../client/dist",
     "devUrl": "http://localhost:1420",

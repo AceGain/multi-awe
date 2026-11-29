@@ -2,7 +2,10 @@ use crate::{AppState, assistant::AssistantServer};
 use serde::Serialize;
 use std::{sync::Mutex, time::Duration};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::Update;
+
+mod feed;
+use feed::{find_update, updater_plugin};
 
 const EVENT: &str = "desktop-update";
 
@@ -90,13 +93,7 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
         }),
     });
     if configured {
-        app.handle().plugin(
-            tauri_plugin_updater::Builder::new()
-                .default_version_comparator(|current, remote| {
-                    remote.version.pre.is_empty() && remote.version > current
-                })
-                .build(),
-        )?;
+        app.handle().plugin(updater_plugin().build())?;
         let handle = app.handle().clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -114,19 +111,6 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
 #[tauri::command]
 pub(crate) fn update_status(app: AppHandle) -> Status {
     app.state::<Updates>().status()
-}
-
-async fn find_update(app: &AppHandle) -> Result<Option<Update>, String> {
-    let updater = app
-        .updater_builder()
-        .restart_after_install(false)
-        .installer_arg("/R")
-        .build()
-        .map_err(|error| error.to_string())?;
-    tokio::time::timeout(Duration::from_secs(20), updater.check())
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
 }
 
 async fn check(app: &AppHandle, manual: bool) {

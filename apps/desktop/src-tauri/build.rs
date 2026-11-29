@@ -5,5 +5,11 @@ fn main() {
         );
     }
     println!("cargo:rerun-if-changed=icons");
-    tauri_build::build()
+    tauri_build::build();
+    // Tauri links its Common Controls v6 manifest only into application binaries.
+    // Integration tests also load TaskDialogIndirect through the desktop runtime.
+    if std::env::var("TARGET").is_ok_and(|t| t.ends_with("-windows-msvc")) {
+        let out = std::env::var("OUT_DIR").unwrap();
+        println!("cargo:rustc-link-arg-tests={out}/resource.lib");
+    }
 }
