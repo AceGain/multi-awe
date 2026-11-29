@@ -96,6 +96,9 @@ pub(crate) fn chatgpt_admin_lifecycle(store: &Storage, id: &str, action: &str) -
     let processes = process::scan()?;
     let main = chatgpt_admin_main(profile, &installation, &processes)?
         .ok_or_else(|| Error::new("未找到此实例仍在运行的 ChatGPT 管理员主进程。"))?;
+    if restart && profile.source != "default" {
+        crate::storage::check_app_root(Path::new(&profile.root), &profile.app, false)?;
+    }
     let mut targets = vec![(main.pid, main.created_at.clone())];
     observe_descendants(&installation, &processes, &mut targets)?;
 

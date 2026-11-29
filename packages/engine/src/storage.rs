@@ -184,7 +184,7 @@ fn validate_config_at(config: &Config, data: Option<&Path>) -> Result<()> {
                 "系统默认实例不能指定独立资料位置。",
             )?;
         } else {
-            validate_root_at(profile, config, data, false)?;
+            validate_root_at(profile, config, data)?;
         }
     }
     validate_settings(&config.settings)
@@ -195,21 +195,29 @@ pub fn validate_root(
     data: &Path,
     new: bool,
 ) -> Result<PathBuf> {
-    validate_root_at(profile, config, Some(data), new)
+    let root = validate_root_at(profile, config, Some(data))?;
+    if new && profile.source == "managed" {
+        // A target must be on an accessible drive before we create anything.
+        paths::real(&root)?;
+        if root.exists() {
+            require(
+                fs::read_dir(&root)?.next().is_none(),
+                "新实例要求空目录，已有资料请使用接入流程。",
+            )?;
+        }
+    } else if profile.source == "imported" {
+        check_app_root(&root, &profile.app, false)?;
+    }
+    Ok(root)
 }
-fn validate_root_at(
-    profile: &Profile,
-    config: &Config,
-    data: Option<&Path>,
-    new: bool,
-) -> Result<PathBuf> {
-    let root = paths::real(Path::new(&profile.root))?;
+fn validate_root_at(profile: &Profile, config: &Config, data: Option<&Path>) -> Result<PathBuf> {
+    let root = paths::configured_location(Path::new(&profile.root))?;
     for other in &config.profiles {
         if other.id == profile.id || other.source == "default" {
             continue;
         }
         require(
-            !paths::overlap(&root, &paths::real(Path::new(&other.root))?),
+            !paths::overlap(&root, &paths::configured_location(Path::new(&other.root))?),
             "资料目录与其他实例重复或嵌套。",
         )?;
     }
@@ -250,23 +258,14 @@ fn validate_root_at(
     }
     for reserved in reserved_paths {
         require(
-            !paths::overlap(&root, &paths::real(&reserved)?),
+            !paths::overlap(&root, &paths::configured_location(&reserved)?),
             "资料目录与管理器或系统默认资料冲突。",
-        )?;
-    }
-    if new && profile.source == "managed" && root.exists() {
-        require(
-            fs::read_dir(&root)?.next().is_none(),
-            "新实例要求空目录，已有资料请使用接入流程。",
         )?;
     }
     let mut children: Vec<PathBuf> = Vec::new();
     for child in profile_subdirectories(&profile.app) {
         let path = root.join(child);
-        if profile.source == "imported" {
-            require(path.is_dir(), &format!("已有资料缺少 {child} 子目录。"))?;
-        }
-        let resolved = paths::real(&path)?;
+        let resolved = paths::configured_location(&path)?;
         require(
             resolved
                 .to_string_lossy()
@@ -288,7 +287,7 @@ fn validate_root_at(
             let expected = home.join(child);
             require(
                 paths::same(
-                    &paths::real(&expected)?.to_string_lossy(),
+                    &paths::configured_location(&expected)?.to_string_lossy(),
                     &expected.to_string_lossy(),
                 ),
                 "Antigravity 后端资料目录包含重定向，无法确认隔离。",
@@ -314,13 +313,10 @@ pub fn initialize_root(root: &Path, new_credentials: bool) -> Result<()> {
 }
 
 pub(crate) fn initialize_app_root(root: &Path, app: &str, new_credentials: bool) -> Result<()> {
-    let [desktop, backend] = profile_subdirectories(app);
-    for dir in [root.to_owned(), root.join(desktop), root.join(backend)] {
-        fs::create_dir_all(&dir)?;
-        let probe = dir.join(format!(".multiawe-write-{}", uuid::Uuid::new_v4()));
-        File::create(&probe)?;
-        fs::remove_file(probe)?;
+    for child in profile_subdirectories(app) {
+        fs::create_dir_all(root.join(child))?;
     }
+    check_app_root(root, app, true)?;
     // Existing profiles may rely on Codex's default credential store when this file is absent.
     // Changing that default while importing or reopening can make an existing login disappear.
     if app != CHATGPT || !new_credentials {
@@ -331,6 +327,34 @@ pub(crate) fn initialize_app_root(root: &Path, app: &str, new_credentials: bool)
         Ok(mut file) => file.write_all(b"cli_auth_credentials_store = \"keyring\"\n")?,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
+pub(crate) fn check_app_root(root: &Path, app: &str, writable: bool) -> Result<()> {
+    let [desktop, backend] = profile_subdirectories(app);
+    for dir in [root.to_owned(), root.join(desktop), root.join(backend)] {
+        let metadata = fs::metadata(&dir).map_err(|error| {
+            Error::new(format!(
+                "无法访问实例资料目录 {}：{error}。请重新连接磁盘或恢复原资料目录后重试。",
+                dir.display()
+            ))
+        })?;
+        require(
+            metadata.is_dir(),
+            &format!("实例资料位置不是目录：{}", dir.display()),
+        )?;
+        if writable {
+            let probe = dir.join(format!(".multiawe-write-{}", uuid::Uuid::new_v4()));
+            File::create_new(&probe)
+                .and_then(|file| {
+                    drop(file);
+                    fs::remove_file(&probe)
+                })
+                .map_err(|error| {
+                    Error::new(format!("无法写入实例资料目录 {}：{error}", dir.display()))
+                })?;
+        }
     }
     Ok(())
 }

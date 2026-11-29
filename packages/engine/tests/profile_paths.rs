@@ -266,3 +266,179 @@ fn configuration_rejects_children_aliased_inside_the_same_root() {
         .unwrap();
     assert!(store.read().is_err(), "accepted overlapping children");
 }
+
+fn edit_note(profile: &Profile, note: &str) -> Request {
+    let mut input = profile.input.clone();
+    input.note = note.into();
+    Request::SaveProfile {
+        profile: input,
+        id: Some(profile.id.clone()),
+    }
+}
+
+#[test]
+fn registered_profile_operations_require_the_original_directories() {
+    for (app, backend) in [(CHATGPT, "codex-home"), (ANTIGRAVITY, "home")] {
+        let temp = tempfile::tempdir().unwrap();
+        let engine = Engine::new(
+            temp.path().join("manager"),
+            temp.path().join("no-helper.exe"),
+        )
+        .unwrap();
+        let root = temp.path().join("original profile");
+        let mut fixture = profile(&root);
+        fixture.input.app = app.into();
+        for child in ["desktop-data", backend] {
+            fs::create_dir_all(root.join(child)).unwrap();
+        }
+        let marker = root.join(backend).join("fixture-marker");
+        fs::write(&marker, b"original directory").unwrap();
+        let mut config = engine.storage.read().unwrap();
+        config.profiles.push(fixture.clone());
+        engine.storage.save(&mut config).unwrap();
+
+        let saved = temp.path().join("disconnected");
+        for missing in [&root, &root.join("desktop-data"), &root.join(backend)] {
+            fs::rename(missing, &saved).unwrap();
+            for request in [
+                edit_note(&fixture, "edited"),
+                Request::OpenFolder {
+                    target: "profile".into(),
+                    id: Some(fixture.id.clone()),
+                },
+                Request::Start {
+                    id: fixture.id.clone(),
+                },
+            ] {
+                let error = engine.execute(request).unwrap_err();
+                assert!(
+                    error.message.contains(missing.to_str().unwrap()),
+                    "{app}: {error}"
+                );
+                assert!(
+                    error.message.contains("恢复") || error.message.contains("重新连接"),
+                    "{app}: {error}"
+                );
+                assert!(!missing.exists(), "{app} recreated {}", missing.display());
+            }
+            assert_eq!(engine.storage.read().unwrap().revision, config.revision);
+            fs::rename(&saved, missing).unwrap();
+        }
+        let result = engine.execute(edit_note(&fixture, "reconnected")).unwrap();
+        assert_eq!(result["profile"]["note"], "reconnected");
+        assert_eq!(fs::read(marker).unwrap(), b"original directory");
+    }
+}
+
+#[test]
+fn an_unavailable_imported_profile_does_not_block_its_sibling() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = Engine::new(
+        temp.path().join("manager"),
+        temp.path().join("no-helper.exe"),
+    )
+    .unwrap();
+    let root = temp.path().join("imported");
+    let mut imported = profile(&root);
+    imported.input.source = "imported".into();
+    let sibling_root = temp.path().join("sibling");
+    let mut sibling = profile(&sibling_root);
+    sibling.input.name = "Sibling".into();
+    storage::initialize_root(&root, false).unwrap();
+    storage::initialize_root(&sibling_root, false).unwrap();
+    let mut config = engine.storage.read().unwrap();
+    config.profiles = vec![imported.clone(), sibling.clone()];
+    engine.storage.save(&mut config).unwrap();
+
+    let saved = temp.path().join("offline");
+    fs::rename(&root, &saved).unwrap();
+    engine
+        .execute(edit_note(&sibling, "still available"))
+        .unwrap();
+    assert_eq!(engine.storage.read().unwrap().profiles.len(), 2);
+    assert!(!root.exists());
+    let error = engine.execute(edit_note(&imported, "edited")).unwrap_err();
+    assert!(error.message.contains(root.to_str().unwrap()), "{error}");
+    assert!(!root.exists());
+
+    fs::rename(saved, &root).unwrap();
+    engine.execute(edit_note(&imported, "reconnected")).unwrap();
+}
+
+#[test]
+fn an_unmapped_drive_is_allowed_only_for_already_registered_profiles() {
+    let drives = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    assert_ne!(drives, 0);
+    let Some(letter) = (b'A'..=b'Z')
+        .rev()
+        .find(|c| drives & (1 << (c - b'A')) == 0)
+    else {
+        return; // Every drive letter is in use on this host.
+    };
+    let absent_drive = std::path::PathBuf::from(format!("{}:\\", char::from(letter)));
+    let temp = tempfile::tempdir().unwrap();
+    let engine = Engine::new(
+        temp.path().join("manager"),
+        temp.path().join("no-helper.exe"),
+    )
+    .unwrap();
+    let mut offline = profile(&absent_drive.join("registered"));
+    offline.input.source = "imported".into();
+    offline.input.app = ANTIGRAVITY.into();
+    let mut sibling = profile(&temp.path().join("sibling"));
+    sibling.input.name = "Available".into();
+    storage::initialize_root(Path::new(&sibling.root), false).unwrap();
+    let mut config = engine.storage.read().unwrap();
+    config.profiles = vec![offline.clone(), sibling.clone()];
+    engine.storage.save(&mut config).unwrap();
+    engine.execute(edit_note(&sibling, "online")).unwrap();
+    let error = engine.execute(edit_note(&offline, "offline")).unwrap_err();
+    assert!(error.message.contains(&offline.root), "{error}");
+
+    let mut candidate = profile(&absent_drive.join("new"));
+    for source in ["managed", "imported"] {
+        candidate.input.source = source.into();
+        assert!(
+            storage::validate_root(&candidate, &config, &engine.storage.data, true).is_err(),
+            "accepted {source} on an unmapped drive"
+        );
+    }
+}
+
+#[test]
+fn launch_helper_rechecks_directories_after_a_start_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Storage::new(temp.path().join("manager")).unwrap();
+    let root = temp.path().join("profile");
+    let fixture = profile(&root);
+    storage::initialize_root(&root, false).unwrap();
+    let mut config = store.read().unwrap();
+    config.profiles.push(fixture.clone());
+    store.save(&mut config).unwrap();
+    store
+        .write_runtime(
+            &fixture.id,
+            &RuntimeRecord {
+                phase: "starting".into(),
+                // Even a regression in the directory guard cannot launch an app with this argument.
+                proxy: Some("test\0invalid".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let missing = root.join("desktop-data");
+    fs::rename(&missing, temp.path().join("offline")).unwrap();
+    let result = multi_awe_engine::helpers::dispatch(&[
+        "fixture".into(),
+        "--isolated-launch".into(),
+        "--data-dir".into(),
+        store.data.to_str().unwrap().into(),
+        "--profile".into(),
+        fixture.id.clone(),
+    ])
+    .unwrap();
+    let error = result.unwrap_err();
+    assert!(error.message.contains(missing.to_str().unwrap()), "{error}");
+    assert_eq!(store.runtime(&fixture.id).error, Some(error.message));
+    assert!(!missing.exists());
+}

@@ -108,11 +108,11 @@ pub fn save(
         if existing.is_none() {
             profile.root = resolved.to_string_lossy().into_owned();
         }
-        storage::initialize_app_root(
-            Path::new(&profile.root),
-            &profile.app,
-            existing.is_none() && profile.source == "managed",
-        )?;
+        if existing.is_none() && profile.source == "managed" {
+            storage::initialize_app_root(&resolved, &profile.app, true)?;
+        } else {
+            storage::check_app_root(&resolved, &profile.app, true)?;
+        }
         if profile.app == CHATGPT
             && let Some(installation) = installation::detect()
         {
@@ -274,18 +274,13 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         "实例启动中、停止中或存在残留进程，请先核实状态。",
     )?;
     let profile = get(config, id)?;
+    if profile.source != "default" {
+        let root = storage::validate_root(profile, config, &engine.storage.data, false)?;
+        storage::check_app_root(&root, &profile.app, true)?;
+    }
     let installation = installation::for_app(&profile.app)
         .ok_or_else(|| Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。"))?;
     let proxy = if profile.source != "default" {
-        storage::validate_root(profile, config, &engine.storage.data, false)?;
-        storage::initialize_app_root(Path::new(&profile.root), &profile.app, false).map_err(
-            |e| {
-                Error::new(format!(
-                    "启动前无法初始化实例资料目录 {}：{e}",
-                    profile.root
-                ))
-            },
-        )?;
         if profile.app == CHATGPT {
             icon::ensure(&engine.storage.data, profile, &installation)
                 .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
@@ -458,6 +453,9 @@ pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<V
 }
 pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     let profile = get(config, id)?;
+    if profile.source != "default" {
+        storage::check_app_root(Path::new(&profile.root), &profile.app, true)?;
+    }
     if profile.app != CHATGPT {
         // Claude and Antigravity can stay in the tray after their windows close.
         stop(engine, config, id, false)?;

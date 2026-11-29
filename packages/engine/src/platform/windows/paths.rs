@@ -176,6 +176,34 @@ pub fn same(a: &str, b: &str) -> bool {
     a.replace('/', "\\")
         .eq_ignore_ascii_case(&b.replace('/', "\\"))
 }
+/// Keep an offline drive's registered path reserved until it can be resolved again.
+pub(crate) fn configured_location(path: &Path) -> Result<PathBuf> {
+    let resolved = real(path);
+    if resolved.is_err()
+        && let Some(drive) = path.ancestors().last()
+        && std::fs::symlink_metadata(drive).is_err_and(|error| {
+            use windows_sys::Win32::Foundation::{
+                ERROR_DEVICE_NOT_CONNECTED, ERROR_FILE_NOT_FOUND, ERROR_INVALID_DRIVE,
+                ERROR_NOT_READY, ERROR_PATH_NOT_FOUND,
+            };
+            matches!(
+                error.raw_os_error().map(|code| code as u32),
+                Some(
+                    ERROR_DEVICE_NOT_CONNECTED
+                        | ERROR_FILE_NOT_FOUND
+                        | ERROR_INVALID_DRIVE
+                        | ERROR_NOT_READY
+                        | ERROR_PATH_NOT_FOUND
+                )
+            )
+        })
+    {
+        validate_local_path(path)?;
+        return Ok(path.components().collect());
+    }
+    resolved
+}
+
 pub fn real(path: &Path) -> Result<PathBuf> {
     validate_local_path(path)?;
     let mut ancestor = path.to_owned();

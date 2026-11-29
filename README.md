@@ -69,6 +69,14 @@ ChatGPT 源实例通过 Windows 应用入口启动。独立实例优先使用安
 
 运行 `cargo test -p multi-awe-engine --test claude_live -- --ignored` 可用两套临时资料验证启动、写入、窗口定位、重启和停止。已在 Windows MSIX 6.28899.6.0 上通过双实例验证。MSIX 2.42304.x 会忽略独立资料目录，使用此版本创建独立实例时需要先更新 Claude。
 
+## 长时间未使用后需要重新登录
+
+先在实例详情核对资料位置。若 MultiAWE 提示目录缺失，请恢复原盘符和目录，再打开原实例。ChatGPT 需要原来的 `desktop-data` 和 `codex-home`，Antigravity 需要原来的 `desktop-data` 和 `home`。已登记的独立实例缺少这些目录时，管理器会提示缺失位置。
+
+资料完整时，用原实例的代理设置正常联网打开应用。ChatGPT 的 Codex 登录会在使用期间自动续期。如果桌面应用明确要求重新验证，请在原实例内完成登录。多台设备或多个实例需要长期同时使用同一账号时，分别登录可让每个实例获得自己的会话。[OpenAI 登录说明](https://learn.chatgpt.com/docs/auth#login-caching)
+
+Antigravity 使用 Google 授权。长期未使用、用户撤销授权或组织的会话策略都可能要求重新登录。若出现 Google 登录提示，请在原实例选择「Sign in」并完成浏览器授权。[Antigravity 登录说明](https://antigravity.google/docs/install) · [Google 授权有效期说明](https://developers.google.com/identity/protocols/oauth2#expiration)
+
 ## 界面预设
 
 界面使用 Astryx neutral 主题，支持浅色、深色和跟随系统。在 `apps/client` 下运行以下命令可生成主题入口 `src/astryx-themes.ts`。Windows 上的 `test:ui` 会在 Edge 内运行生产构建，并用内存中的桌面接口验证操作流程。

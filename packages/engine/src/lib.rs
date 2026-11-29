@@ -371,16 +371,18 @@ impl Engine {
                     "profile" => {
                         let profile = profiles::get(&config, id.as_deref().unwrap_or_default())?;
                         if profile.source == "default" {
-                            let path =
-                                platform::windows::paths::source_profile_directory(&profile.app)?;
-                            platform::windows::shortcut::open(&path)?;
-                            return Ok(json!({"message":"已打开目录。"}));
+                            platform::windows::paths::source_profile_directory(&profile.app)?
+                        } else {
+                            let root = PathBuf::from(&profile.root);
+                            storage::check_app_root(&root, &profile.app, false)?;
+                            root
                         }
-                        profile.root.clone().into()
                     }
                     _ => return Err(Error::new("目录类型无效。")),
                 };
-                std::fs::create_dir_all(&path)?;
+                if target != "profile" {
+                    std::fs::create_dir_all(&path)?;
+                }
                 platform::windows::shortcut::open(&path)?;
                 Ok(json!({"message":"已打开目录。"}))
             }
