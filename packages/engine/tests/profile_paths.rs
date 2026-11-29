@@ -168,6 +168,28 @@ fn default_chatgpt_data_is_reserved_without_registering_default_instance() {
 }
 
 #[test]
+fn claude_import_uses_desktop_and_claude_directories_and_reserves_source_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Storage::new(temp.path().join("manager")).unwrap();
+    let config = store.read().unwrap();
+    let root = temp.path().join("Claude A");
+    let mut candidate = profile(&root);
+    candidate.input.app = CLAUDE.into();
+    candidate.input.source = "imported".into();
+    fs::create_dir_all(root.join("desktop-data")).unwrap();
+    fs::create_dir_all(root.join("codex-home")).unwrap();
+    assert!(storage::validate_root(&candidate, &config, &store.data, true).is_err());
+    fs::create_dir(root.join("claude-config")).unwrap();
+    assert!(storage::validate_root(&candidate, &config, &store.data, true).is_ok());
+    candidate.input.source = "managed".into();
+    let local = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+    for reserved in ["Claude-Data", "Packages/Claude_pzs8sxrjxfjjc/LocalCache"] {
+        candidate.input.root = local.join(reserved).to_string_lossy().into_owned();
+        assert!(storage::validate_root(&candidate, &config, &store.data, false).is_err());
+    }
+}
+
+#[test]
 fn sibling_profiles_remain_valid_and_aliases_are_rejected() {
     let temp = tempfile::tempdir().unwrap();
     let store = Storage::new(temp.path().join("manager")).unwrap();

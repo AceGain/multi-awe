@@ -111,15 +111,34 @@ pub(crate) fn source_chatgpt_desktop_override() -> Option<PathBuf> {
 }
 
 pub(crate) fn source_profile_directory(app: &str) -> Result<PathBuf> {
-    let path = if app == crate::models::ANTIGRAVITY {
-        env_path("APPDATA")
+    use crate::models::{ANTIGRAVITY, CHATGPT, CLAUDE};
+    let path = match app {
+        CLAUDE => {
+            let family = super::installation::CLAUDE_FAMILY;
+            let local = env_path("LOCALAPPDATA");
+            [
+                local
+                    .as_ref()
+                    .map(|dir| dir.join("Claude-Data").join(family)),
+                local.map(|dir| {
+                    dir.join("Packages")
+                        .join(family)
+                        .join("LocalCache/Roaming/Claude")
+                }),
+                env_path("APPDATA").map(|dir| dir.join("Claude")),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|dir| dir.is_dir())
+        }
+        ANTIGRAVITY => env_path("APPDATA")
             .map(|roaming| roaming.join("Antigravity"))
-            .filter(|path| path.is_dir())
-    } else {
-        source_codex_home()
+            .filter(|path| path.is_dir()),
+        CHATGPT => source_codex_home()
             .ok()
             .filter(|home| home.is_dir())
-            .or_else(source_chatgpt_desktop)
+            .or_else(source_chatgpt_desktop),
+        _ => None,
     };
     path.ok_or_else(|| Error::new("源实例的资料目录尚未初始化，请先启动应用。"))
 }

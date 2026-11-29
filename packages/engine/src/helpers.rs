@@ -116,7 +116,10 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         let executable = std::path::Path::new(&installation.path);
         let profile_root = std::path::Path::new(&profile.root);
         let use_alias = profile.app == CHATGPT && args.iter().any(|a| a == "--chatgpt-use-alias");
-        let alias = if use_alias {
+        let alias = if profile.app == CLAUDE && installation.family == installation::CLAUDE_FAMILY {
+            launcher::check_claude_isolation(&installation)?;
+            installation::claude_alias()?
+        } else if use_alias {
             installation::chatgpt_alias()?
         } else {
             None
@@ -125,16 +128,16 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             !reopen || !use_alias || alias.is_some(),
             "ChatGPT 的 Windows 执行别名已不可用，请重试。",
         )?;
-        let mut command = if profile.app == ANTIGRAVITY {
-            launcher::antigravity_command(executable, profile_root, run.proxy.as_deref())?
-        } else {
-            launcher::chatgpt_command(
-                alias.as_deref().unwrap_or(executable),
-                executable,
-                profile_root,
-                run.proxy.as_deref(),
-            )?
+        let isolated_command = |program: &std::path::Path| {
+            let proxy = run.proxy.as_deref();
+            match profile.app.as_str() {
+                CLAUDE => launcher::claude_command(program, executable, profile_root, proxy),
+                ANTIGRAVITY => launcher::antigravity_command(executable, profile_root, proxy),
+                CHATGPT => launcher::chatgpt_command(program, executable, profile_root, proxy),
+                _ => Err(Error::new("不支持此桌面应用。")),
+            }
         };
+        let mut command = isolated_command(alias.as_deref().unwrap_or(executable))?;
         if reopen {
             // In a running Electron instance, the same userData directory routes this
             // launch to the existing process's second-instance activation handler.
@@ -164,16 +167,10 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
                 let _ = crate::logging::write(
                     &store.data,
                     Some(&id),
-                    "chatgptLaunchFallback",
-                    &format!("执行别名不可用，改用已安装的 ChatGPT：{error}"),
+                    &format!("{}LaunchFallback", profile.app),
+                    &format!("执行别名不可用，改用已安装的桌面应用：{error}"),
                 );
-                return Ok(launcher::chatgpt_command(
-                    executable,
-                    executable,
-                    profile_root,
-                    run.proxy.as_deref(),
-                )?
-                .spawn()?);
+                return Ok(isolated_command(executable)?.spawn()?);
             }
             Err(Error::from(error))
         });

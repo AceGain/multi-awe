@@ -80,6 +80,9 @@ pub(crate) fn resolve_for_app(proxy: &ProxyConfig, app: &str) -> Result<Option<S
                     || app == crate::models::CHATGPT
                         && (rule.eq_ignore_ascii_case("chatgpt.com")
                             || rule.eq_ignore_ascii_case("*.chatgpt.com"))
+                    || app == crate::models::CLAUDE
+                        && (rule.eq_ignore_ascii_case("claude.ai")
+                            || rule.eq_ignore_ascii_case("*.claude.ai"))
             }) {
                 return Ok(None);
             }
@@ -111,10 +114,7 @@ pub fn check(proxy: &ProxyConfig) -> Result<serde_json::Value> {
 }
 
 pub(crate) fn check_for_app(proxy: &ProxyConfig, app: &str) -> Result<serde_json::Value> {
-    require(
-        [crate::models::CHATGPT, crate::models::ANTIGRAVITY].contains(&app),
-        "应用类型无效。",
-    )?;
+    require(crate::models::PROFILE_APPS.contains(&app), "应用类型无效。")?;
     let address = resolve_for_app(proxy, app)?;
     if let Some(url) = &address {
         let uri = url::Url::parse(url).map_err(|e| Error::new(e.to_string()))?;

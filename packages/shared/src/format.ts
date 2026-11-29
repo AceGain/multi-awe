@@ -3,6 +3,7 @@ import type { ProfileInput, ProfileRuntime, ProxyConfig } from './generated/nati
 export const appLabels = {
   chatgpt: 'ChatGPT',
   antigravity: 'Antigravity',
+  claude: 'Claude',
 } satisfies Record<ProfileInput['app'], string>
 
 export type RuntimeState = ProfileRuntime['state']

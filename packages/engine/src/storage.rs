@@ -129,10 +129,7 @@ pub fn write_json(path: &Path, value: &impl serde::Serialize, backup: Option<&Pa
     result
 }
 pub fn validate_profile(input: &ProfileInput) -> Result<()> {
-    require(
-        [CHATGPT, ANTIGRAVITY].contains(&input.app.as_str()),
-        "应用类型无效。",
-    )?;
+    require(PROFILE_APPS.contains(&input.app.as_str()), "应用类型无效。")?;
     require(
         !input.name.trim().is_empty()
             && input.name.chars().count() <= 40
@@ -217,7 +214,11 @@ fn validate_root_at(
         )?;
     }
     let home = paths::windows_user_home().ok_or_else(|| Error::new("用户资料路径不可用。"))?;
-    let mut reserved_paths = vec![home.join(".codex"), home.join(".gemini")];
+    let mut reserved_paths = vec![
+        home.join(".codex"),
+        home.join(".gemini"),
+        home.join(".claude"),
+    ];
     if let Some(data) = data {
         reserved_paths.push(data.to_owned());
     }
@@ -226,15 +227,23 @@ fn validate_root_at(
         reserved_paths.push(roaming.join("ChatGPT"));
         reserved_paths.push(roaming.join("Codex"));
         reserved_paths.push(roaming.join("Antigravity"));
+        reserved_paths.push(roaming.join("Claude"));
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        reserved_paths.push(
-            PathBuf::from(local)
-                .join("Packages")
-                .join(crate::platform::windows::installation::FAMILY),
-        );
+        let local = PathBuf::from(local);
+        use crate::platform::windows::installation::{CLAUDE_FAMILY, FAMILY};
+        reserved_paths.extend([
+            local.join("Packages").join(FAMILY),
+            local.join("Packages").join(CLAUDE_FAMILY),
+            local.join("Claude-Data"),
+            local.join("Claude"),
+        ]);
     }
-    for key in ["CODEX_HOME", "CODEX_ELECTRON_USER_DATA_PATH"] {
+    for key in [
+        "CODEX_HOME",
+        "CODEX_ELECTRON_USER_DATA_PATH",
+        "CLAUDE_CONFIG_DIR",
+    ] {
         if let Some(path) = std::env::var_os(key).filter(|value| !value.is_empty()) {
             reserved_paths.push(PathBuf::from(path));
         }
@@ -292,10 +301,10 @@ fn validate_root_at(
 pub(crate) fn profile_subdirectories(app: &str) -> [&'static str; 2] {
     [
         "desktop-data",
-        if app == ANTIGRAVITY {
-            "home"
-        } else {
-            "codex-home"
+        match app {
+            ANTIGRAVITY => "home",
+            CLAUDE => "claude-config",
+            _ => "codex-home",
         },
     ]
 }

@@ -354,10 +354,10 @@ impl Appearance {
                 let previous = self.names.get(&window).map(String::as_str).or_else(|| {
                     (current_id == id && !current_name.is_empty()).then_some(current_name.as_str())
                 });
-                let app = if profile.app == crate::models::ANTIGRAVITY {
-                    "Antigravity"
-                } else {
-                    "ChatGPT"
+                let app = match profile.app.as_str() {
+                    crate::models::ANTIGRAVITY => "Antigravity",
+                    crate::models::CLAUDE => "Claude",
+                    _ => "ChatGPT",
                 };
                 let title = labeled_title(&current, name, previous, app);
                 let mut result = 0;
