@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
+import { appLabels, ProfileAppSchema } from '@multi-awe/shared'
 import { useManagerStore } from '@/stores/manager'
 import { useSettingsDialogStore } from '@/stores/settings-dialog'
 import { desktop } from '@/services/native'
@@ -13,12 +14,10 @@ export default function InstancesView() {
   const settings = useSettingsDialogStore()
   const navigate = useNavigate()
   const [editor, setEditor] = useState<EditorOptions>()
-  const missingChatGpt = !manager.installation && manager.profiles.some(profile => profile.app === 'chatgpt')
-  const missingAntigravity = !manager.antigravityInstallation && manager.profiles.some(profile => profile.app === 'antigravity')
-  const missing = desktop && !manager.loading && (
-    !manager.installation && !manager.antigravityInstallation ? 'ChatGPT 或 Antigravity' :
-      missingChatGpt ? 'ChatGPT' : missingAntigravity ? 'Antigravity' : ''
-  )
+  const noneInstalled = !Object.values(manager.installations).some(Boolean)
+  const missing = desktop && !manager.loading && ProfileAppSchema.options
+    .filter(app => !manager.installations[app] && (noneInstalled || manager.profiles.some(profile => profile.app === app)))
+    .map(app => appLabels[app]).join('、')
   useEffect(() => {
     if (!missing) return
     notify.warning('未检测到 ' + missing + ' 桌面应用', { id: 'installation-missing',

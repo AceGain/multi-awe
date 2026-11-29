@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import {
-  appLabels, formatBytes, formatRate, formatUptime, parseConfig, parseProfileInput, parseSettings, ProxySchema, proxyLabels, stateLabels,
+  appLabels, formatBytes, formatRate, formatUptime, parseConfig, parseProfileInput, parseSettings, ProfileAppSchema, ProxySchema, proxyLabels, stateLabels,
   type Config, type LogEntry, type Profile, type ProxyConfig, type Request, type Snapshot,
 } from '@multi-awe/shared'
 import {
@@ -75,7 +75,7 @@ const sourceOptions = [
   { value: 'managed', label: '新建独立实例' },
   { value: 'default', label: '系统默认实例' },
   { value: 'imported', label: '接入已有资料' },
-  { value: 'migration', label: '导入迁移包' },
+  { value: 'migration', label: '导入 ChatGPT 迁移包' },
 ]
 const exportScopes = [
   { value: 'login', label: '仅登录状态' },
@@ -315,9 +315,10 @@ async function loadConfiguration(action: 'bootstrap' | 'restore'): Promise<Resul
   await manager.load(action)
   if (manager.error) throw new Error(manager.error)
   return result(action === 'restore' ? '已恢复管理器配置。' : '已重新读取配置和安装信息。', {
-    instances: manager.profiles.length, installationVersion: manager.installation?.version ?? null,
-    antigravityInstallationVersion: manager.antigravityInstallation?.version ?? null,
-  }, manager.installation?.path)
+    instances: manager.profiles.length, installationVersion: manager.installations.chatgpt?.version ?? null,
+    antigravityInstallationVersion: manager.installations.antigravity?.version ?? null,
+    claudeInstallationVersion: manager.installations.claude?.version ?? null,
+  }, ProfileAppSchema.options.map(app => manager.installations[app]?.path).filter(Boolean).join('\n'))
 }
 
 function acceptConfig(config: Config): void {
@@ -704,13 +705,15 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
     case 'getSettings': {
       const { theme, closeBehavior, defaultProxy, defaultRoot } = manager.config!.settings
       return run({}, async () => result('已读取全局设置。', {
-        theme, closeBehavior, proxyMode: defaultProxy.mode, installationVersion: manager.installation?.version ?? null,
-        antigravityInstallationVersion: manager.antigravityInstallation?.version ?? null,
+        theme, closeBehavior, proxyMode: defaultProxy.mode, installationVersion: manager.installations.chatgpt?.version ?? null,
+        antigravityInstallationVersion: manager.installations.antigravity?.version ?? null,
+        claudeInstallationVersion: manager.installations.claude?.version ?? null,
       }, [
         `主题 ${themes.find(t => t.value === theme)?.label}`, `关闭窗口 ${closeBehaviors.find(t => t.value === closeBehavior)?.label}`,
         `默认资料目录 ${defaultRoot}`, `默认代理 ${proxyLabels[defaultProxy.mode]} ${defaultProxy.url}`.trimEnd(),
-        `ChatGPT ${manager.installation?.version ?? '未检测到'}`, manager.installation?.path,
-        `Antigravity ${manager.antigravityInstallation?.version ?? '未检测到'}`, manager.antigravityInstallation?.path,
+        ...ProfileAppSchema.options.flatMap(app => [
+          `${appLabels[app]} ${manager.installations[app]?.version ?? '未检测到'}`, manager.installations[app]?.path,
+        ]),
         manager.dataDir && `管理器目录 ${manager.dataDir}`,
       ].filter(Boolean).join('\n')))
     }

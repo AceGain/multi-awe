@@ -19,8 +19,7 @@ import { bindStore } from './store'
 function createManagerStore() {
   const state = proxy({
     config: null as Config | null,
-    installation: null as Installation | null,
-    antigravityInstallation: null as Installation | null,
+    installations: { chatgpt: null, antigravity: null, claude: null } as Record<ProfileInput['app'], Installation | null>,
     candidates: [] as Bootstrap['candidates'],
     dataDir: '',
     logs: [] as LogEntry[],
@@ -45,8 +44,11 @@ function createManagerStore() {
 
   function acceptBootstrap(data: Bootstrap) {
     state.config = parseConfig(data.config)
-    state.installation = data.installation
-    state.antigravityInstallation = data.antigravityInstallation ?? null
+    state.installations = {
+      chatgpt: data.installation,
+      antigravity: data.antigravityInstallation ?? null,
+      claude: data.claudeInstallation ?? null,
+    }
     state.candidates = data.candidates.map(candidate => ({ ...candidate, app: candidate.app ?? 'chatgpt' }))
     state.dataDir = data.dataDir
     state.logs = data.logs

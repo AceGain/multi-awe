@@ -101,6 +101,29 @@ test('Antigravity uses its own configuration, navigation group, and detail actio
   assert.equal(await editing.getByRole('radio', { name: 'ChatGPT' }).count(), 0)
 })
 
+test('Claude Desktop creates an independent instance with its own historical directory layout', async t => {
+  const page = await openWorkspace(t)
+  const editor = await openImport(page)
+  await editor.getByRole('radio', { name: 'Claude' }).click()
+  assert.ok(await editor.getByRole('radio', { name: '新建实例' }).isChecked())
+  assert.equal(await editor.getByRole('radio', { name: '导入实例' }).count(), 0)
+  await editor.getByRole('radio', { name: '历史实例' }).click()
+  assert.match(await editor.getByRole('textbox', { name: '资料目录' }).getAttribute('placeholder'), /desktop-data 和 claude-config/)
+  await editor.getByRole('radio', { name: '新建实例' }).click()
+  await editor.getByRole('button', { name: '保存实例' }).click()
+  await editor.waitFor({ state: 'detached' })
+  const [save] = await requests(page, 'saveProfile')
+  assert.equal(save.profile.app, 'claude')
+  assert.equal(save.profile.source, 'managed')
+  const nav = page.getByRole('navigation', { name: '工作空间导航' })
+  await nav.getByRole('link', { name: 'Claude 1' }).click()
+  const detail = page.getByRole('region', { name: '实例详情' })
+  await detail.getByText('Claude', { exact: true }).waitFor()
+  assert.equal(await detail.getByRole('button', { name: '导出实例' }).count(), 0)
+  const [start] = await requests(page, 'start')
+  assert.equal(start.id, new URL(page.url()).hash.split('/').at(-1))
+})
+
 test('directory and save failures stay visible inside the open editor and the draft can be retried', async t => {
   const page = await openWorkspace(t, {
     chooseDirectoryError: '目录选择失败',
