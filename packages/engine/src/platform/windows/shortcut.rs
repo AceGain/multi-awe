@@ -1,9 +1,12 @@
 use super::ffi::*;
 use crate::error::{Error, Result, require};
+use crate::models::{CHATGPT, CLAUDE, Profile};
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use windows_sys::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify};
 const SHELL_LINK: Guid = Guid::new(0x00021401, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 const LINK_W: Guid = Guid::new(0x000214f9, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+const PERSIST_FILE: Guid = Guid::new(0x10b, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 #[link(name = "shell32")]
 unsafe extern "system" {
     fn SHGetKnownFolderPath(
@@ -79,21 +82,167 @@ pub fn create(
         let set_icon: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
             link.method(17);
         hr(set_icon(link.0, wide(icon).as_ptr(), 0))?;
-        let file = link.query(&Guid::new(0x10b, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]))?;
+        let file = link.query(&PERSIST_FILE)?;
         let save: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
             file.method(6);
-        let target = wide(target);
-        hr(save(file.0, target.as_ptr(), 1))?;
+        hr(save(file.0, wide(target).as_ptr(), 1))?;
         if replace {
-            SHChangeNotify(
-                SHCNE_UPDATEITEM as i32,
-                SHCNF_PATHW,
-                target.as_ptr().cast(),
-                std::ptr::null(),
-            );
+            notify_update(target);
         }
         Ok(())
     }
+}
+
+pub(super) fn notify_update(path: &Path) {
+    unsafe {
+        SHChangeNotify(
+            SHCNE_UPDATEITEM as i32,
+            SHCNF_PATHW,
+            wide(path).as_ptr().cast(),
+            std::ptr::null(),
+        );
+    }
+}
+
+pub(crate) fn refresh_icons(data: &Path, exe: &Path, profiles: &[Profile]) -> Result<()> {
+    super::icon::refresh_legacy_chatgpt(data)?;
+    if profiles.is_empty() {
+        return Ok(());
+    }
+    refresh_icons_in(&desktop()?, data, exe, profiles)
+}
+
+fn refresh_icons_in(folder: &Path, data: &Path, exe: &Path, profiles: &[Profile]) -> Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    let _com = Apartment::new()?;
+    let mut first_error = None;
+    for entry in std::fs::read_dir(folder)?.flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+            && std::fs::symlink_metadata(&path).is_ok_and(|meta| {
+                meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            })
+            && let Err(error) = update_owned_link(&path, data, exe, profiles)
+        {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+fn update_owned_link(path: &Path, data: &Path, exe: &Path, profiles: &[Profile]) -> Result<()> {
+    unsafe {
+        let link = Com::create(&SHELL_LINK, &LINK_W)?;
+        let file = link.query(&PERSIST_FILE)?;
+        let load: unsafe extern "system" fn(*mut *mut usize, *const u16, u32) -> i32 =
+            file.method(5);
+        // An unrelated, broken shortcut should have no effect on the other shortcuts.
+        if load(file.0, wide(path).as_ptr(), 0) < 0 {
+            return Ok(());
+        }
+        let get_path: unsafe extern "system" fn(
+            *mut *mut usize,
+            *mut u16,
+            i32,
+            *mut std::ffi::c_void,
+            u32,
+        ) -> i32 = link.method(3);
+        let mut buffer = vec![0u16; 32768];
+        let length = buffer.len() as i32;
+        // SLGP_RAWPATH reads the stored target without resolving or launching it.
+        if get_path(link.0, buffer.as_mut_ptr(), length, std::ptr::null_mut(), 4) < 0
+            || !super::paths::same(&string(buffer.as_ptr()), &exe.to_string_lossy())
+        {
+            return Ok(());
+        }
+        let get_text = |index| -> Result<String> {
+            let get: unsafe extern "system" fn(*mut *mut usize, *mut u16, i32) -> i32 =
+                link.method(index);
+            let mut text = vec![0u16; 32768];
+            hr(get(link.0, text.as_mut_ptr(), text.len() as i32))?;
+            Ok(string(text.as_ptr()))
+        };
+        let args = get_text(10)?;
+        let Some(profile) = profiles
+            .iter()
+            .find(|p| args.strip_prefix("--profile ") == Some(p.id.as_str()))
+        else {
+            return Ok(());
+        };
+        if !get_text(6)?.starts_with("通过 MultiAWE 打开 ") {
+            return Ok(());
+        }
+        let get_icon: unsafe extern "system" fn(*mut *mut usize, *mut u16, i32, *mut i32) -> i32 =
+            link.method(16);
+        let mut index = 0;
+        hr(get_icon(link.0, buffer.as_mut_ptr(), length, &mut index))?;
+        let old = string(buffer.as_ptr());
+        if index != 0 || !was_instance_icon(Path::new(&old), data, exe, profile) {
+            return Ok(());
+        }
+        let icon = super::icon::ensure(data, profile)?;
+        if super::paths::same(&old, &icon.to_string_lossy()) {
+            return Ok(());
+        }
+        let set_icon: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
+            link.method(17);
+        hr(set_icon(link.0, wide(&icon).as_ptr(), 0))?;
+        let save: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
+            file.method(6);
+        let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let saved = hr(save(file.0, wide(&temp).as_ptr(), 0));
+        drop(file);
+        drop(link);
+        if let Err(error) = saved.and_then(|()| super::paths::replace(&temp, path, None)) {
+            let _ = std::fs::remove_file(temp);
+            return Err(error);
+        }
+        notify_update(path);
+        Ok(())
+    }
+}
+
+fn was_instance_icon(icon: &Path, data: &Path, exe: &Path, profile: &Profile) -> bool {
+    let same = |other: &Path| super::paths::same(&icon.to_string_lossy(), &other.to_string_lossy());
+    let assets = data.join("assets");
+    if same(&assets.join("chatgpt-shortcut.ico")) && profile.app == CHATGPT {
+        return true;
+    }
+    if icon
+        .parent()
+        .is_some_and(|dir| super::paths::same(&dir.to_string_lossy(), &assets.to_string_lossy()))
+        && icon
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| {
+                name.strip_prefix(&format!("lobe-{}-", profile.app))
+                    .and_then(|tail| tail.split_once('-'))
+                    .is_some_and(|(hash, tone)| {
+                        hash.len() == 16
+                            && hash.bytes().all(|c| c.is_ascii_hexdigit())
+                            && (tone == "brand"
+                                || tone.len() == 6 && tone.bytes().all(|c| c.is_ascii_hexdigit()))
+                    })
+            })
+        && icon
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ico"))
+    {
+        return true;
+    }
+    if profile.app == CHATGPT {
+        return false;
+    }
+    if same(exe) {
+        return true;
+    }
+    let installed = super::installation::for_app(&profile.app);
+    installed
+        .as_ref()
+        .is_some_and(|app| same(Path::new(&app.path)))
+        || profile.app == CLAUDE && super::installation::was_claude_image(icon, installed.as_ref())
 }
 pub fn open(path: &Path) -> Result<()> {
     unsafe {
@@ -245,12 +394,130 @@ pub fn choose_migration_file(save: bool) -> Result<Option<String>> {
 mod tests {
     use super::*;
     #[test]
+    fn migration_updates_only_generated_desktop_links_and_tracks_color_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("desktop");
+        let data = temp.path().join("manager");
+        let assets = data.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let mut profile: Profile = serde_json::from_value(serde_json::json!({
+            "id":uuid::Uuid::new_v4().to_string(),"createdAt":"","app":"chatgpt",
+            "name":"Test","note":"","color":"#123456","source":"managed","root":"",
+            "proxy":{"mode":"direct","url":""}
+        }))
+        .unwrap();
+        let legacy = assets.join("chatgpt-shortcut.ico");
+        std::fs::write(&legacy, b"legacy shortcut cache").unwrap();
+        let custom = temp.path().join("custom.ico");
+        std::fs::copy(&legacy, &custom).unwrap();
+        let ours = folder.join("ours.lnk");
+        create(&ours, &exe, &profile.id, "Test", &legacy, false).unwrap();
+        let mut preserved = Vec::new();
+        let nested = folder.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        for (path, target, id, icon) in [
+            (
+                folder.join("custom.lnk"),
+                exe.clone(),
+                profile.id.clone(),
+                custom,
+            ),
+            (
+                folder.join("other.lnk"),
+                exe.clone(),
+                uuid::Uuid::new_v4().to_string(),
+                legacy.clone(),
+            ),
+            (
+                folder.join("unrelated.lnk"),
+                temp.path().join("other.exe"),
+                profile.id.clone(),
+                legacy.clone(),
+            ),
+            (
+                nested.join("nested.lnk"),
+                exe.clone(),
+                profile.id.clone(),
+                legacy.clone(),
+            ),
+        ] {
+            create(&path, &target, &id, "Test", &icon, false).unwrap();
+            preserved.push((path.clone(), std::fs::read(path).unwrap()));
+        }
+        std::fs::write(folder.join("broken.lnk"), b"broken").unwrap();
+        let original = std::fs::read(&ours).unwrap();
+        let update =
+            |p: &Profile| refresh_icons_in(&folder, &data, &exe, std::slice::from_ref(p)).unwrap();
+        update(&profile);
+        let migrated = std::fs::read(&ours).unwrap();
+        assert_ne!(migrated, original);
+        update(&profile);
+        assert_eq!(std::fs::read(&ours).unwrap(), migrated);
+        profile.color = "#654321".into();
+        update(&profile);
+        assert_ne!(std::fs::read(&ours).unwrap(), migrated);
+        for (path, bytes) in preserved {
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn migrations_recognize_retired_claude_images_and_preserve_custom_icons() {
+        let temp = tempfile::tempdir().unwrap();
+        let desktop = temp.path().join("desktop");
+        std::fs::create_dir(&desktop).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let data = temp.path().join("data");
+        let profile: Profile = serde_json::from_value(serde_json::json!({
+            "id":"default-claude","createdAt":"","app":"claude","name":"Claude","note":"",
+            "color":"#123456","source":"default","root":"","proxy":{"mode":"direct","url":""}
+        }))
+        .unwrap();
+        let store =
+            std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join("WindowsApps");
+        let squirrel = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+            .join("AnthropicClaude");
+        let old_package = "Claude_0.0.1.0_x64__pzs8sxrjxfjjc/app/Claude.exe";
+        let cases = [
+            (store.join(old_package), true),
+            (squirrel.join("app-0.0.1/Claude.exe"), true),
+            (
+                store.join("Other_0.0.1.0_x64__pzs8sxrjxfjjc/app/Claude.exe"),
+                false,
+            ),
+            (
+                store.join("Claude_0.0.1.0_x64__2p2nqsd0c76g0/app/Claude.exe"),
+                false,
+            ),
+            (temp.path().join(old_package), false),
+            (squirrel.join("app-0.0.1/Claude.ico"), false),
+            (squirrel.join("app-development/Claude.exe"), false),
+            (temp.path().join("app-0.0.1/Claude.exe"), false),
+        ];
+        for (i, (old, expected)) in cases.into_iter().enumerate() {
+            let path = desktop.join(format!("{i}.lnk"));
+            create(&path, &exe, &profile.id, "Claude", &old, false).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            refresh_icons_in(&desktop, &data, &exe, std::slice::from_ref(&profile)).unwrap();
+            assert_eq!(
+                std::fs::read(&path).unwrap() != before,
+                expected,
+                "{}",
+                old.display()
+            );
+        }
+    }
+
+    #[test]
     fn shortcut_roundtrip_and_collision() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("Profile B.lnk");
         let exe = std::env::current_exe().unwrap();
         let id = "60718c07-770d-4a1b-8b4e-f9a5c83154b7";
-        let chatgpt = super::super::icon::ensure_shortcut(temp.path()).unwrap();
+        let chatgpt = temp.path().join("chatgpt-shortcut.ico");
+        std::fs::write(&chatgpt, include_bytes!("../../../assets/lobe/chatgpt.ico")).unwrap();
         let replacement = temp.path().join("replacement.ico");
         std::fs::copy(&chatgpt, &replacement).unwrap();
         assert_eq!(chatgpt.file_name().unwrap(), "chatgpt-shortcut.ico");

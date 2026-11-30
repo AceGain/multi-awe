@@ -49,6 +49,12 @@ pub fn run() {
         ])
         .setup(|app| {
             let engine = Engine::new(app.path().app_data_dir()?, std::env::current_exe()?)?;
+            let shortcut_engine = engine.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) = shortcut_engine.refresh_desktop_shortcut_icons() {
+                    log::warn!("Could not refresh MultiAWE shortcut icons: {error}");
+                }
+            });
             let close_to_tray = engine
                 .storage
                 .read()

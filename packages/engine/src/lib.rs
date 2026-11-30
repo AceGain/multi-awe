@@ -129,6 +129,16 @@ pub struct Engine {
     appearance: appearance::Supervisor,
 }
 impl Engine {
+    pub fn refresh_desktop_shortcut_icons(&self) -> Result<()> {
+        let _lock = self.storage.lock()?;
+        let config = self.storage.read()?;
+        platform::windows::shortcut::refresh_icons(
+            &self.storage.data,
+            &self.executable,
+            &config.profiles,
+        )
+    }
+
     pub fn new(data: PathBuf, executable: PathBuf) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             storage: Storage::new(data)?,
@@ -391,13 +401,7 @@ impl Engine {
             Request::ApplyAppearance { id } => profiles::appearance(self, &config, id),
             Request::Shortcut { id, name, replace } => {
                 let profile = profiles::get(&config, id)?;
-                let icon = if profile.app != CHATGPT {
-                    platform::windows::installation::for_app(&profile.app)
-                        .map(|app| PathBuf::from(app.path))
-                        .unwrap_or_else(|| self.executable.clone())
-                } else {
-                    platform::windows::icon::ensure_shortcut(&self.storage.data)?
-                };
+                let icon = platform::windows::icon::ensure(&self.storage.data, profile)?;
                 let target = platform::windows::shortcut::desktop()?.join(format!("{name}.lnk"));
                 platform::windows::shortcut::create(
                     &target,

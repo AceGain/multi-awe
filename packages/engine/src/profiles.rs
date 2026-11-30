@@ -113,11 +113,7 @@ pub fn save(
         } else {
             storage::check_app_root(&resolved, &profile.app, true)?;
         }
-        if profile.app == CHATGPT
-            && let Some(installation) = installation::detect()
-        {
-            icon::ensure(&engine.storage.data, &profile, &installation)?;
-        }
+        icon::ensure(&engine.storage.data, &profile)?;
     }
     if let Some(index) = config.profiles.iter().position(|p| p.id == profile.id) {
         config.profiles[index] = profile.clone();
@@ -125,6 +121,20 @@ pub fn save(
         config.profiles.push(profile.clone());
     }
     engine.storage.save(config)?;
+    if existing.is_some_and(|old| old.color != profile.color)
+        && let Err(error) = crate::platform::windows::shortcut::refresh_icons(
+            &engine.storage.data,
+            &engine.executable,
+            std::slice::from_ref(&profile),
+        )
+    {
+        let _ = crate::logging::write(
+            &engine.storage.data,
+            Some(&profile.id),
+            "shortcutIcon",
+            &error.message,
+        );
+    }
     Ok(json!({"config":config,"profile":profile}))
 }
 fn state(engine: &Engine, config: &Config, id: &str) -> Result<(Snapshot, ProfileRuntime)> {
@@ -287,10 +297,8 @@ pub(crate) fn start_stopped(engine: &Engine, config: &Config, profile: &Profile)
     let installation = installation::for_app(&profile.app)
         .ok_or_else(|| Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。"))?;
     let proxy = if profile.source != "default" {
-        if profile.app == CHATGPT {
-            icon::ensure(&engine.storage.data, profile, &installation)
-                .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
-        }
+        icon::ensure(&engine.storage.data, profile)
+            .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
         crate::proxy::resolve_for_app(&profile.proxy, &profile.app)?
     } else {
         None

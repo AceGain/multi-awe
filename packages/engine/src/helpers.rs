@@ -247,9 +247,7 @@ fn watch(args: &[String]) -> Result<()> {
         let result: Result<()> = (|| {
             let config = store.read()?;
             let profile = profiles::get(&config, &id)?;
-            let install = installation::for_app(&profile.app)
-                .ok_or_else(|| Error::new("桌面应用安装不可用。"))?;
-            let icon = icon::ensure(&store.data, profile, &install)?;
+            let icon = icon::ensure(&store.data, profile)?;
             appearance.apply(pid, profile, &icon, &std::env::current_exe()?)
         })();
         let error = result.err().map(|e: Error| e.message);

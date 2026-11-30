@@ -8,6 +8,8 @@ Windows ChatGPT、Antigravity 和 Claude Desktop 多实例管理器。客户端�
 
 实例资料目录的重复、嵌套、链接及系统默认资料冲突防护见 [资料目录检查记录](docs/profile-directory-guard.md)。
 
+实例列表、侧栏和 MultiAWE 创建的 Windows 快捷方式使用 [Lobe Icons](https://icons.lobehub.com/) 的 ChatGPT、Antigravity 和 Claude 品牌图形。独立实例的任务栏和托盘图标沿用实例颜色。升级图标库后，运行 `pnpm icons:generate` 可用同一套 SVG 重新生成多尺寸 ICO，运行 `pnpm icons:generate --check` 可核对已提交的图标。
+
 桌面界面采用可折叠侧栏、紧凑工具栏与底部状态栏。实例页以响应式卡片展示，可拖动卡片把手调整顺序，也可聚焦把手后按方向键移动。顺序保存到本机配置并同步到侧栏。见 [桌面布局说明](docs/sidebar-layout.md)。
 
 左侧「助手」使用本机 Mastra Server。选择实例、输入参数和确认操作都在对话中完成。首次使用时，在 Windows 桌面应用打开「设置 → AI 供应商」配置模型，也可从助手页工具栏进入。见 [助手实施方案与运行方式](docs/assistant-v1.md)。

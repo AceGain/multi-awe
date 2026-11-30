@@ -5,7 +5,7 @@ use multi_awe_engine::{
     models::Profile,
     platform::windows::{
         ffi::{CreateMutexW, OpenMutexW, OwnedHandle, wide},
-        icon, installation, launcher,
+        icon, launcher,
         tray::ChatGptTray,
     },
     profiles, runtime,
@@ -350,8 +350,7 @@ fn restore_native_chatgpt(app: &AppHandle) {
 }
 
 fn instance_icon(data: &Path, profile: &Profile) -> Option<Image<'static>> {
-    let installation = installation::for_app(&profile.app)?;
-    let path = icon::ensure(data, profile, &installation).ok()?;
+    let path = icon::ensure(data, profile).ok()?;
     let ico = ico::IconDir::read(BufReader::new(File::open(path).ok()?)).ok()?;
     let entry = ico
         .entries()
