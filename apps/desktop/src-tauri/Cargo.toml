@@ -1,7 +1,7 @@
 [package]
 name = "multi-awe"
 default-run = "multi-awe"
-version = "1.7.0"
+version = "1.7.1"
 description = "MultiAWE desktop application"
 edition = "2024"
 rust-version = "1.90"
