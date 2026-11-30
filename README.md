@@ -8,7 +8,7 @@ Windows ChatGPT、Antigravity 和 Claude Desktop 多实例管理器。客户端�
 
 实例资料目录的重复、嵌套、链接及系统默认资料冲突防护见 [资料目录检查记录](docs/profile-directory-guard.md)。
 
-源实例在管理界面使用 [Lobe Icons](https://icons.lobehub.com/) 的品牌图形，在 Windows 的桌面快捷方式、任务栏、托盘和开始菜单中使用原应用自带的图标。托盘入口由原应用控制。MultiAWE 启动时会更新能识别的源实例桌面快捷方式和旧的任务栏固定项。升级时若源应用正在运行，完全退出后重新打开一次可恢复它自己的任务栏分组和托盘入口。
+源实例在管理界面使用 [Lobe Icons](https://icons.lobehub.com/) 的品牌图形，在 Windows 的桌面快捷方式、任务栏、托盘和开始菜单中使用原应用自带的图标。托盘入口由原应用控制。MultiAWE 启动时会更新能识别的源实例桌面快捷方式和旧的任务栏固定项。升级时若源应用正在运行，完全退出后重新打开一次可恢复它自己的任务栏分组和托盘入口。若任务栏仍显示旧按钮，重新启动 Windows 资源管理器可刷新显示。
 
 独立实例在管理界面、实例桌面快捷方式、任务栏和托盘中使用按实例配置着色的 Lobe Icons 图形。升级图标库后，运行 `pnpm icons:generate` 可用同一套 SVG 重新生成多尺寸 ICO，运行 `pnpm icons:generate --check` 可核对已提交的图标。
 
