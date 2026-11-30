@@ -113,6 +113,10 @@ pub fn save(
         } else {
             storage::check_app_root(&resolved, &profile.app, true)?;
         }
+    }
+    if existing.is_none() {
+        icon::for_shell(&engine.storage.data, &profile)?;
+    } else if profile.source != "default" {
         icon::ensure(&engine.storage.data, &profile)?;
     }
     if let Some(index) = config.profiles.iter().position(|p| p.id == profile.id) {
@@ -297,7 +301,7 @@ pub(crate) fn start_stopped(engine: &Engine, config: &Config, profile: &Profile)
     let installation = installation::for_app(&profile.app)
         .ok_or_else(|| Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。"))?;
     let proxy = if profile.source != "default" {
-        icon::ensure(&engine.storage.data, profile)
+        icon::for_shell(&engine.storage.data, profile)
             .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
         crate::proxy::resolve_for_app(&profile.proxy, &profile.app)?
     } else {

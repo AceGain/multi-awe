@@ -83,7 +83,7 @@ const FORMAT: Guid = Guid::new(
     0x4B39,
     [0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3],
 );
-const STORE: Guid = Guid::new(
+pub(super) const STORE: Guid = Guid::new(
     0x886D8EEB,
     0x8CF2,
     0x4446,
@@ -232,7 +232,7 @@ unsafe fn property_store(window: Handle) -> Result<Com> {
         Ok(Com(p as _))
     }
 }
-unsafe fn get(store: &Com, id: u32) -> Result<String> {
+pub(super) unsafe fn get(store: &Com, id: u32) -> Result<String> {
     unsafe {
         let call: unsafe extern "system" fn(*mut *mut usize, *const Key, *mut Variant) -> i32 =
             store.method(5);
@@ -253,7 +253,7 @@ unsafe fn get(store: &Com, id: u32) -> Result<String> {
 }
 /// # Safety
 /// `store` must be an IPropertyStore in the current COM apartment.
-unsafe fn set_app_id(store: &Com, id: u32, text: &str) -> Result<()> {
+pub(super) unsafe fn set_app_id(store: &Com, id: u32, text: &str) -> Result<()> {
     unsafe { set_property(store, id, Some(text)) }
 }
 unsafe fn set_property(store: &Com, id: u32, text: Option<&str>) -> Result<()> {
@@ -274,7 +274,7 @@ unsafe fn set_property(store: &Com, id: u32, text: Option<&str>) -> Result<()> {
 }
 /// # Safety
 /// `store` must be an IPropertyStore in the current COM apartment.
-unsafe fn commit(store: &Com) -> Result<()> {
+pub(super) unsafe fn commit(store: &Com) -> Result<()> {
     unsafe {
         let f: unsafe extern "system" fn(*mut *mut usize) -> i32 = store.method(7);
         hr(f(store.0))
@@ -292,6 +292,7 @@ pub fn app_id(pid: u32) -> Result<String> {
 pub struct Appearance {
     icons: IconCache,
     names: HashMap<usize, String>,
+    last_icon: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -350,8 +351,10 @@ impl Appearance {
         let _com = Apartment::new()?;
         let profile_id = &profile.id;
         let name = &profile.name;
-        let id = format!("{}.{profile_id}", crate::identity::TASKBAR_ID_PREFIX);
-        let resource = format!("{},0", icon.display());
+        let id = crate::identity::taskbar_id(profile);
+        let resource = super::icon::shell_resource(icon, &id);
+        // A pinned group's resource path stays fixed when the palette changes.
+        let icon_changed = self.last_icon.as_deref() != Some(icon);
         let relaunch = format!("\"{}\" --profile {profile_id}", exe.display());
         for (window, p, current) in windows() {
             if p != pid {
@@ -385,7 +388,8 @@ impl Appearance {
                 {
                     self.names.insert(window, name.clone());
                 }
-                let changed = current_id != id
+                let changed = icon_changed
+                    || current_id != id
                     || get(&store, 3)? != resource
                     || current_name != *name
                     || get(&store, 2)? != relaunch;
@@ -403,6 +407,9 @@ impl Appearance {
                 SendMessageTimeoutW(hwnd, 0x80, 0, small as isize, 2, 500, &mut result);
                 SendMessageTimeoutW(hwnd, 0x80, 1, large as isize, 2, 500, &mut result);
             }
+        }
+        if icon_changed {
+            self.last_icon = Some(icon.to_owned());
         }
         Ok(())
     }

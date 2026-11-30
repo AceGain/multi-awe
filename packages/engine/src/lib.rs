@@ -479,12 +479,12 @@ impl Engine {
             Request::ApplyAppearance { id } => profiles::appearance(self, &config, id),
             Request::Shortcut { id, name, replace } => {
                 let profile = profiles::get(&config, id)?;
-                let icon = platform::windows::icon::ensure(&self.storage.data, profile)?;
+                let icon = platform::windows::icon::for_shell(&self.storage.data, profile)?;
                 let target = platform::windows::shortcut::desktop()?.join(format!("{name}.lnk"));
-                platform::windows::shortcut::create(
+                platform::windows::shortcut::create_for_profile(
                     &target,
                     &self.executable,
-                    id,
+                    profile,
                     name,
                     &icon,
                     *replace,

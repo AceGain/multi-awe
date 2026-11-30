@@ -61,6 +61,38 @@ pub fn ensure(data: &Path, profile: &Profile) -> Result<PathBuf> {
     Ok(path)
 }
 
+fn shell_path(assets: &Path, taskbar_id: &str) -> PathBuf {
+    let group = Sha256::digest(taskbar_id.as_bytes());
+    assets.join(format!("taskbar-{group:x}.ico"))
+}
+
+pub(super) fn shell_resource(cache: &Path, taskbar_id: &str) -> String {
+    let pinned = shell_path(cache.parent().unwrap_or(Path::new("")), taskbar_id);
+    let path = if pinned.is_file() {
+        pinned.as_path()
+    } else {
+        cache
+    };
+    format!("{},0", path.display())
+}
+
+// The caller holds the storage lock. A pinned copy of a shortcut keeps this
+// path even after its desktop original has been moved or deleted.
+pub(crate) fn for_shell(data: &Path, profile: &Profile) -> Result<PathBuf> {
+    let cache = ensure(data, profile)?;
+    let target = shell_path(&data.join("assets"), &crate::identity::taskbar_id(profile));
+    let image = fs::read(cache)?;
+    match fs::read(&target) {
+        Ok(current) if current == image => return Ok(target),
+        Ok(_) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    publish(&target, |temp| Ok(fs::write(temp, &image)?))?;
+    super::shortcut::notify_icon_update(&target);
+    Ok(target)
+}
+
 // Shortcuts copied off the desktop may still refer to this shared cache path.
 pub(super) fn refresh_legacy_icons(data: &Path) -> Result<()> {
     // SHA-256 of the original chatgpt.ico shipped for MultiAWE desktop links.

@@ -24,9 +24,7 @@ impl SourceGroup {
     fn new(image: &Path, package_id: Option<&str>) -> Option<Self> {
         let name = image.file_stem()?.to_str()?;
         // These are the three desktop images accepted by the runtime classifier.
-        let name = ["ChatGPT", "Claude", "Antigravity"]
-            .into_iter()
-            .find(|brand| name.eq_ignore_ascii_case(brand))?;
+        let name = crate::identity::source_brand(name)?;
         if !image.is_absolute() {
             return None;
         }
@@ -44,7 +42,7 @@ impl SourceGroup {
             format!(r#""{}""#, image.display())
         };
         Some(Self {
-            id: format!("MultiAWE.Source.{name}"),
+            id: crate::identity::source_taskbar_id(name),
             name: name.to_owned(),
             launch,
             keep_native_command: package_id.is_none(),
@@ -159,15 +157,19 @@ impl SourceWindow {
                 // A window might process WM_SETICON before its handler times out.
                 self.icons[slot] = Some((original, icon));
                 icon_message(hwnd, WM_SETICON, slot, icon)?;
+                self.refresh = true;
             }
         }
         let store = unsafe { property_store(hwnd)? };
         self.refresh |= self
             .command
             .set(&store, 2, &group.launch, group.keep_native_command)?;
-        self.refresh |= self
-            .resource
-            .set(&store, 3, &format!("{},0", path.display()), false)?;
+        self.refresh |= self.resource.set(
+            &store,
+            3,
+            &super::super::icon::shell_resource(path, &group.id),
+            false,
+        )?;
         self.refresh |= self.name.set(&store, 4, &group.name, true)?;
         // A pre-existing official pin keeps its old icon. Publishing a distinct
         // group after the relaunch fields gives the running source its own full
@@ -222,7 +224,7 @@ impl SourceIcons {
         manager: &Path,
     ) {
         let group = SourceGroup {
-            id: format!("{}.{}", crate::identity::TASKBAR_ID_PREFIX, profile.id),
+            id: crate::identity::taskbar_id(profile),
             launch: format!(r#""{}" --profile {}"#, manager.display(), profile.id),
             name: profile.name.clone(),
             keep_native_command: false,

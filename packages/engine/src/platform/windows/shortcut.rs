@@ -1,8 +1,9 @@
 use super::ffi::*;
 use crate::error::{Error, Result, require};
 use crate::models::{CHATGPT, CLAUDE, Profile};
+use std::collections::HashMap;
 use std::os::windows::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows_sys::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify};
 const SHELL_LINK: Guid = Guid::new(0x00021401, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 const LINK_W: Guid = Guid::new(0x000214f9, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
@@ -51,6 +52,30 @@ pub fn create(
     icon: &Path,
     replace: bool,
 ) -> Result<()> {
+    write_link(target, exe, id, name, icon, replace, None)
+}
+
+pub(crate) fn create_for_profile(
+    target: &Path,
+    exe: &Path,
+    profile: &Profile,
+    name: &str,
+    icon: &Path,
+    replace: bool,
+) -> Result<()> {
+    let group = crate::identity::taskbar_id(profile);
+    write_link(target, exe, &profile.id, name, icon, replace, Some(&group))
+}
+
+fn write_link(
+    target: &Path,
+    exe: &Path,
+    id: &str,
+    name: &str,
+    icon: &Path,
+    replace: bool,
+    taskbar_id: Option<&str>,
+) -> Result<()> {
     require(
         !name.trim().is_empty()
             && name.chars().count() <= 80
@@ -82,6 +107,11 @@ pub fn create(
         let set_icon: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
             link.method(17);
         hr(set_icon(link.0, wide(icon).as_ptr(), 0))?;
+        if let Some(id) = taskbar_id {
+            let store = link.query(&super::window::STORE)?;
+            super::window::set_app_id(&store, 5, id)?;
+            super::window::commit(&store)?;
+        }
         let file = link.query(&PERSIST_FILE)?;
         let save: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
             file.method(6);
@@ -104,19 +134,49 @@ pub(super) fn notify_update(path: &Path) {
     }
 }
 
+pub(super) fn notify_icon_update(path: &Path) {
+    use windows_sys::Win32::UI::Shell::{SHUpdateImageW, Shell_GetCachedImageIndexW};
+    let icon = wide(path);
+    unsafe {
+        let index = Shell_GetCachedImageIndexW(icon.as_ptr(), 0, 0);
+        if index >= 0 {
+            SHUpdateImageW(icon.as_ptr(), 0, 0, index);
+        }
+    }
+    notify_update(path);
+}
+
 pub(crate) fn refresh_icons(data: &Path, exe: &Path, profiles: &[Profile]) -> Result<()> {
     super::icon::refresh_legacy_icons(data)?;
     if profiles.is_empty() {
         return Ok(());
     }
-    refresh_icons_in(&desktop()?, data, exe, profiles)
+    refresh_icons_in(desktop(), data, exe, profiles)
 }
 
-fn refresh_icons_in(folder: &Path, data: &Path, exe: &Path, profiles: &[Profile]) -> Result<()> {
+fn refresh_icons_in(
+    folder: Result<PathBuf>,
+    data: &Path,
+    exe: &Path,
+    profiles: &[Profile],
+) -> Result<()> {
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     let _com = Apartment::new()?;
     let mut first_error = None;
-    for entry in std::fs::read_dir(folder)?.flatten() {
+    let mut icons = HashMap::new();
+    // Explorer keeps its own copy when a shortcut is pinned. Publish the new
+    // pixels even when the user has removed the original desktop shortcut.
+    for profile in profiles {
+        match super::icon::for_shell(data, profile) {
+            Ok(icon) => {
+                icons.insert(profile.id.as_str(), (profile, icon));
+            }
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    for entry in std::fs::read_dir(folder?)?.flatten() {
         let path = entry.path();
         if path
             .extension()
@@ -124,7 +184,7 @@ fn refresh_icons_in(folder: &Path, data: &Path, exe: &Path, profiles: &[Profile]
             && std::fs::symlink_metadata(&path).is_ok_and(|meta| {
                 meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
             })
-            && let Err(error) = update_owned_link(&path, data, exe, profiles)
+            && let Err(error) = update_owned_link(&path, data, exe, &icons)
         {
             first_error.get_or_insert(error);
         }
@@ -132,7 +192,12 @@ fn refresh_icons_in(folder: &Path, data: &Path, exe: &Path, profiles: &[Profile]
     first_error.map_or(Ok(()), Err)
 }
 
-fn update_owned_link(path: &Path, data: &Path, exe: &Path, profiles: &[Profile]) -> Result<()> {
+fn update_owned_link(
+    path: &Path,
+    data: &Path,
+    exe: &Path,
+    icons: &HashMap<&str, (&Profile, PathBuf)>,
+) -> Result<()> {
     unsafe {
         let link = Com::create(&SHELL_LINK, &LINK_W)?;
         let file = link.query(&PERSIST_FILE)?;
@@ -165,9 +230,7 @@ fn update_owned_link(path: &Path, data: &Path, exe: &Path, profiles: &[Profile])
             Ok(string(text.as_ptr()))
         };
         let args = get_text(10)?;
-        let Some(profile) = profiles
-            .iter()
-            .find(|p| args.strip_prefix("--profile ") == Some(p.id.as_str()))
+        let Some((profile, icon)) = args.strip_prefix("--profile ").and_then(|id| icons.get(id))
         else {
             return Ok(());
         };
@@ -179,20 +242,34 @@ fn update_owned_link(path: &Path, data: &Path, exe: &Path, profiles: &[Profile])
         let mut index = 0;
         hr(get_icon(link.0, buffer.as_mut_ptr(), length, &mut index))?;
         let old = string(buffer.as_ptr());
-        if index != 0 || !was_instance_icon(Path::new(&old), data, exe, profile) {
+        let same_icon = super::paths::same(&old, &icon.to_string_lossy());
+        if index != 0 || (!same_icon && !was_instance_icon(Path::new(&old), data, exe, profile)) {
             return Ok(());
         }
-        let icon = super::icon::ensure(data, profile)?;
-        if super::paths::same(&old, &icon.to_string_lossy()) {
+        let id = crate::identity::taskbar_id(profile);
+        let store = link.query(&super::window::STORE)?;
+        if same_icon && super::window::get(&store, 5)? == id {
+            notify_update(path);
             return Ok(());
         }
+        drop(store);
         let set_icon: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
             link.method(17);
-        hr(set_icon(link.0, wide(&icon).as_ptr(), 0))?;
         let save: unsafe extern "system" fn(*mut *mut usize, *const u16, i32) -> i32 =
             file.method(6);
         let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let saved = hr(save(file.0, wide(&temp).as_ptr(), 0));
+        let temp_wide = wide(&temp);
+        let saved = (|| {
+            // A link loaded with STGM_READ has a read-only property store.
+            // Commit both the icon and group to a writable copy before replacing the original.
+            hr(save(file.0, temp_wide.as_ptr(), 0))?;
+            hr(load(file.0, temp_wide.as_ptr(), 2))?;
+            hr(set_icon(link.0, wide(icon).as_ptr(), 0))?;
+            let store = link.query(&super::window::STORE)?;
+            super::window::set_app_id(&store, 5, &id)?;
+            super::window::commit(&store)?;
+            hr(save(file.0, temp_wide.as_ptr(), 1))
+        })();
         drop(file);
         drop(link);
         if let Err(error) = saved.and_then(|()| super::paths::replace(&temp, path, None)) {
@@ -393,6 +470,63 @@ pub fn choose_migration_file(save: bool) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_icon_and_group(path: &Path) -> (PathBuf, String) {
+        let _com = Apartment::new().unwrap();
+        unsafe {
+            let link = Com::create(&SHELL_LINK, &LINK_W).unwrap();
+            let file = link.query(&PERSIST_FILE).unwrap();
+            let load: unsafe extern "system" fn(*mut *mut usize, *const u16, u32) -> i32 =
+                file.method(5);
+            hr(load(file.0, wide(path).as_ptr(), 0)).unwrap();
+            let get_icon: unsafe extern "system" fn(
+                *mut *mut usize,
+                *mut u16,
+                i32,
+                *mut i32,
+            ) -> i32 = link.method(16);
+            let mut buffer = vec![0u16; 32768];
+            let mut index = -1;
+            hr(get_icon(
+                link.0,
+                buffer.as_mut_ptr(),
+                buffer.len() as i32,
+                &mut index,
+            ))
+            .unwrap();
+            assert_eq!(index, 0);
+            let store = link.query(&super::super::window::STORE).unwrap();
+            (
+                PathBuf::from(string(buffer.as_ptr())),
+                super::super::window::get(&store, 5).unwrap(),
+            )
+        }
+    }
+
+    #[test]
+    fn branded_desktop_links_match_each_source_window_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        for brand in ["ChatGPT", "Claude", "Antigravity"] {
+            let profile: Profile = serde_json::from_value(serde_json::json!({
+                "id": uuid::Uuid::new_v4().to_string(), "createdAt":"", "app":brand.to_ascii_lowercase(),
+                "name":brand, "note":"", "color":"#123456", "source":"default", "root":"",
+                "proxy":{"mode":"direct","url":""}
+            })).unwrap();
+            let icon = super::super::icon::for_shell(temp.path(), &profile).unwrap();
+            let link = temp.path().join(format!("{brand}.lnk"));
+            create_for_profile(&link, &exe, &profile, brand, &icon, false).unwrap();
+            assert_eq!(
+                read_icon_and_group(&link),
+                (icon.clone(), format!("MultiAWE.Source.{brand}"))
+            );
+            assert_eq!(
+                std::fs::read(icon).unwrap(),
+                std::fs::read(super::super::icon::ensure(temp.path(), &profile).unwrap()).unwrap()
+            );
+        }
+    }
+
     #[test]
     fn migration_updates_only_generated_desktop_links_and_tracks_color_changes() {
         let temp = tempfile::tempdir().unwrap();
@@ -448,16 +582,30 @@ mod tests {
         }
         std::fs::write(folder.join("broken.lnk"), b"broken").unwrap();
         let original = std::fs::read(&ours).unwrap();
-        let update =
-            |p: &Profile| refresh_icons_in(&folder, &data, &exe, std::slice::from_ref(p)).unwrap();
+        let update = |p: &Profile| {
+            refresh_icons_in(Ok(folder.clone()), &data, &exe, std::slice::from_ref(p)).unwrap()
+        };
         update(&profile);
         let migrated = std::fs::read(&ours).unwrap();
         assert_ne!(migrated, original);
         update(&profile);
         assert_eq!(std::fs::read(&ours).unwrap(), migrated);
+        let pinned = temp.path().join("pin.lnk");
+        std::fs::rename(&ours, &pinned).unwrap();
+        let (stable_icon, group) = read_icon_and_group(&pinned);
+        assert_eq!(group, format!("Local.MultiGPT.{}", profile.id));
+        let original_cache = super::super::icon::ensure(&data, &profile).unwrap();
+        let first_pixels = std::fs::read(&stable_icon).unwrap();
+        assert_eq!(first_pixels, std::fs::read(&original_cache).unwrap());
         profile.color = "#654321".into();
         update(&profile);
-        assert_ne!(std::fs::read(&ours).unwrap(), migrated);
+        assert_eq!(std::fs::read(&pinned).unwrap(), migrated);
+        assert_eq!(read_icon_and_group(&pinned), (stable_icon.clone(), group));
+        let changed = std::fs::read(&stable_icon).unwrap();
+        assert_ne!(changed, first_pixels);
+        assert_eq!(std::fs::read(original_cache).unwrap(), first_pixels);
+        let recolored = super::super::icon::ensure(&data, &profile).unwrap();
+        assert_eq!(changed, std::fs::read(recolored).unwrap());
         for (path, bytes) in preserved {
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
@@ -500,7 +648,13 @@ mod tests {
             let path = desktop.join(format!("{i}.lnk"));
             create(&path, &exe, &profile.id, "Claude", &old, false).unwrap();
             let before = std::fs::read(&path).unwrap();
-            refresh_icons_in(&desktop, &data, &exe, std::slice::from_ref(&profile)).unwrap();
+            refresh_icons_in(
+                Ok(desktop.clone()),
+                &data,
+                &exe,
+                std::slice::from_ref(&profile),
+            )
+            .unwrap();
             assert_eq!(
                 std::fs::read(&path).unwrap() != before,
                 expected,
