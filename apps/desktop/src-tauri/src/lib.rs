@@ -94,6 +94,7 @@ pub fn run() {
                 webview::configure(&window)?;
             }
             engine.start_monitor();
+            engine.start_session_maintenance();
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()

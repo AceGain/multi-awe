@@ -12,3 +12,6 @@ export type Installation = { version: string, path: string, family: string, };
 export type Candidate = { app: ProfileInput['app'], name: string, root: string, };
 export type LogEntry = { time: string, profileId: string | null, action: string, message: string, };
 export type Bootstrap = { config: Config, dataDir: string, installation: Installation | null, antigravityInstallation: Installation | null, claudeInstallation: Installation | null, candidates: Array<Candidate>, logs: Array<LogEntry>, };
+export type MaintenanceStatus = "idle" | "running" | "requested" | "verified" | "awakened" | "active" | "needsLogin" | "unsupported" | "error";
+export type SessionMaintenanceProfile = { id: string, status: MaintenanceStatus, lastAttemptAt: string | null, nextDueAt: string | null, message: string, };
+export type SessionMaintenance = { intervalDays: number, enabledIds: Array<string>, profiles: Array<SessionMaintenanceProfile>, };

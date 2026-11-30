@@ -274,6 +274,12 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         "实例启动中、停止中或存在残留进程，请先核实状态。",
     )?;
     let profile = get(config, id)?;
+    start_stopped(engine, config, profile)?;
+    Ok(json!({"message":"启动请求已提交。"}))
+}
+
+/// The caller holds the engine and storage locks and has checked the latest process state.
+pub(crate) fn start_stopped(engine: &Engine, config: &Config, profile: &Profile) -> Result<()> {
     if profile.source != "default" {
         let root = storage::validate_root(profile, config, &engine.storage.data, false)?;
         storage::check_app_root(&root, &profile.app, true)?;
@@ -297,7 +303,7 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         appearance_owned: profile.source != "default",
         ..Default::default()
     };
-    engine.storage.write_runtime(id, &record)?;
+    engine.storage.write_runtime(&profile.id, &record)?;
     let started = launcher::start(
         &installation,
         &engine.executable,
@@ -307,10 +313,10 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     if let Err(error) = started {
         record.phase = "error".into();
         record.error = Some(error.message.clone());
-        engine.storage.write_runtime(id, &record)?;
+        engine.storage.write_runtime(&profile.id, &record)?;
         return Err(error);
     }
-    Ok(json!({"message":"启动请求已提交。"}))
+    Ok(())
 }
 fn app_processes<'a>(snapshot: &'a Snapshot, id: &'a str) -> impl Iterator<Item = &'a ProcessInfo> {
     snapshot

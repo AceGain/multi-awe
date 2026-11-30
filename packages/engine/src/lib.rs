@@ -9,6 +9,7 @@ pub mod platform;
 pub mod profiles;
 pub mod proxy;
 pub mod runtime;
+mod session_maintenance;
 pub mod storage;
 mod upgrade;
 use error::{Error, Result};
@@ -33,6 +34,15 @@ pub enum Request {
     Bootstrap,
     #[serde(rename = "snapshot")]
     Snapshot,
+    #[serde(rename = "getSessionMaintenance")]
+    GetSessionMaintenance,
+    #[serde(rename = "setSessionMaintenance", rename_all = "camelCase")]
+    SetSessionMaintenance {
+        interval_days: u8,
+        enabled_ids: Vec<String>,
+    },
+    #[serde(rename = "runSessionMaintenance")]
+    RunSessionMaintenance { id: String },
     #[serde(rename = "retryIoSampling")]
     RetryIoSampling,
     #[serde(rename = "enableIoSampling")]
@@ -212,6 +222,8 @@ impl Engine {
             Request::Bootstrap
                 | Request::Logs
                 | Request::Snapshot
+                | Request::GetSessionMaintenance
+                | Request::RunSessionMaintenance { .. }
                 | Request::ChooseDirectory
                 | Request::ChooseMigrationFile { .. }
                 | Request::ReorderProfiles { .. }
@@ -260,6 +272,9 @@ impl Engine {
         if matches!(request, Request::Snapshot) {
             return Ok(json!(self.refresh()?));
         }
+        if let Request::RunSessionMaintenance { id } = request {
+            return Ok(json!(session_maintenance::run(self, id, false)?));
+        }
         let _gate = self
             .gate
             .lock()
@@ -270,7 +285,37 @@ impl Engine {
         } else {
             self.storage.read()?
         };
+        // Do not start a second credential owner or export a cache while the
+        // official client is refreshing it. Other instances remain available.
+        match request {
+            Request::Start { id }
+            | Request::Restart { id }
+            | Request::ExportInstance { id, .. }
+                if profiles::get(&config, id)?.app == CHATGPT =>
+            {
+                session_maintenance::require_available(&self.storage, id)?;
+            }
+            Request::RemoveProfile { id } => {
+                profiles::get(&config, id)?;
+                session_maintenance::require_available(&self.storage, id)?;
+            }
+            _ => {}
+        }
         let result = match request {
+            Request::GetSessionMaintenance => {
+                return Ok(json!(session_maintenance::load(&self.storage, &config)?));
+            }
+            Request::SetSessionMaintenance {
+                interval_days,
+                enabled_ids,
+            } => {
+                return Ok(json!(session_maintenance::configure(
+                    &self.storage,
+                    &config,
+                    *interval_days,
+                    enabled_ids
+                )?));
+            }
             Request::EnableIoSampling => {
                 self.io.enable(&self.executable)?;
                 Ok(json!(self.sample(&config)?))
