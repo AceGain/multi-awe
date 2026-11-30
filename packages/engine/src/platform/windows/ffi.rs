@@ -104,8 +104,14 @@ impl Drop for Com {
 pub struct Apartment(bool);
 impl Apartment {
     pub fn new() -> Result<Self> {
+        Self::with_model(2) // COINIT_APARTMENTTHREADED
+    }
+    pub fn multithreaded() -> Result<Self> {
+        Self::with_model(0) // COINIT_MULTITHREADED
+    }
+    fn with_model(model: u32) -> Result<Self> {
         unsafe {
-            let code = CoInitializeEx(std::ptr::null(), 2);
+            let code = CoInitializeEx(std::ptr::null(), model);
             if code as u32 == 0x80010106 {
                 return Ok(Self(false));
             }
