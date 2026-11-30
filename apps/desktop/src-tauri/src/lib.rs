@@ -64,15 +64,32 @@ pub fn run() {
                 &engine.storage.data,
                 &engine.executable,
             ));
-            companion.ensure_running(|| true);
+            companion.ensure_running(|| {
+                config
+                    .as_ref()
+                    .is_some_and(|c| c.profiles.iter().any(|profile| profile.source != "default"))
+            });
             let tray_companion = companion.clone();
+            let tray_engine = Arc::downgrade(&engine);
             engine.listen(Arc::new(move |snapshot| {
                 let _ = handle.emit("runtime-updated", &snapshot);
                 tray_companion.ensure_running(|| {
-                    snapshot
-                        .profiles
-                        .iter()
-                        .any(|state| state.main_pid.is_some() || state.state == "starting")
+                    tray_engine
+                        .upgrade()
+                        .and_then(|engine| engine.storage.read().ok())
+                        .is_some_and(|config| {
+                            config
+                                .profiles
+                                .iter()
+                                .filter(|p| p.source != "default")
+                                .any(|p| {
+                                    snapshot.profiles.iter().any(|state| {
+                                        state.id == p.id
+                                            && (state.main_pid.is_some()
+                                                || state.state == "starting")
+                                    })
+                                })
+                        })
                 });
             }));
             let handle = app.handle().clone();

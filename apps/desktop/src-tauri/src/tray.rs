@@ -15,7 +15,6 @@ use std::{
     fs::File,
     hash::{DefaultHasher, Hash, Hasher},
     io::BufReader,
-    os::windows::io::{FromRawHandle, OwnedHandle as WindowsHandle},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
@@ -165,28 +164,15 @@ pub(crate) struct Companion {
     data: PathBuf,
     executable: PathBuf,
     mutex: Vec<u16>,
-    _manager_presence: Option<WindowsHandle>,
     last_launch: Mutex<Option<Instant>>,
 }
 
 impl Companion {
     pub(crate) fn new(data: &Path, executable: &Path) -> Self {
-        let presence =
-            unsafe { CreateMutexW(std::ptr::null(), 0, tray_mutex(data, "Manager").as_ptr()) };
-        let manager_presence = if presence.is_null() {
-            log::warn!(
-                "Could not register the source tray owner: {}",
-                std::io::Error::last_os_error()
-            );
-            None
-        } else {
-            Some(unsafe { WindowsHandle::from_raw_handle(presence) })
-        };
         Self {
             data: data.to_owned(),
             executable: executable.to_owned(),
-            mutex: tray_mutex(data, "InstanceTrays"),
-            _manager_presence: manager_presence,
+            mutex: tray_mutex(data),
             last_launch: Mutex::default(),
         }
     }
@@ -215,11 +201,14 @@ impl Companion {
     }
 }
 
-fn tray_mutex(data: &Path, role: &str) -> Vec<u16> {
+fn tray_mutex(data: &Path) -> Vec<u16> {
     let mut hash = DefaultHasher::new();
     let data = data.canonicalize().unwrap_or_else(|_| data.to_owned());
     data.to_string_lossy().to_lowercase().hash(&mut hash);
-    wide(format!("Local\\MultiAWE.{role}.{:016x}", hash.finish()))
+    wide(format!(
+        "Local\\MultiAWE.InstanceTrays.{:016x}",
+        hash.finish()
+    ))
 }
 
 fn mutex_exists(name: &[u16]) -> bool {
@@ -231,7 +220,7 @@ pub(crate) fn run_companion(
     data: PathBuf,
     context: tauri::Context<tauri::Wry>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let name = tray_mutex(&data, "InstanceTrays");
+    let name = tray_mutex(&data);
     let lock = OwnedHandle(unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) });
     let error = unsafe { GetLastError() };
     if lock.0.is_null() {
@@ -275,20 +264,14 @@ fn watch_instances(
     messages: mpsc::Receiver<TrayUpdate>,
 ) {
     let mut last_instance = Instant::now();
-    let manager_mutex = tray_mutex(&storage.data, "Manager");
     let mut native = NativeTrays::default();
     let mut shell = None;
     let idle = loop {
         match runtime::tray_profiles_with_pids(storage) {
             Ok(tray_profiles) => {
-                // Independent profiles retain their tray companion after the manager exits.
-                // Source profiles release the native tray along with their taskbar icon.
-                let manager_running = mutex_exists(&manager_mutex);
-                let mut source_pids = tray_profiles.source_pids;
                 let profiles = tray_profiles
                     .profiles
                     .into_iter()
-                    .filter(|(profile, _)| manager_running || profile.source != "default")
                     .map(|(profile, pid)| (TrayDisplay::new(profile, tray_profiles.locale), pid))
                     .collect::<Vec<_>>();
                 if !profiles.is_empty() {
@@ -310,8 +293,7 @@ fn watch_instances(
                 let Ok(TrayUpdate::Published(replacements)) = messages.recv() else {
                     break false;
                 };
-                source_pids.retain(|pid| !replacements.contains_key(pid));
-                native.update(&replacements, &source_pids);
+                native.update(&replacements, &tray_profiles.source_pids);
                 // Give in-flight launches and restarts time to register their new main process.
                 if last_instance.elapsed() >= Duration::from_secs(45) {
                     break true;
@@ -358,10 +340,7 @@ impl TrayDisplay {
     }
 
     fn same_icon(&self, other: &Self) -> bool {
-        let source = self.profile.source == "default";
-        self.profile.app == other.profile.app
-            && source == (other.profile.source == "default")
-            && (source || self.profile.color == other.profile.color)
+        self.profile.app == other.profile.app && self.profile.color == other.profile.color
     }
 }
 
@@ -645,19 +624,7 @@ mod tests {
     use multi_awe_engine::models::{ANTIGRAVITY, CLAUDE};
 
     #[test]
-    fn manager_presence_is_scoped_to_the_data_directory_and_released_on_exit() {
-        let data = std::env::temp_dir().join(Uuid::new_v4().to_string());
-        let name = tray_mutex(&data, "Manager");
-        let companion = Companion::new(&data, Path::new("manager.exe"));
-        assert!(mutex_exists(&name));
-        assert!(!mutex_exists(&companion.mutex));
-        assert!(!mutex_exists(&tray_mutex(&data.join("other"), "Manager")));
-        drop(companion);
-        assert!(!mutex_exists(&name));
-    }
-
-    #[test]
-    fn tray_uses_the_same_pixels_as_the_profile_shortcut_for_every_source() {
+    fn only_independent_tray_icons_use_the_same_pixels_as_the_profile_shortcut() {
         let data = std::env::temp_dir().join(format!("multiawe-tray-{}", Uuid::new_v4()));
         for app in [CHATGPT, CLAUDE, ANTIGRAVITY] {
             let mut profile: Profile = serde_json::from_value(serde_json::json!({
@@ -665,19 +632,9 @@ mod tests {
                 "color":"#ab1234", "note":"", "createdAt":"", "proxy":{"mode":"system","url":""}
             }))
             .unwrap();
-            let source = TrayDisplay {
-                profile: profile.clone(),
-                chats: vec![],
-                locale: Locale::default(),
-            };
-            for kind in ["default", "managed", "imported"] {
+            assert!(instance_icon(&data, &profile).is_err());
+            for kind in ["managed", "imported"] {
                 profile.source = kind.into();
-                let display = TrayDisplay {
-                    profile: profile.clone(),
-                    chats: vec![],
-                    locale: Locale::default(),
-                };
-                assert_eq!(source.same_icon(&display), kind == "default");
                 let tray = instance_icon(&data, &profile).unwrap();
                 let shortcut = icon::ensure(&data, &profile).unwrap();
                 let ico =

@@ -684,7 +684,7 @@
   "profile.saveFailed": "Save did not finish. Try again.",
   "profile.saved": "Instance configuration saved.",
   "profile.source": "Instance source",
-  "profile.sourceHelp": "New instance creates separate data. Existing instance uses data from an independent instance. {importHelp} The source instance uses the original app’s data and proxy. It uses the brand icon, and other instances use their chosen colors. These colors appear in the app, on desktop shortcuts, in the taskbar, and in the system tray.",
+  "profile.sourceHelp": "A new instance creates separate data. An existing instance uses data from an independent instance. {importHelp} The source instance uses the original app’s data, proxy, and Windows icons. MultiAWE shows its brand mark. Independent instances use their chosen colors in MultiAWE, on desktop shortcuts, on the taskbar, and in the system tray.",
   "profile.unchangedRoot": "An existing instance’s data folder cannot be changed.",
   "proxy.address": "HTTP proxy address",
   "proxy.check": "Check proxy",

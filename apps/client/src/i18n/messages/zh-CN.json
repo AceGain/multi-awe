@@ -684,7 +684,7 @@
   "profile.saveFailed": "保存未完成，请重试。",
   "profile.saved": "实例配置已保存。",
   "profile.source": "实例来源",
-  "profile.sourceHelp": "新建实例会创建独立资料。历史实例使用已有的独立资料。{importHelp}源实例沿用原版应用的资料和代理。源实例使用品牌彩色图标，其他实例使用所选颜色。此配色用于应用内、桌面快捷方式、任务栏和系统托盘。",
+  "profile.sourceHelp": "新建实例会创建独立资料。历史实例使用已有的独立资料。{importHelp}源实例沿用原版应用的资料和代理，在 Windows 中使用原应用的图标，在 MultiAWE 内使用品牌图标。其他实例在应用内、桌面快捷方式、任务栏和托盘中使用所选颜色。",
   "profile.unchangedRoot": "已有实例的资料目录不可修改。",
   "proxy.address": "HTTP 代理地址",
   "proxy.check": "检查代理",

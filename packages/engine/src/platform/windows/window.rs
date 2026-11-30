@@ -13,8 +13,8 @@ use std::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GW_OWNER, GWL_EXSTYLE, SW_RESTORE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
-mod source;
-pub use source::SourceIcons;
+mod icons;
+pub(crate) use icons::WindowIcons;
 #[link(name = "user32")]
 unsafe extern "system" {
     fn EnumWindows(
@@ -413,7 +413,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn restores_minimized_windows_and_applies_source_icons_only_to_app_windows() {
+    fn restores_minimized_windows_and_applies_icons_only_to_independent_app_windows() {
         use std::{ptr::null_mut, sync::mpsc};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, PostQuitMessage,
@@ -525,7 +525,7 @@ mod tests {
             Restore::Shown | Restore::Focused
         ));
         assert_eq!(unsafe { IsIconic(main) }, 0);
-        source::test_source_window(main, tool as Handle);
+        icons::test_independent_window(main, tool as Handle);
         drop(close);
         owner.join().unwrap();
     }

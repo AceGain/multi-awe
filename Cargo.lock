@@ -2285,7 +2285,6 @@ dependencies = [
  "hmac",
  "ico",
  "pbkdf2",
- "png",
  "serde",
  "serde_json",
  "sha2",

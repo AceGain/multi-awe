@@ -5,7 +5,7 @@ use multi_awe_engine::{
 use std::{io::Cursor, path::Path};
 
 #[test]
-fn lobe_icons_are_available_offline_in_brand_and_profile_colors() {
+fn independent_lobe_icons_are_available_offline_in_profile_colors() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("assets");
     std::fs::create_dir(&dir).unwrap();
@@ -19,56 +19,15 @@ fn lobe_icons_are_available_offline_in_brand_and_profile_colors() {
     for app in [CHATGPT, ANTIGRAVITY, CLAUDE] {
         profile.app = app.into();
         profile.source = "default".into();
-        let brand = icon::ensure(temp.path(), &profile).unwrap();
-        let source = ico::IconDir::read(std::fs::File::open(&brand).unwrap()).unwrap();
-        assert_eq!(source.entries().len(), 16);
+        assert!(icon::ensure(temp.path(), &profile).is_err());
         let original = std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/lobe/{app}.ico")),
         )
         .unwrap();
         let before = ico::IconDir::read(Cursor::new(original)).unwrap();
-        assert_eq!(source.entries().len(), before.entries().len());
-        for (entry, mask) in source.entries().iter().zip(before.entries()) {
-            let image = entry.decode().unwrap();
-            let mut dominant = [false; 3];
-            for rgb in image.rgba_data().chunks_exact(4).filter(|p| p[3] >= 220) {
-                for channel in 0..3 {
-                    let others = rgb[(channel + 1) % 3].max(rgb[(channel + 2) % 3]);
-                    if rgb[channel].saturating_sub(others) > 18 {
-                        dominant[channel] = true;
-                    }
-                }
-            }
-            let expected = match app {
-                CHATGPT => [false; 3],             // monochrome
-                ANTIGRAVITY => [true, true, true], // gradient across the mark
-                CLAUDE => [true, false, false],    // terracotta
-                _ => unreachable!(),
-            };
-            assert_eq!(dominant, expected, "{app} at {}px", image.width());
-            if app == CHATGPT {
-                let mask = mask.decode().unwrap();
-                assert_eq!(
-                    (image.width(), image.height()),
-                    (mask.width(), mask.height())
-                );
-                // The unmodified Lobe glyph defines the entire alpha mask,
-                // including the antialiased edges, inner gaps and margins.
-                for (pixel, reference) in image
-                    .rgba_data()
-                    .chunks_exact(4)
-                    .zip(mask.rgba_data().chunks_exact(4))
-                {
-                    assert_eq!(pixel[3], reference[3], "source mask at {}px", image.width());
-                    if pixel[3] != 0 {
-                        assert_eq!(&pixel[..3], &[0, 0, 0], "source ink at {}px", image.width());
-                    }
-                }
-            }
-        }
+        assert_eq!(before.entries().len(), 16);
         profile.source = "managed".into();
         let colored = icon::ensure(temp.path(), &profile).unwrap();
-        assert_ne!(brand, colored);
 
         let after = ico::IconDir::read(std::fs::File::open(&colored).unwrap()).unwrap();
         assert_eq!(before.entries().len(), after.entries().len());
@@ -91,19 +50,6 @@ fn lobe_icons_are_available_offline_in_brand_and_profile_colors() {
     }
     assert_eq!(std::fs::read(legacy).unwrap(), b"legacy cache");
 }
-fn frame(bytes: &[u8], index: usize) -> (Vec<u8>, u32, u32) {
-    let entry = 6 + index * 16;
-    let size = u32::from_le_bytes(bytes[entry + 8..entry + 12].try_into().unwrap()) as usize;
-    let start = u32::from_le_bytes(bytes[entry + 12..entry + 16].try_into().unwrap()) as usize;
-    let mut decoder = png::Decoder::new(Cursor::new(&bytes[start..start + size]));
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder.read_info().unwrap();
-    let mut buffer = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut buffer).unwrap();
-    assert_eq!(info.color_type, png::ColorType::Rgba);
-    buffer.truncate(info.buffer_size());
-    (buffer, info.width, info.height)
-}
 #[test]
 fn all_official_icon_frames_keep_alpha_and_dimensions() {
     let Some(installation) = installation::detect() else {
@@ -113,26 +59,35 @@ fn all_official_icon_frames_keep_alpha_and_dimensions() {
     let source = std::path::Path::new(&installation.path)
         .parent()
         .unwrap()
-        .join("resources/chatgpt-app-light.ico");
+        .join("resources/icon-chatgpt.ico");
+    if !source.is_file() {
+        eprintln!("This installation does not ship a separate desktop ICO");
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let target = temp.path().join("colored.ico");
     icon::recolor(&source, &target, "#be185d").unwrap();
     let original = std::fs::read(source).unwrap();
     let colored = std::fs::read(target).unwrap();
-    let count = u16::from_le_bytes([original[4], original[5]]) as usize;
+    let before = ico::IconDir::read(Cursor::new(&original)).unwrap();
+    let after = ico::IconDir::read(Cursor::new(&colored)).unwrap();
+    assert!(!before.entries().is_empty());
+    assert_eq!(before.entries().len(), after.entries().len());
     assert_eq!(&original[..6], &colored[..6]);
-    for index in 0..count {
+    for (index, (a, b)) in before.entries().iter().zip(after.entries()).enumerate() {
         let entry = 6 + index * 16;
         assert_eq!(&original[entry..entry + 8], &colored[entry..entry + 8]);
-        let (a, aw, ah) = frame(&original, index);
-        let (b, bw, bh) = frame(&colored, index);
-        assert_eq!((aw, ah), (bw, bh));
-        for (a, b) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()) {
+        let (a, b) = (a.decode().unwrap(), b.decode().unwrap());
+        assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+        for (a, b) in a
+            .rgba_data()
+            .chunks_exact(4)
+            .zip(b.rgba_data().chunks_exact(4))
+        {
             assert_eq!(a[3], b[3]);
             if b[3] > 0 {
                 assert_eq!(&b[..3], &[190, 24, 93]);
             }
         }
     }
-    assert!(count >= 15);
 }
