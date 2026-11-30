@@ -1,6 +1,6 @@
 {
   "name": "multi-awe",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "private": true,
   "license": "MIT",
   "packageManager": "pnpm@12.16.1",
