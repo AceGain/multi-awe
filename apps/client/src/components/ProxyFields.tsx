@@ -7,9 +7,10 @@ import type { ProfileInput, ProxyConfig } from '@multi-awe/shared'
 import { native } from '@/services/native'
 import type { fieldError } from '@/lib/field-error'
 
-export default function ProxyFields({ value, onChange, status, id = 'proxy', disabled = false, app }: {
+export default function ProxyFields({ value, onChange, status, id = 'proxy', label = '网络代理', disabled = false, app }: {
   app?: ProfileInput['app']
   id?: string
+  label?: string
   disabled?: boolean
   value: ProxyConfig
   onChange: (value: ProxyConfig) => void
@@ -33,10 +34,10 @@ export default function ProxyFields({ value, onChange, status, id = 'proxy', dis
     }
   }
   return (
-    <Field label="网络代理" inputID={id} isGroupLabel
+    <Field label={label} inputID={id} isGroupLabel
       labelTooltip="启动时应用到桌面应用和本地后端。代理变更下次启动生效。">
       <div className="flex flex-col items-start gap-2">
-        <SegmentedControl id={id} isDisabled={disabled} label="网络代理" value={value.mode}
+        <SegmentedControl id={id} isDisabled={disabled} label={label} value={value.mode}
           onChange={mode => update({ ...value, mode: mode as ProxyConfig['mode'] })}>
           <SegmentedControlItem value="system" label="跟随系统" />
           <SegmentedControlItem value="manual" label="手动指定" />

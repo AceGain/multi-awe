@@ -2,15 +2,15 @@ import { useState } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { useForm } from '@tanstack/react-form'
 import { invoke } from '@tauri-apps/api/core'
-import { FolderOpen, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { appLabels, ProfileAppSchema, SettingsSchema, type Settings } from '@multi-awe/shared'
 import { Button } from '@astryxdesign/core/Button'
 import { Field } from '@astryxdesign/core/Field'
-import { TextInput } from '@astryxdesign/core/TextInput'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { fieldError } from '@/lib/field-error'
 import { useManagerStore } from '@/stores/manager'
 import { chooseDirectory } from '@/services/native'
+import DirectoryField from './DirectoryField'
 import ProxyFields from './ProxyFields'
 import SettingsRow from './SettingsRow'
 
@@ -36,22 +36,6 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
 
   return (
     <form className="grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); void form.handleSubmit() }}>
-      <SettingsRow title="资料与网络">
-        <div className="grid gap-4">
-          <form.Field name="defaultRoot">{field => (
-            <div className="flex items-end gap-2">
-              <TextInput id="default-root" width="100%" label="默认资料根目录" value={field.state.value}
-                description="新建实例使用默认目录和代理。助手的默认目录由资料根目录决定。"
-                status={fieldError(field.state.meta.errors)} onChange={field.handleChange} />
-              <Button isIconOnly label="选择默认资料目录" icon={<FolderOpen size={16} />} onClick={browse} />
-            </div>
-          )}</form.Field>
-          <form.Field name="defaultProxy">{field => (
-            <ProxyFields id="default-proxy" value={field.state.value} status={fieldError(field.state.meta.errors)}
-              onChange={field.handleChange} />
-          )}</form.Field>
-        </div>
-      </SettingsRow>
       <SettingsRow title="窗口行为">
         <form.Field name="closeBehavior">{field => (
           <Field label="关闭窗口时" isGroupLabel inputID="close-behavior"
@@ -62,6 +46,20 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
               <SegmentedControlItem value="exit" label="退出管理器" />
             </SegmentedControl>
           </Field>
+        )}</form.Field>
+      </SettingsRow>
+      <SettingsRow title="数据">
+        <form.Field name="defaultRoot">{field => (
+          <DirectoryField id="default-root" label="默认资料根目录" value={field.state.value}
+            description="此目录用于存放新建实例的资料，也决定助手的默认目录。"
+            status={fieldError(field.state.meta.errors)} onChange={field.handleChange}
+            browseLabel="选择默认资料目录" onBrowse={browse} />
+        )}</form.Field>
+      </SettingsRow>
+      <SettingsRow title="网络代理">
+        <form.Field name="defaultProxy">{field => (
+          <ProxyFields id="default-proxy" label="默认代理模式" value={field.state.value} status={fieldError(field.state.meta.errors)}
+            onChange={field.handleChange} />
         )}</form.Field>
       </SettingsRow>
       <SettingsRow title="本机环境">
