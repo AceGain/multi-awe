@@ -90,7 +90,7 @@ test('Antigravity uses its own configuration, navigation group, and detail actio
   assert.equal(save.profile.app, 'antigravity')
   assert.equal(save.profile.source, 'default')
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
-  await nav.getByText('Antigravity', { exact: true }).waitFor()
+  await nav.getByRole('button', { name: 'Antigravity', exact: true }).waitFor()
   await nav.getByRole('link', { name: 'Antigravity A' }).click()
   const detail = page.getByRole('region', { name: '实例详情' })
   await detail.getByText('由系统默认 Antigravity 管理').waitFor()
