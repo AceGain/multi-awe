@@ -127,7 +127,21 @@ impl ExplorerButtons {
             let mut bounds = Vec::new();
             for i in 0..matches.Length()? {
                 let button = matches.GetElement(i)?;
-                if button.CurrentProcessId().ok() == Some(shell as i32)
+                // XAML's virtual notification buttons have ProcessId=0 even
+                // though their parent HWND belongs to Explorer.
+                let owned = match button.CurrentProcessId() {
+                    Ok(0) => {
+                        button
+                            .CurrentClassName()
+                            .is_ok_and(|name| name == "SystemTray.NormalButton")
+                            && button
+                                .CurrentAutomationId()
+                                .is_ok_and(|id| id == "NotifyItemIcon")
+                    }
+                    Ok(pid) => pid == shell as i32,
+                    Err(_) => false,
+                };
+                if owned
                     && button.CurrentControlType().ok() == Some(UIA_ButtonControlTypeId)
                     && let Ok(rect) = button.CurrentBoundingRectangle()
                 {
