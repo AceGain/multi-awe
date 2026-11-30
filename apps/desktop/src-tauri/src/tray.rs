@@ -668,12 +668,14 @@ mod tests {
             let source = TrayDisplay {
                 profile: profile.clone(),
                 chats: vec![],
+                locale: Locale::default(),
             };
             for kind in ["default", "managed", "imported"] {
                 profile.source = kind.into();
                 let display = TrayDisplay {
                     profile: profile.clone(),
                     chats: vec![],
+                    locale: Locale::default(),
                 };
                 assert_eq!(source.same_icon(&display), kind == "default");
                 let tray = instance_icon(&data, &profile).unwrap();
