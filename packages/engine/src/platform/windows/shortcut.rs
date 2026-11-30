@@ -1,6 +1,6 @@
 use super::ffi::*;
 use crate::error::{Error, Result, require};
-use crate::models::{CHATGPT, CLAUDE, Profile};
+use crate::models::{CHATGPT, CLAUDE, Locale, Profile};
 use std::collections::HashMap;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -88,6 +88,7 @@ fn write_link(
         return Err(Error {
             code: "SHORTCUT_EXISTS".into(),
             message: "同名快捷方式已存在，请选择替换或修改名称。".into(),
+            message_key: Some("native.shortcutExists"),
             backup_available: false,
         });
     }
@@ -419,7 +420,7 @@ pub fn choose_directory() -> Result<Option<String>> {
 }
 
 /// Both IFileOpenDialog and IFileSaveDialog inherit IFileDialog's first 27 methods.
-pub fn choose_migration_file(save: bool) -> Result<Option<String>> {
+pub fn choose_migration_file(save: bool, locale: Locale) -> Result<Option<String>> {
     let _com = Apartment::new()?;
     unsafe {
         let (class, iid) = if save {
@@ -464,7 +465,11 @@ pub fn choose_migration_file(save: bool) -> Result<Option<String>> {
             name: *const u16,
             pattern: *const u16,
         }
-        let name = wide("MultiAWE 实例迁移包");
+        let name = wide(locale.text(
+            "MultiAWE 实例迁移包",
+            "MultiAWE 實例移轉套件",
+            "MultiAWE instance migration package",
+        ));
         let pattern = wide("*.mawemig");
         let filter = Filter {
             name: name.as_ptr(),
@@ -481,9 +486,17 @@ pub fn choose_migration_file(save: bool) -> Result<Option<String>> {
         set_text(
             17,
             if save {
-                "导出实例（请选择新文件名）"
+                locale.text(
+                    "导出实例（请选择新文件名）",
+                    "匯出實例（請選擇新檔名）",
+                    "Export instance (choose a new filename)",
+                )
             } else {
-                "选择实例迁移包"
+                locale.text(
+                    "选择实例迁移包",
+                    "選擇實例移轉套件",
+                    "Choose instance migration package",
+                )
             },
         )?;
         set_text(22, "mawemig")?;

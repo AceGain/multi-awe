@@ -2,7 +2,8 @@
 export type ProxyConfig = { mode: 'system' | 'manual' | 'direct', url: string, };
 export type ProfileInput = { app: 'chatgpt' | 'antigravity' | 'claude', name: string, note: string, color: string, source: 'default' | 'managed' | 'imported', root: string, proxy: ProxyConfig, };
 export type Profile = { id: string, createdAt: string, app: 'chatgpt' | 'antigravity' | 'claude', name: string, note: string, color: string, source: 'default' | 'managed' | 'imported', root: string, proxy: ProxyConfig, };
-export type Settings = { defaultRoot: string, defaultProxy: ProxyConfig, closeBehavior: 'tray' | 'exit', theme: 'auto' | 'light' | 'dark', };
+export type Locale = "zh-CN" | "zh-TW" | "en-US";
+export type Settings = { defaultRoot: string, defaultProxy: ProxyConfig, closeBehavior: 'tray' | 'exit', theme: 'auto' | 'light' | 'dark', locale: Locale, };
 export type Config = { version: number, revision: number, profiles: Array<Profile>, settings: Settings, };
 export type ProcessInfo = { pid: number, parentPid: number, createdAt: string, name: string, profileId: string | null, role: 'main' | 'codex' | 'child' | 'helper' | 'unassigned', memory: number | null, cpuSeconds: number | null, cpu: number | null, disk: number | null, network: number | null, visible: boolean, };
 export type ProfileRuntime = { id: string, state: 'stopped' | 'starting' | 'running' | 'stopping' | 'error' | 'unknown', mainPid: number | null, visible: boolean, startedAt: string | null, proxy: string | null, appliedProxy: ProxyConfig | null, appearanceOwned: boolean, appearanceError: string | null, error: string | null, };

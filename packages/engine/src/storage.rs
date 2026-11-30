@@ -48,12 +48,14 @@ impl Storage {
                     },
                     close_behavior: "tray".into(),
                     theme: "auto".into(),
+                    locale: Locale::default(),
                 },
             });
         }
         self.read_config(&path).map_err(|_| Error {
             code: "CONFIG_CORRUPT".into(),
             message: "配置无法读取，请从备份恢复。原文件将被保留。".into(),
+            message_key: Some("native.configCorrupt"),
             backup_available: self.data.join("config.backup.json").is_file(),
         })
     }
@@ -153,7 +155,8 @@ pub fn validate_settings(settings: &Settings) -> Result<()> {
     require(
         Path::new(&settings.default_root).is_absolute() && !settings.default_root.contains('"'),
         "请选择绝对路径作为默认资料位置。",
-    )?;
+    )
+    .map_err(|error| error.with_message_key("native.absoluteDefaultRoot"))?;
     require(
         ["tray", "exit"].contains(&settings.close_behavior.as_str())
             && ["auto", "light", "dark"].contains(&settings.theme.as_str()),

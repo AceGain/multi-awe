@@ -161,7 +161,8 @@ test('settings validate root and proxy, check the proxy, and save native default
   await page.waitForFunction(() => window.testRequests.some(request => request.action === 'saveSettings'))
   const value = await page.evaluate(() => window.testRequests.find(request => request.action === 'saveSettings').settings)
   assert.deepEqual(value, {
-    defaultRoot: 'C:/fixture/chosen', defaultProxy: { mode: 'manual', url: 'http://127.0.0.1:7890' }, closeBehavior: 'exit', theme: 'auto',
+    defaultRoot: 'C:/fixture/chosen', defaultProxy: { mode: 'manual', url: 'http://127.0.0.1:7890' },
+    closeBehavior: 'exit', theme: 'auto', locale: 'zh-CN',
   })
 })
 

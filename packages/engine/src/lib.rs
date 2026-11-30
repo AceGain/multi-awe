@@ -27,6 +27,10 @@ use std::{
 pub use storage::Storage;
 use ts_rs::TS;
 
+fn notice(message_key: &str, message: &str) -> Value {
+    json!({ "message": message, "messageKey": message_key })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "action")]
 pub enum Request {
@@ -350,8 +354,13 @@ impl Engine {
             return Ok(json!(platform::windows::shortcut::choose_directory()?));
         }
         if let Request::ChooseMigrationFile { save } = request {
+            let locale = self
+                .storage
+                .read()
+                .map(|c| c.settings.locale)
+                .unwrap_or_default();
             return Ok(json!(platform::windows::shortcut::choose_migration_file(
-                *save
+                *save, locale
             )?));
         }
         if let Request::CheckProxy { proxy, app } = request {

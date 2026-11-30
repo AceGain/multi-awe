@@ -168,14 +168,22 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     )?;
     let restored = window::restore(main.pid);
     match restored {
-        Ok(window::Restore::Focused) => return Ok(json!({"message":"已定位窗口。"})),
+        Ok(window::Restore::Focused) => {
+            return Ok(crate::notice("native.windowFocused", "已定位窗口。"));
+        }
         Ok(window::Restore::Shown) => {
-            return Ok(json!({"message":"已显示实例窗口，可从任务栏切换。"}));
+            return Ok(crate::notice(
+                "native.windowShown",
+                "已显示实例窗口，可从任务栏切换。",
+            ));
         }
         _ => (),
     }
     if dispatch_chatgpt_admin(engine, profile, main, "focus")? {
-        return Ok(json!({"message":"已请求恢复管理员权限运行的实例窗口。"}));
+        return Ok(crate::notice(
+            "native.adminWindowRequested",
+            "已请求恢复管理员权限运行的实例窗口。",
+        ));
     }
     restored?;
 
@@ -188,7 +196,10 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         profile,
         main,
     )?;
-    Ok(json!({"message":"已请求重新打开实例窗口。"}))
+    Ok(crate::notice(
+        "native.reopenRequested",
+        "已请求重新打开实例窗口。",
+    ))
 }
 
 fn reopen_window(
@@ -286,10 +297,11 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     require(
         ["stopped", "error"].contains(&runtime.state.as_str()),
         "实例启动中、停止中或存在残留进程，请先核实状态。",
-    )?;
+    )
+    .map_err(|error| error.with_message_key("native.instanceBusy"))?;
     let profile = get(config, id)?;
     start_stopped(engine, config, profile)?;
-    Ok(json!({"message":"启动请求已提交。"}))
+    Ok(crate::notice("native.startRequested", "启动请求已提交。"))
 }
 
 /// The caller holds the engine and storage locks and has checked the latest process state.
@@ -298,8 +310,10 @@ pub(crate) fn start_stopped(engine: &Engine, config: &Config, profile: &Profile)
         let root = storage::validate_root(profile, config, &engine.storage.data, false)?;
         storage::check_app_root(&root, &profile.app, true)?;
     }
-    let installation = installation::for_app(&profile.app)
-        .ok_or_else(|| Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。"))?;
+    let installation = installation::for_app(&profile.app).ok_or_else(|| {
+        Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。")
+            .with_message_key("native.desktopAppMissing")
+    })?;
     let proxy = if profile.source != "default" {
         icon::for_shell(&engine.storage.data, profile)
             .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
@@ -444,8 +458,9 @@ fn dispatch_chatgpt_admin(
 pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<Value> {
     let (snapshot, runtime) = state(engine, config, id)?;
     require(runtime.state != "starting", "实例正在启动，请稍后重试。")?;
+    let stopped = || crate::notice("native.instanceStopped", "实例已停止。");
     if app_processes(&snapshot, id).next().is_none() {
-        return Ok(json!({"message":"实例已停止。"}));
+        return Ok(stopped());
     }
     if dispatch_admin_lifecycle(
         engine,
@@ -454,7 +469,10 @@ pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<V
         &runtime,
         if force { "force-stop" } else { "stop" },
     )? {
-        return Ok(json!({"message":"已提交 ChatGPT 管理员停止请求。"}));
+        return Ok(crate::notice(
+            "native.adminStopRequested",
+            "已提交 ChatGPT 管理员停止请求。",
+        ));
     }
     let mut record = engine.storage.runtime(id);
     record.phase = "stopping".into();
@@ -467,7 +485,7 @@ pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<V
         let _ = engine.storage.write_runtime(id, &record);
         let _ = engine.sample(config);
     }
-    result.map(|()| json!({"message":"实例已停止。"}))
+    result.map(|()| stopped())
 }
 pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     let profile = get(config, id)?;
@@ -481,7 +499,10 @@ pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     }
     let (snapshot, runtime) = state(engine, config, id)?;
     if dispatch_admin_lifecycle(engine, profile, &snapshot, &runtime, "restart")? {
-        return Ok(json!({"message":"已提交 ChatGPT 管理员重启请求。"}));
+        return Ok(crate::notice(
+            "native.adminRestartRequested",
+            "已提交 ChatGPT 管理员重启请求。",
+        ));
     }
     require(
         app_processes(&snapshot, id).next().is_none() || request_close(&snapshot, id),
@@ -531,5 +552,8 @@ pub fn appearance(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
             &main.created_at,
         )?;
     }
-    Ok(json!({"message":"已重新提交窗口外观应用请求。"}))
+    Ok(crate::notice(
+        "native.appearanceRequested",
+        "已重新提交窗口外观应用请求。",
+    ))
 }
