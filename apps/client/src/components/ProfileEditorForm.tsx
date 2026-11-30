@@ -8,10 +8,13 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { FolderOpen } from 'lucide-react'
 import { appLabels, ProfileAppSchema, ProfileInputSchema, type ProfileInput, type Request } from '@multi-awe/shared'
+import * as v from 'valibot'
+import { usePreferencesStore } from '@/stores/preferences'
 import { is } from 'valibot'
 import { fieldError } from '@/lib/field-error'
 import ProxyFields from './ProxyFields'
 import { native } from '@/services/native'
+import { useTranslate } from '@/i18n'
 
 type EditorSource = ProfileInput['source'] | 'migration'
 type ImportRequest = Extract<Request, { action: 'importInstance' }>
@@ -29,6 +32,8 @@ export type ProfileEditorProps = {
 }
 
 export default function ProfileEditorForm({ defaults, editing, lockApp, suggestName, saving, defaultRoot, close, save, importProfile, browseRoot }: ProfileEditorProps) {
+  const t = useTranslate()
+  const { locale } = usePreferencesStore()
   const [app, setApp] = useState(defaults.app)
   const [source, setSource] = useState<EditorSource>(defaults.source)
   const [launchAfter, setLaunchAfter] = useState(!editing)
@@ -46,22 +51,22 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
 
   const form = useForm({
     defaultValues: defaults,
-    validators: { onSubmit: ProfileInputSchema },
+    validators: { onSubmit: v.config(ProfileInputSchema, { lang: locale }) },
     onSubmit: async ({ value }) => {
       if (submitting.current || saving) return
       setError('')
       if (importing) {
         if (!path.trim()) {
-          setError('请选择迁移包文件。')
+          setError(t('migration.selectPackage'))
           return
         }
         if (!importSelectionValid) {
-          setError('请至少选择一种导入类型。')
+          setError(t('migration.selectImportContents'))
           return
         }
         const length = [...password].length
         if (length < 6 || length > 1024) {
-          setError('迁移包密码须为 6 到 1024 个字符。')
+          setError(t('migration.passwordLength'))
           return
         }
       }
@@ -78,7 +83,7 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
           await save(value, launchAfter)
         }
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : (importing ? '导入未完成，请重试。' : '保存未完成，请重试。'))
+        setError(reason instanceof Error ? reason.message : (importing ? t('migration.importFailed') : t('profile.saveFailed')))
       } finally {
         if (importing) setPassword('')
         submitting.current = false
@@ -116,7 +121,7 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
       const root = await browseRoot()
       if (root) form.setFieldValue('root', root)
     } catch (reason) {
-      setError('无法选择资料目录：' + (reason instanceof Error ? reason.message : String(reason)))
+      setError(t('profile.chooseRootFailed', { error: reason instanceof Error ? reason.message : String(reason) }))
     }
   }
 
@@ -124,32 +129,32 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
     if (!submitting.current && !saving) close()
   }
 
-  const rootHelp = editing ? '已有实例的资料目录不可修改。'
-    : importing ? '迁移包会恢复到新目录。留空可在默认资料位置自动创建。'
-    : source === 'managed' ? '留空将自动建立独立目录；选择自定义目录时，该目录必须为空。'
-    : '直接使用所选资料目录，并保留已有登录资料。'
-  const rootPlaceholder = importing ? '留空使用默认位置，或输入尚不存在的新目录'
-    : source === 'managed' ? '默认：' + (defaultRoot || '自动建立独立目录') + '（自定义目录须为空）'
+  const rootHelp = editing ? t('profile.unchangedRoot')
+    : importing ? t('migration.importRootHelp')
+    : source === 'managed' ? t('profile.newRootHelp')
+    : t('profile.existingRootHelp')
+  const rootPlaceholder = importing ? t('profile.rootPlaceholder')
+    : source === 'managed' ? t('profile.defaultFolderPlaceholder', { folder: defaultRoot || t('profile.autoFolder') })
     : {
-      chatgpt: '选择包含 desktop-data 和 codex-home 的资料目录',
-      antigravity: '选择包含 desktop-data 和 home 的资料目录',
-      claude: '选择包含 desktop-data 和 claude-config 的资料目录',
+      chatgpt: t('profile.chatgptRoot'),
+      antigravity: t('profile.antigravityRoot'),
+      claude: t('profile.claudeRoot'),
     }[app]
-  const submitLabel = importing ? (busy ? '导入中…' : '导入并创建实例') : (busy ? '保存中…' : '保存实例')
+  const submitLabel = importing ? (busy ? t('migration.importing') : t('migration.importAndCreate')) : (busy ? t('common.saving') : t('profile.save'))
 
   return (
     <Dialog isOpen purpose={busy ? 'required' : 'info'} onOpenChange={open => { if (!open) requestClose() }}
       width={576} maxHeight="90dvh" padding={0}>
       <div className="flex max-h-[90dvh] flex-col overflow-hidden">
         <div className="shrink-0 border-b px-5 py-3">
-          <DialogHeader title={editing ? '编辑实例' : '新增实例'}
+          <DialogHeader title={editing ? t('profile.edit') : t('profile.add')}
             onOpenChange={busy ? undefined : requestClose} />
         </div>
         <form id="profile-form" className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-5 py-4"
           onSubmit={event => { event.preventDefault(); event.stopPropagation(); void form.handleSubmit() }}>
-          {lockApp ? <p className="text-sm">应用类型 · {appLabels[app]}</p> : (
-            <Field label="应用类型" isGroupLabel inputID="profile-app">
-              <SegmentedControl id="profile-app" label="应用类型" value={app} isDisabled={busy}
+          {lockApp ? <p className="text-sm">{t('instances.appType')} · {appLabels[app]}</p> : (
+            <Field label={t('instances.appType')} isGroupLabel inputID="profile-app">
+              <SegmentedControl id="profile-app" label={t('instances.appType')} value={app} isDisabled={busy}
                 onChange={next => {
                   if (is(ProfileAppSchema, next)) {
                     updateSelection(next, source === 'migration' && next !== 'chatgpt' ? 'managed' : source)
@@ -161,30 +166,30 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
             </Field>
           )}
           {!editing && (
-            <Field label="实例来源" isGroupLabel inputID="profile-source"
-              labelTooltip={`新建实例会创建独立资料。历史实例使用已有的独立资料。${app === 'chatgpt' ? '导入实例从迁移包恢复。' : ''}源实例沿用原版应用的资料和代理。源实例使用品牌彩色图标，其他实例使用所选颜色。此配色用于应用内、桌面快捷方式、任务栏和系统托盘。`}>
-              <SegmentedControl id="profile-source" label="实例来源" value={source} onChange={next => updateSelection(app, next as EditorSource)} isDisabled={busy}>
-                <SegmentedControlItem value="managed" label="新建实例" />
-                <SegmentedControlItem value="imported" label="历史实例" />
-                {app === 'chatgpt' && <SegmentedControlItem value="migration" label="导入实例" />}
-                <SegmentedControlItem value="default" label="源实例" />
+            <Field label={t('profile.source')} isGroupLabel inputID="profile-source"
+              labelTooltip={t('profile.sourceHelp', { importHelp: app === 'chatgpt' ? t('migration.importSourceHelp') : '' })}>
+              <SegmentedControl id="profile-source" label={t('profile.source')} value={source} onChange={next => updateSelection(app, next as EditorSource)} isDisabled={busy}>
+                <SegmentedControlItem value="managed" label={t('instances.create')} />
+                <SegmentedControlItem value="imported" label={t('profile.existing')} />
+                {app === 'chatgpt' && <SegmentedControlItem value="migration" label={t('migration.import')} />}
+                <SegmentedControlItem value="default" label={t('profile.original')} />
               </SegmentedControl>
             </Field>
           )}
           <form.Field name="name">{field => (
-            <TextInput id="profile-name" label="实例名称" value={field.state.value} {...{ maxLength: 40 }}
+            <TextInput id="profile-name" label={t('profile.name')} value={field.state.value} {...{ maxLength: 40 }}
               status={fieldError(field.state.meta.errors)} onBlur={field.handleBlur} onChange={field.handleChange} />
           )}</form.Field>
           <form.Field name="note">{field => (
-            <TextInput id="profile-note" label="账号备注" placeholder="例如 工作账号，可留空" {...{ maxLength: 200 }}
+            <TextInput id="profile-note" label={t('profile.accountNote')} placeholder={t('profile.notePlaceholder')} {...{ maxLength: 200 }}
               value={field.state.value} status={fieldError(field.state.meta.errors)} onChange={field.handleChange} />
           )}</form.Field>
           {source !== 'default' && (
             <form.Field name="color">{field => (
               <div className="flex items-end gap-2">
-                <TextInput id="profile-color" label="图标颜色" width="100%" value={field.state.value}
+                <TextInput id="profile-color" label={t('profile.iconColor')} width="100%" value={field.state.value}
                   status={fieldError(field.state.meta.errors)} onChange={field.handleChange} />
-                <input type="color" aria-label="选择图标颜色" className="size-8 shrink-0 cursor-pointer"
+                <input type="color" aria-label={t('profile.chooseIconColor')} className="size-8 shrink-0 cursor-pointer"
                   value={/^#[0-9a-f]{6}$/i.test(field.state.value) ? field.state.value : '#000000'}
                   onChange={event => field.handleChange(event.currentTarget.value)} />
               </div>
@@ -192,32 +197,32 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
           )}
           {importing && (
             <>
-              <Field label="导入内容" isGroupLabel inputID="migration-parts"
-                description="至少选择一项。选择实例资料时会按迁移包内容恢复其依赖的登录配置。"
-                status={importSelectionValid ? undefined : { type: 'error', message: '请至少选择一种导入类型。' }}>
-                <div id="migration-parts" role="group" aria-label="导入内容" className="flex flex-wrap gap-3">
-                  <CheckboxInput label="登录状态" value={importLogin} onChange={setImportLogin} isDisabled={busy} />
-                  <CheckboxInput label="实例资料" value={importInstance} onChange={setImportInstance} isDisabled={busy} />
+              <Field label={t('migration.importContents')} isGroupLabel inputID="migration-parts"
+                description={t('migration.importContentsHelp')}
+                status={importSelectionValid ? undefined : { type: 'error', message: t('migration.selectImportContents') }}>
+                <div id="migration-parts" role="group" aria-label={t('migration.importContents')} className="flex flex-wrap gap-3">
+                  <CheckboxInput label={t('migration.signInData')} value={importLogin} onChange={setImportLogin} isDisabled={busy} />
+                  <CheckboxInput label={t('migration.instanceData')} value={importInstance} onChange={setImportInstance} isDisabled={busy} />
                 </div>
               </Field>
               <div className="flex items-end gap-2">
-                <TextInput id="migration-path" label="资料包" placeholder="选择 .mawemig 文件" width="100%"
-                  description="支持 ChatGPT 独立实例的迁移包。" value={path} onChange={setPath}
+                <TextInput id="migration-path" label={t('migration.package')} placeholder={t('migration.filePlaceholder')} width="100%"
+                  description={t('migration.supportedPackage')} value={path} onChange={setPath}
                   status={!path.trim() && error ? { type: 'error' } : undefined} isDisabled={busy} />
-                <Button label="选择导入文件" isIconOnly icon={<FolderOpen size={16} />}
+                <Button label={t('migration.browseImport')} isIconOnly icon={<FolderOpen size={16} />}
                   isDisabled={busy} onClick={choosePackage} />
               </div>
-              <TextInput id="migration-password" label="导入密码" type="password" autoComplete="off"
-                value={password} onChange={setPassword} isDisabled={busy} description="迁移包密码须为 6 到 1024 个字符。" />
+              <TextInput id="migration-password" label={t('migration.importPassword')} type="password" autoComplete="off"
+                value={password} onChange={setPassword} isDisabled={busy} description={t('migration.passwordLength')} />
             </>
           )}
           {source !== 'default' && (
             <>
               <form.Field name="root">{field => (
                 <div className="flex items-end gap-2" title={editing ? field.state.value : rootPlaceholder}>
-                  <TextInput id="profile-root" label="资料目录" width="100%" value={field.state.value}
+                  <TextInput id="profile-root" label={t('profile.root')} width="100%" value={field.state.value}
                     placeholder={rootPlaceholder} labelTooltip={rootHelp} isDisabled={editing} onChange={field.handleChange} />
-                  <Button label="选择资料目录" isIconOnly icon={<FolderOpen size={16} />} isDisabled={editing}
+                  <Button label={t('profile.browseRoot')} isIconOnly icon={<FolderOpen size={16} />} isDisabled={editing}
                     onClick={chooseRoot} />
                 </div>
               )}</form.Field>
@@ -226,11 +231,11 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
               )}</form.Field>
             </>
           )}
-          {!editing && <CheckboxInput id="launch-after" label="保存后启动" value={launchAfter} onChange={setLaunchAfter} />}
+          {!editing && <CheckboxInput id="launch-after" label={t('profile.launchAfter')} value={launchAfter} onChange={setLaunchAfter} />}
         </form>
         {error && <p role="alert" className="max-h-24 shrink-0 overflow-y-auto px-5 pb-2 text-destructive">{error}</p>}
         <div className="flex shrink-0 justify-end gap-2 border-t px-5 py-3">
-          <Button label="取消" isDisabled={busy} onClick={requestClose} />
+          <Button label={t('common.cancel')} isDisabled={busy} onClick={requestClose} />
           <Button label={submitLabel} variant="primary" form="profile-form" type="submit" isDisabled={busy} />
         </div>
       </div>

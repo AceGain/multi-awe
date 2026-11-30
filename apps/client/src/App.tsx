@@ -13,6 +13,7 @@ import AppSidebar, { SearchCommands } from '@/components/AppSidebar'
 import AppNotifications from '@/components/AppNotifications'
 import { InstanceStatusBadge, instanceStatus } from '@/components/InstanceControls'
 import ProfileEditor from '@/components/ProfileEditor'
+import { useTranslate } from '@/i18n'
 
 const InstancesView = lazy(() => import('./views/InstancesView'))
 const InstanceDetailView = lazy(() => import('./views/InstanceDetailView'))
@@ -31,11 +32,12 @@ function SettingsRoute({ assistant = false }: { assistant?: boolean }) {
 function WorkspaceContent({ collapsed, setCollapsed, search, version, assistant }: {
   collapsed: boolean; setCollapsed: (value: boolean) => void; search: () => void; version: string; assistant: boolean
 }) {
+  const t = useTranslate()
   const manager = useManagerStore()
   const settings = useSettingsDialogStore()
   const match = useMatch('/instances/:id')
   const profile = match && manager.profiles.find(p => p.id === match.params.id)
-  const title = assistant ? '助手' : match ? profile?.name ?? '实例详情' : '实例'
+  const title = assistant ? t('assistant.title') : match ? profile?.name ?? t('instances.detail') : t('instances.title')
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const { isMobile, toggleMobileNav } = useAppShellMobile()
   const toggle = useCallback(() => {
@@ -55,19 +57,19 @@ function WorkspaceContent({ collapsed, setCollapsed, search, version, assistant 
   }, [toggle, search, settings])
 
   const showInstances = !desktop || !!manager.config
-  const loading = <p className="py-20 text-center text-muted-foreground" role="status">正在读取本机配置与安装信息…</p>
-  const unavailable = manager.loading ? loading : <Button label="重新读取配置" onClick={() => void manager.load()} />
+  const loading = <p className="py-20 text-center text-muted-foreground" role="status">{t('workspace.readingConfig')}</p>
+  const unavailable = manager.loading ? loading : <Button label={t('workspace.reloadConfig')} onClick={() => void manager.load()} />
   return <div className="@container/workspace flex h-svh min-h-0 min-w-0 flex-col overflow-hidden">
     <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2">
-      <IconButton label="展开或折叠侧栏" tooltip="展开或折叠侧栏（Ctrl+B）" size="sm" icon={<PanelLeft size={16} />} onClick={toggle} />
+      <IconButton label={t('workspace.toggleSidebar')} tooltip={t('workspace.toggleSidebarShortcut')} size="sm" icon={<PanelLeft size={16} />} onClick={toggle} />
       <span aria-hidden="true" className="h-4 border-l" />
       <h1 className="max-w-48 truncate text-sm font-medium" title={title}>{title}</h1>
-      {profile && <InstanceStatusBadge {...instanceStatus(manager, profile.id)} />}
+      {profile && <InstanceStatusBadge {...instanceStatus(manager, profile.id, t)} />}
       <div ref={setToolbar} id="page-actions" className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2" />
     </header>
     <div id="main-content" className={'min-h-0 flex-1 ' + (assistant ? 'flex overflow-hidden' : 'overflow-y-auto overscroll-contain [scrollbar-gutter:stable]')}>
       <div className={'flex flex-col ' + (assistant ? 'min-w-0 flex-1' : 'gap-3 p-3')}>
-        {toolbar && <Suspense fallback={<p role="status">正在加载…</p>}><Routes>
+        {toolbar && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><Routes>
           <Route path="/instances" element={showInstances ? <InstancesView /> : unavailable} />
           <Route path="/instances/:id" element={showInstances ? <InstanceDetailView /> : unavailable} />
           <Route path="/assistant" element={<AssistantView />} />
@@ -78,10 +80,13 @@ function WorkspaceContent({ collapsed, setCollapsed, search, version, assistant 
       </div>
     </div>
     <footer className="flex h-8 shrink-0 items-center justify-between gap-3 border-t px-4 text-xs text-muted-foreground">
-      {!assistant && <span className="truncate">{manager.loading ? '正在读取本机配置…' :
-        manager.profiles.length + ' 个实例 · ' + (manager.snapshot?.profiles.filter(p => p.state === 'running').length ?? 0) + ' 个运行中'}</span>}
+      {!assistant && <span className="truncate">{manager.loading ? t('workspace.readingLocalConfig') :
+        t('workspace.instanceSummary', {
+          total: manager.profiles.length,
+          running: manager.snapshot?.profiles.filter(p => p.state === 'running').length ?? 0,
+        })}</span>}
       {version ? <span className="ml-auto tabular-nums">v{version}</span> :
-        !desktop && <span className="ml-auto hidden truncate sm:block">在桌面应用中使用本机管理功能</span>}
+        !desktop && <span className="ml-auto hidden truncate sm:block">{t('workspace.desktopFeatures')}</span>}
     </footer>
   </div>
 }
@@ -105,7 +110,10 @@ export default function App() {
     document.cookie = 'sidebar_state=' + !value + '; path=/; max-age=604800; SameSite=Lax'
   }, [])
   const search = useCallback(() => { setDrawer(false); setCommand(open => !open) }, [])
-  const trayProfiles = manager.config && JSON.stringify(manager.config.profiles.map(p => [p.id, p.name]))
+  const trayProfiles = manager.config && JSON.stringify({
+    locale: manager.config.settings.locale,
+    profiles: manager.config.profiles.map(p => [p.id, p.name]),
+  })
   useEffect(() => {
     if (desktop && trayProfiles) void invoke('set_tray_profiles').catch(manager.report)
   }, [manager, trayProfiles])

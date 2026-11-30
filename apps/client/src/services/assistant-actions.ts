@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import {
-  appLabels, formatBytes, formatRate, formatUptime, parseConfig, parseProfileInput, parseSettings, ProfileAppSchema, ProxySchema, proxyLabels, stateLabels,
+  appLabels, formatBytes, formatRate, formatUptime, parseConfig, parseProfileInput, parseSettings, ProfileAppSchema, ProxySchema,
   type Config, type LogEntry, type Profile, type ProxyConfig, type Request, type Snapshot,
 } from '@multi-awe/shared'
 import {
@@ -8,10 +8,11 @@ import {
   type DesktopApprovalResponse, type DesktopOperation,
 } from '@multi-awe/shared/assistant'
 import * as v from 'valibot'
-import { desktop, native, NativeError } from '@/services/native'
+import { desktop, native, NativeError, nativeMessage, type NativeMessage } from '@/services/native'
 import { getManagerStore } from '@/stores/manager'
 import { getPreferencesStore } from '@/stores/preferences'
 import { suggestProfileName } from '@/lib/profile-name'
+import { translate as t, type MessageKey } from '@/i18n'
 
 export type AssistantValue = string | boolean | string[]
 type Values = Record<string, AssistantValue>
@@ -57,65 +58,49 @@ export type AssistantPlan = Form | Result
 type ExecuteDesktopAction = (parameters: DesktopOperation['parameters'], execute: () => Promise<AssistantPlan>) => Promise<AssistantPlan>
 
 type CodexChat = { id: string; title: string; project: string }
-type NativeMessage = { message: string; path?: string }
 
 const lifecycle = {
-  startInstance: { command: 'start', label: '启动' },
-  focusInstance: { command: 'focus', label: '定位' },
-  stopInstance: { command: 'stop', label: '停止' },
-  restartInstance: { command: 'restart', label: '重启' },
-  forceStopInstance: { command: 'forceStop', label: '强制结束' },
-  applyAppearance: { command: 'applyAppearance', label: '重新应用外观' },
+  startInstance: { command: 'start', label: 'instances.start' },
+  focusInstance: { command: 'focus', label: 'instances.focus' },
+  stopInstance: { command: 'stop', label: 'instances.stop' },
+  restartInstance: { command: 'restart', label: 'instances.restart' },
+  forceStopInstance: { command: 'forceStop', label: 'instances.forceStop' },
+  applyAppearance: { command: 'applyAppearance', label: 'instances.reapplyAppearance' },
 } as const
 const directQueries = new Set<AssistantAction>(['listInstances', 'inspectInstance', 'readLogs', 'refresh', 'getSettings', 'listCodexChats'])
 
-const proxyOptions = Object.entries(proxyLabels).map(([value, label]) => ({ value, label }))
 const appOptions = Object.entries(appLabels).map(([value, label]) => ({ value, label }))
-const sourceOptions = [
-  { value: 'managed', label: '新建独立实例' },
-  { value: 'default', label: '系统默认实例' },
-  { value: 'imported', label: '接入已有资料' },
-  { value: 'migration', label: '导入 ChatGPT 迁移包' },
-]
-const exportScopes = [
-  { value: 'login', label: '仅登录状态' },
-  { value: 'instance', label: '登录状态和资料' },
-]
-const importScopes = [
-  { value: 'package', label: '按迁移包内容' },
-  { value: 'login', label: '仅登录状态' },
-]
-const folders = [
-  { value: 'profile', label: '实例资料目录' },
-  { value: 'data', label: '管理器配置目录' },
-  { value: 'logs', label: '管理器日志目录' },
-]
-const themes = [
-  { value: 'auto', label: '跟随系统' },
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' },
-]
-const closeBehaviors = [
-  { value: 'tray', label: '隐藏到托盘' },
-  { value: 'exit', label: '退出管理器' },
-]
+const proxyOptions = { system: 'proxy.system', manual: 'proxy.manual', direct: 'proxy.direct' } as const
+const sourceOptions = {
+  managed: 'assistantTool.newIndependent', default: 'instances.defaultInstance',
+  imported: 'instances.attach', migration: 'assistantTool.importChatGpt',
+} as const
+const exportScopes = { login: 'migration.signInOnly', instance: 'assistantTool.exportFull' } as const
+const importScopes = { package: 'assistantTool.packageScope', login: 'migration.signInOnly' } as const
+const folders = { profile: 'assistantTool.instanceFolder', data: 'assistantTool.configFolder', logs: 'assistantTool.logFolder' } as const
+const themes = { auto: 'appearance.system', light: 'appearance.light', dark: 'appearance.dark' } as const
+const closeBehaviors = { tray: 'settings.hideToTray', exit: 'settings.quit' } as const
 
 function result(message: string, data?: unknown, details?: string, status: AssistantToolOutput['status'] = 'ok'): Result {
   return { kind: 'result', output: { status, message, data }, details }
 }
 
 function form(action: AssistantAction, title: string, formOptions: Partial<Omit<Form, 'kind' | 'action' | 'title'>> = {}): Form {
-  return { kind: 'form', action, title, submitLabel: '继续', fields: [], values: {}, ...formOptions }
+  return { kind: 'form', action, title, submitLabel: t('assistantTool.continue'), fields: [], values: {}, ...formOptions }
 }
 
 function options(name: string, label: string, choices: Option[], visibleWhen?: AssistantField['visibleWhen']): AssistantField {
   return { name, label, kind: 'options', options: choices, required: true, visibleWhen }
 }
 
+function translatedOptions(choices: Record<string, MessageKey>): Option[] {
+  return Object.entries(choices).map(([value, key]) => ({ value, label: t(key) }))
+}
+
 function instances(profiles: Profile[]): Option[] {
   return profiles.map(({ id, name, source }) => ({
     value: id,
-    label: source === 'default' ? `${name}（系统默认）` : name,
+    label: source === 'default' ? t('assistantTool.defaultName', { name }) : name,
   }))
 }
 
@@ -132,18 +117,18 @@ function matchingProfiles(profiles: Profile[], target?: string) {
 function targetFor(input: AssistantToolInput, profiles: Profile[]): Profile | Form {
   const matches = matchingProfiles(profiles, input.target)
   if (matches.length === 1) return matches[0]!
-  if (profiles.length === 0) throw new Error('当前没有可选实例。')
-  return form(input.action, '选择实例', {
-    description: input.target?.trim() ? '请选择这次操作的目标实例。' : undefined,
-    fields: [options('selectedId', '目标实例', instances(matches.length ? matches : profiles))],
+  if (profiles.length === 0) throw new Error(t('assistantTool.noInstances'))
+  return form(input.action, t('assistantTool.chooseInstance'), {
+    description: input.target?.trim() ? t('assistantTool.chooseTargetHelp') : undefined,
+    fields: [options('selectedId', t('assistant.targetInstance'), instances(matches.length ? matches : profiles))],
     data: { input },
   })
 }
 
 function proxyFields(visibleWhen?: AssistantField['visibleWhen']): AssistantField[] {
   return [
-    options('proxyMode', '代理模式', proxyOptions, visibleWhen),
-    { name: 'proxyAddress', label: 'HTTP 代理地址', kind: 'text', required: true,
+    options('proxyMode', t('assistantTool.proxyMode'), translatedOptions(proxyOptions), visibleWhen),
+    { name: 'proxyAddress', label: t('proxy.address'), kind: 'text', required: true,
       visibleWhen: { name: 'proxyMode', values: ['manual'] } },
   ]
 }
@@ -156,21 +141,21 @@ function proxyValues(proxy: ProxyConfig, input?: AssistantToolInput['values']): 
 function proxyFrom(values: Values): ProxyConfig {
   return v.parse(ProxySchema, {
     mode: values.proxyMode, url: values.proxyMode === 'manual' ? String(values.proxyAddress ?? '').trim() : '',
-  })
+  }, { lang: getPreferencesStore().locale })
 }
 
 function text(values: Values, name: string, label: string): string {
   const value = values[name]
-  if (typeof value !== 'string' || !value.trim()) throw new Error(`请填写${label}。`)
+  if (typeof value !== 'string' || !value.trim()) throw new Error(t('assistantTool.enterField', { label }))
   return value.trim()
 }
 
 function migrationPassword(values: Values, confirm = false): string {
   const password = typeof values.password === 'string' ? values.password : ''
   if ([...password].length < 6 || [...password].length > 1024) {
-    throw new Error('迁移包密码须为 6 到 1024 个字符。')
+    throw new Error(t('migration.passwordLength'))
   }
-  if (confirm && password !== values.confirmPassword) throw new Error('两次输入的密码不一致。')
+  if (confirm && password !== values.confirmPassword) throw new Error(t('migration.passwordMismatch'))
   return password
 }
 
@@ -185,36 +170,36 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
     .filter(({ root }) => !config.profiles.some(p => p.root.toLowerCase() === root.toLowerCase()))
     .map(({ app, name, root }) => ({ value: root, label: appLabels[app] + ' · ' + name }))
   const fields: AssistantField[] = [
-    ...(choosingSource ? [options('app', '应用类型', appOptions), options('source', '实例来源', sourceOptions)] : []),
-    { name: 'name', label: '实例名称', kind: 'text', required: true },
-    { name: 'note', label: '账号备注', kind: 'textarea' },
-    { name: 'color', label: '图标颜色', kind: 'color', visibleWhen: showRoot },
+    ...(choosingSource ? [options('app', t('instances.appType'), appOptions), options('source', t('profile.source'), translatedOptions(sourceOptions))] : []),
+    { name: 'name', label: t('profile.name'), kind: 'text', required: true },
+    { name: 'note', label: t('profile.accountNote'), kind: 'textarea' },
+    { name: 'color', label: t('profile.iconColor'), kind: 'color', visibleWhen: showRoot },
     ...(!profile ? [
       ...(candidates.length ? [{
-        ...options('candidateRoot', '检测到的资料', [{ value: '', label: '自行指定目录' }, ...candidates], {
+        ...options('candidateRoot', t('assistantTool.detectedData'), [{ value: '', label: t('assistantTool.customFolder') }, ...candidates], {
           name: 'source', values: ['imported'],
         }), required: false,
       }] : []),
-      { name: 'root', label: '资料目录', kind: 'directory', visibleWhen: showRoot } as const,
-      options('scope', '导入范围', importScopes, showMigration),
-      { name: 'path', label: '迁移包', kind: 'openFile', required: true, visibleWhen: showMigration } as const,
-      { name: 'password', label: '迁移包密码', kind: 'password', required: true, visibleWhen: showMigration } as const,
-      { name: 'launchAfter', label: '完成后启动', kind: 'checkbox' } as const,
+      { name: 'root', label: t('profile.root'), kind: 'directory', visibleWhen: showRoot } as const,
+      options('scope', t('assistantTool.importScope'), translatedOptions(importScopes), showMigration),
+      { name: 'path', label: t('assistantTool.package'), kind: 'openFile', required: true, visibleWhen: showMigration } as const,
+      { name: 'password', label: t('migration.password'), kind: 'password', required: true, visibleWhen: showMigration } as const,
+      { name: 'launchAfter', label: t('assistantTool.startAfter'), kind: 'checkbox' } as const,
     ] : []),
     ...proxyFields(showRoot),
   ]
   if (source === 'default' && profile) {
-    return form(input.action, `编辑 ${profile.name}`, {
+    return form(input.action, t('assistantTool.editName', { name: profile.name }), {
       fields: fields.filter(({ name }) => ['name', 'note'].includes(name)),
       values: { name: prefill?.name ?? profile.name, note: prefill?.note ?? profile.note },
       targetId: profile.id,
       ready: prefill?.name !== undefined || prefill?.note !== undefined,
       data: { configRevision: config.revision, input },
-      submitLabel: '保存',
+      submitLabel: t('assistantTool.save'),
     })
   }
-  return form(input.action, profile ? `编辑 ${profile.name}` : input.action === 'importInstance' ? '导入实例' : '添加实例', {
-    description: !profile ? '新建或导入时，留空资料目录可使用默认位置。' : undefined,
+  return form(input.action, profile ? t('assistantTool.editName', { name: profile.name }) : input.action === 'importInstance' ? t('migration.import') : t('assistantTool.addInstance'), {
+    description: !profile ? t('assistantTool.rootHelp') : undefined,
     targetId: profile?.id,
     ready: profile
       ? Object.keys(prefill ?? {}).some(name => ['name', 'note', 'color', 'proxyMode', 'proxyAddress'].includes(name))
@@ -234,19 +219,19 @@ function profileForm(input: AssistantToolInput, config: Config, profile?: Profil
       ...proxyValues(profile?.proxy ?? config.settings.defaultProxy, prefill),
     },
     fields,
-    submitLabel: profile ? '保存' : '确认添加',
+    submitLabel: profile ? t('assistantTool.save') : t('assistantTool.confirmAdd'),
   })
 }
 
 function settingsForm(input: AssistantToolInput, config: Config): Form {
   const settings = config.settings
-  return form(input.action, '修改全局设置', {
-    description: '保存管理器全局设置，新的默认值可影响多个实例。',
+  return form(input.action, t('assistantTool.updateSettings'), {
+    description: t('assistantTool.updateSettingsHelp'),
     ready: Object.keys(input.values ?? {}).some(name => ['theme', 'closeBehavior', 'defaultRoot', 'proxyMode', 'proxyAddress'].includes(name)),
     fields: [
-      options('theme', '界面主题', themes),
-      options('closeBehavior', '关闭窗口时', closeBehaviors),
-      { name: 'defaultRoot', label: '默认资料目录', kind: 'directory', required: true },
+      options('theme', t('appearance.theme'), translatedOptions(themes)),
+      options('closeBehavior', t('settings.onClose'), translatedOptions(closeBehaviors)),
+      { name: 'defaultRoot', label: t('assistantTool.defaultFolder'), kind: 'directory', required: true },
       ...proxyFields(),
     ],
     values: {
@@ -256,7 +241,7 @@ function settingsForm(input: AssistantToolInput, config: Config): Form {
       ...proxyValues(settings.defaultProxy, input.values),
     },
     data: { configRevision: config.revision, input },
-    submitLabel: '保存设置',
+    submitLabel: t('settings.save'),
   })
 }
 
@@ -274,13 +259,13 @@ function readableError(reason: unknown): string {
 
 function diagnosticSummary(message: string | null | undefined): string | undefined {
   if (!message) return undefined
-  if (message.includes('启动超时')) return '启动超时，未发现实例主进程'
-  if (message.includes('未检测到对应桌面应用')) return '未检测到对应桌面应用'
-  if (message.includes('启动前无法初始化实例资料目录')) return '无法初始化实例资料目录'
-  if (message.includes('启动前无法准备实例图标')) return '无法准备启动所需的实例图标'
-  if (message.includes('资料目录')) return '记录涉及实例资料目录'
-  if (message.includes('代理')) return '记录涉及代理配置或连接'
-  if (message.includes('请求已提交')) return '本机请求已提交'
+  if (message.includes('启动超时')) return t('assistantTool.startupTimedOut')
+  if (message.includes('未检测到对应桌面应用')) return t('assistantTool.noDesktopApp')
+  if (message.includes('启动前无法初始化实例资料目录')) return t('assistantTool.initFolderFailed')
+  if (message.includes('启动前无法准备实例图标')) return t('assistantTool.initIconFailed')
+  if (message.includes('资料目录')) return t('assistantTool.folderDiagnostic')
+  if (message.includes('代理')) return t('assistantTool.proxyDiagnostic')
+  if (message.includes('请求已提交')) return t('assistantTool.requestSubmitted')
 }
 
 function processResult(profile: Profile, snapshot: Snapshot): Result {
@@ -288,22 +273,23 @@ function processResult(profile: Profile, snapshot: Snapshot): Result {
   const processes = snapshot.processes.filter(({ profileId }) => profileId === profile.id)
   const usage = getManagerStore().metrics(profile.id)
   const state = runtime?.state ?? 'unknown'
-  return result(`${profile.name} · ${stateLabels[state]}`, {
+  const { locale } = getPreferencesStore()
+  return result(`${profile.name} · ${t(`status.${state}`)}`, {
     instanceId: profile.id, state, visible: runtime?.visible, sampledAt: snapshot.sampledAt,
     cpu: usage.cpu, memoryBytes: usage.memory, count: usage.count,
     app: profile.app, source: profile.source, proxyMode: profile.proxy.mode, appliedProxyMode: runtime?.appliedProxy?.mode,
     diagnostic: diagnosticSummary(runtime?.error), appearanceIssue: !!runtime?.appearanceError,
     processes: processes.map(({ name, role, cpu, memory, disk, network }) => ({ name, role, cpu, memory, disk, network })),
   }, [
-    '应用类型 ' + appLabels[profile.app],
-    `已采样 ${new Date(snapshot.sampledAt).toLocaleString()}`,
-    `运行时长 ${formatUptime(runtime?.startedAt, snapshot.sampledAt)}`,
-    profile.note && `备注 ${profile.note}`,
-    profile.root && `资料目录 ${profile.root}`,
-    profile.source !== 'default' && `图标颜色 ${profile.color}`,
-    `代理配置 ${proxyLabels[profile.proxy.mode]} ${profile.proxy.url}`.trimEnd(),
-    runtime?.proxy && `当前代理 ${runtime.proxy}`,
-    ...processes.map(p => `${p.name} · PID ${p.pid} · ${p.role} · CPU ${p.cpu == null ? '—' : p.cpu.toFixed(1) + '%'} · 内存 ${formatBytes(p.memory)} · 磁盘 ${formatRate(p.disk)} · 网络 ${formatRate(p.network)}`),
+    t('assistantTool.appType', { app: appLabels[profile.app] }),
+    t('assistantTool.sampled', { date: new Date(snapshot.sampledAt).toLocaleString(locale) }),
+    t('assistantTool.uptime', { duration: formatUptime(runtime?.startedAt, snapshot.sampledAt, locale) }),
+    profile.note && t('assistantTool.note', { note: profile.note }),
+    profile.root && t('assistantTool.dataFolder', { folder: profile.root }),
+    profile.source !== 'default' && t('assistantTool.iconColor', { color: profile.color }),
+    t('assistantTool.proxyModeAddress', { mode: t(proxyOptions[profile.proxy.mode]), address: profile.proxy.url }).trimEnd(),
+    runtime?.proxy && t('assistantTool.currentProxy', { address: runtime.proxy }),
+    ...processes.map(p => t('assistantTool.processDetails', { name: p.name, pid: p.pid, role: p.role, cpu: p.cpu == null ? '—' : p.cpu.toFixed(1) + '%', memory: formatBytes(p.memory), disk: formatRate(p.disk), network: formatRate(p.network) })),
     runtime?.error,
     runtime?.appearanceError,
     snapshot.ioSampling.message,
@@ -314,7 +300,7 @@ async function loadConfiguration(action: 'bootstrap' | 'restore'): Promise<Resul
   const manager = getManagerStore()
   await manager.load(action)
   if (manager.error) throw new Error(manager.error)
-  return result(action === 'restore' ? '已恢复管理器配置。' : '已重新读取配置和安装信息。', {
+  return result(action === 'restore' ? t('assistantTool.restored') : t('assistantTool.reloaded'), {
     instances: manager.profiles.length, installationVersion: manager.installations.chatgpt?.version ?? null,
     antigravityInstallationVersion: manager.installations.antigravity?.version ?? null,
     claudeInstallationVersion: manager.installations.claude?.version ?? null,
@@ -326,7 +312,9 @@ function acceptConfig(config: Config): void {
   const parsed = parseConfig(config)
   if (manager.config && parsed.revision < manager.config.revision) return
   manager.config = parsed
-  getPreferencesStore().setTheme(parsed.settings.theme)
+  const preferences = getPreferencesStore()
+  preferences.setTheme(parsed.settings.theme)
+  preferences.setLocale(parsed.settings.locale)
   void manager.refreshLogs().catch(() => {})
   void manager.refresh()
 }
@@ -339,10 +327,11 @@ async function readLogs(profile?: Profile): Promise<Result> {
   const entries = (await native<LogEntry[]>({ action: 'logs' }))
     .filter(log => !profile || log.profileId === profile.id)
     .slice(0, 15)
-  return result(`已读取 ${entries.length} 条操作记录。`, entries.map(({ time, profileId, action, message }) => ({
+  const { locale } = getPreferencesStore()
+  return result(t('assistantTool.readLogsCount', { count: entries.length }), entries.map(({ time, profileId, action, message }) => ({
     time, instanceId: profileId, action, diagnostic: diagnosticSummary(message),
   })), entries.map(({ time, action, message }) =>
-    `${new Date(time).toLocaleString()} · ${action} · ${message}`,
+    `${new Date(time).toLocaleString(locale)} · ${action} · ${message}`,
   ).join('\n'))
 }
 
@@ -351,10 +340,11 @@ async function executeLifecycle(action: keyof typeof lifecycle, profile: Profile
   const item = lifecycle[action]
   const previous = manager.runtime(profile.id)
   const nativeResult = await native<NativeMessage>({ action: item.command, id: profile.id })
+  const detail = nativeMessage(nativeResult)
   void manager.refreshLogs().catch(() => {})
   if (!['start', 'restart', 'stop', 'forceStop'].includes(item.command)) {
     await manager.refresh()
-    return result(`已${item.label} ${profile.name}。`, { instanceId: profile.id }, nativeResult.message)
+    return result(t('assistantTool.lifecycleCompleted', { action: t(item.label), name: profile.name }), { instanceId: profile.id }, detail)
   }
   const expectedState = ['start', 'restart'].includes(item.command) ? 'running' : 'stopped'
   const priorPid = item.command === 'restart' ? previous?.mainPid : undefined
@@ -366,14 +356,14 @@ async function executeLifecycle(action: keyof typeof lifecycle, profile: Profile
     // The native operation was already submitted. The chat can follow subsequent monitor events.
   }
   const data = { instanceId: profile.id, expectedState, priorPid, state: runtime?.state }
-  if (expectedState === 'stopped' && nativeResult.message === '实例已停止。') {
-    return result(`${profile.name} · 已停止`, data, nativeResult.message)
+  if (expectedState === 'stopped' && nativeResult.messageKey === 'native.instanceStopped') {
+    return result(t('assistantTool.stopped', { name: profile.name }), data, detail)
   }
-  if (runtime?.state === 'error') return result(`${profile.name} 报告启动失败。`, data, runtime.error ?? undefined, 'error')
+  if (runtime?.state === 'error') return result(t('assistantTool.startFailed', { name: profile.name }), data, runtime.error ?? undefined, 'error')
   if (runtime?.state === expectedState && (!priorPid || runtime.mainPid !== priorPid)) {
-    return result(`${profile.name} · ${stateLabels[expectedState]}`, data, nativeResult.message)
+    return result(`${profile.name} · ${t(`status.${expectedState}`)}`, data, detail)
   }
-  return result(`${profile.name} 的${item.label}请求已提交，正在等待运行状态确认。`, data, nativeResult.message, 'pending')
+  return result(t('assistantTool.lifecyclePending', { name: profile.name, action: t(item.label) }), data, detail, 'pending')
 }
 
 async function prepare(input: AssistantToolInput, bindConfig: boolean): Promise<AssistantPlan> {
@@ -392,21 +382,21 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
   const manager = getManagerStore()
   const action = input.action
   const prefill = input.values
-  if (action === 'refresh') return form(action, '刷新配置和安装信息', { submitLabel: '刷新' })
+  if (action === 'refresh') return form(action, t('assistantTool.refresh'), { submitLabel: t('common.refresh') })
   if (action === 'restoreConfig') {
-    if (!manager.backupAvailable) return result('当前没有可在助手中恢复的配置备份。', undefined, manager.error, 'error')
-    return confirmation(action, '从备份恢复管理器配置', '恢复配置', '使用可用备份恢复实例列表和设置。')
+    if (!manager.backupAvailable) return result(t('assistantTool.noAssistantBackup'), undefined, manager.error, 'error')
+    return confirmation(action, t('assistantTool.restoreBackup'), t('assistantTool.restore'), t('assistantTool.restoreHelp'))
   }
-  if (action === 'exitManager') return confirmation(action, '退出 MultiAWE', '退出管理器', '管理器将退出，已运行的实例继续运行。')
+  if (action === 'exitManager') return confirmation(action, t('assistantTool.exit'), t('settings.quit'), t('assistantTool.exitHelp'))
   if (!manager.config) await loadConfiguration('bootstrap')
   const config = manager.config
-  if (!config) throw new Error('无法读取管理器配置。')
+  if (!config) throw new Error(t('assistantTool.configFailed'))
 
   switch (action) {
     case 'listInstances':
-      return form(action, '查询实例列表和运行状态', { submitLabel: '查询' })
+      return form(action, t('assistantTool.listInstances'), { submitLabel: t('assistantTool.query') })
     case 'getSettings':
-      return form(action, '读取全局设置', { submitLabel: '读取' })
+      return form(action, t('assistantTool.getSettings'), { submitLabel: t('assistantTool.read') })
     case 'updateSettings':
       return settingsForm(input, config)
     case 'createInstance':
@@ -416,25 +406,25 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
       const ids = config.profiles.map(p => p.id)
       const proposed = prefill?.ids
       const order = proposed?.length === ids.length && new Set(proposed).size === ids.length && proposed.every(id => ids.includes(id)) ? proposed : ids
-      return form(action, '调整实例顺序', {
+      return form(action, t('assistantTool.reorder'), {
         ready: order === proposed,
-        fields: [{ name: 'ids', label: '实例顺序', kind: 'order', options: instances(config.profiles) }],
-        values: { ids: order }, submitLabel: '保存顺序',
+        fields: [{ name: 'ids', label: t('assistantTool.instanceOrder'), kind: 'order', options: instances(config.profiles) }],
+        values: { ids: order }, submitLabel: t('assistantTool.saveOrder'),
       })
     }
     case 'readLogs':
-      if (!input.target) return form(action, '读取全局操作记录', { submitLabel: '读取' })
+      if (!input.target) return form(action, t('assistantTool.readGlobalLogs'), { submitLabel: t('assistantTool.read') })
       break
     case 'openFolder': {
       const folder = prefill?.folder ?? (input.target ? 'profile' : undefined)
-      if (!folder) return form(action, '选择要打开的目录', {
-        fields: [options('folder', '目录', folders), options('selectedId', '实例', instances(config.profiles), {
+      if (!folder) return form(action, t('assistantTool.chooseFolder'), {
+        fields: [options('folder', t('assistantTool.folder'), translatedOptions(folders)), options('selectedId', t('instances.instance'), instances(config.profiles), {
           name: 'folder', values: ['profile'],
         })],
-        values: { folder: 'logs' }, submitLabel: '打开',
+        values: { folder: 'logs' }, submitLabel: t('assistantTool.open'),
       })
-      if (folder !== 'profile') return form(action, `打开${folders.find(item => item.value === folder)?.label}`, {
-        values: { folder }, submitLabel: '打开目录',
+      if (folder !== 'profile') return form(action, t('assistantTool.openNamedFolder', { folder: t(folders[folder]) }), {
+        values: { folder }, submitLabel: t('assistantTool.openFolder'),
       })
       break
     }
@@ -450,130 +440,130 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
   if (availableProfiles !== config.profiles) {
     const targets = matchingProfiles(config.profiles, input.target)
     if (!availableProfiles.length || (targets.length && !targets.some(target => availableProfiles.includes(target)))) {
-      return result(codex ? '此操作适用于独立 ChatGPT 实例。' : '此操作适用于 ChatGPT 实例。', undefined, undefined, 'error')
+      return result(codex ? t('assistantTool.isolatedChatGptOnly') : t('assistantTool.chatGptOnly'), undefined, undefined, 'error')
     }
   }
   const profile = targetFor(input, availableProfiles)
   if ('kind' in profile) return profile
   switch (action) {
     case 'inspectInstance':
-      return form(action, `查询 ${profile.name} 的运行状态`, { targetId: profile.id, submitLabel: '查询' })
+      return form(action, t('assistantTool.inspect', { name: profile.name }), { targetId: profile.id, submitLabel: t('assistantTool.query') })
     case 'readLogs':
-      return form(action, `读取 ${profile.name} 的操作记录`, { targetId: profile.id, submitLabel: '读取' })
+      return form(action, t('assistantTool.readInstanceLogs', { name: profile.name }), { targetId: profile.id, submitLabel: t('assistantTool.read') })
     case 'editInstance':
       return profileForm(input, config, profile)
     case 'removeInstance':
-      return confirmation(action, `移除 ${profile.name}`, '移除管理记录', '移除实例管理记录，保留原资料。', profile.id)
+      return confirmation(action, t('assistantTool.removeInstance', { name: profile.name }), t('instances.removeManagement'), t('assistantTool.removeHelp'), profile.id)
     case 'startInstance':
     case 'focusInstance':
     case 'applyAppearance':
-      return form(action, `${lifecycle[action].label} ${profile.name}`, { submitLabel: lifecycle[action].label, targetId: profile.id })
+      return form(action, `${t(lifecycle[action].label)} ${profile.name}`, { submitLabel: t(lifecycle[action].label), targetId: profile.id })
     case 'stopInstance':
     case 'forceStopInstance':
     case 'restartInstance':
-      return confirmation(action, `${lifecycle[action].label} ${profile.name}`, lifecycle[action].label,
+      return confirmation(action, `${t(lifecycle[action].label)} ${profile.name}`, t(lifecycle[action].label),
         profile.app === 'antigravity' && action === 'restartInstance'
-          ? '先尝试关闭窗口，必要时结束实例进程，确认退出后再启动。'
-          : '实例中正在进行的任务可能中断。', profile.id)
+          ? t('instances.restartTooltip')
+          : t('assistantTool.interruptHelp'), profile.id)
     case 'openFolder':
-      return form(action, `打开 ${profile.name} 的资料目录`, {
-        values: { folder: 'profile' }, submitLabel: '打开目录', targetId: profile.id,
+      return form(action, t('assistantTool.openInstanceFolder', { name: profile.name }), {
+        values: { folder: 'profile' }, submitLabel: t('assistantTool.openFolder'), targetId: profile.id,
       })
     case 'checkProxy':
       return proxyForm(input, profile.proxy, profile)
     case 'createShortcut':
-      return form(action, `为 ${profile.name} 创建快捷方式`, {
-        fields: [{ name: 'name', label: '快捷方式名称', kind: 'text', required: true }],
+      return form(action, t('assistantTool.createShortcut', { name: profile.name }), {
+        fields: [{ name: 'name', label: t('instances.shortcutName'), kind: 'text', required: true }],
         values: { name: prefill?.name ?? profile.name },
         ready: !!prefill?.name?.trim(),
         data: { replace: prefill?.replace === true },
         targetId: profile.id,
-        submitLabel: '创建快捷方式',
+        submitLabel: t('instances.createShortcut'),
       })
     case 'exportInstance':
-      return form(action, `导出 ${profile.name}`, {
-        description: '将所选范围内的实例资料写入指定迁移包。',
+      return form(action, t('assistantTool.export', { name: profile.name }), {
+        description: t('assistantTool.exportHelp'),
         fields: [
-          options('scope', '导出范围', exportScopes),
-          { name: 'path', label: '保存位置', kind: 'saveFile', required: true },
-          { name: 'password', label: '迁移包密码', kind: 'password', required: true },
-          { name: 'confirmPassword', label: '确认密码', kind: 'password', required: true },
+          options('scope', t('assistantTool.exportScope'), translatedOptions(exportScopes)),
+          { name: 'path', label: t('assistantTool.saveLocation'), kind: 'saveFile', required: true },
+          { name: 'password', label: t('migration.password'), kind: 'password', required: true },
+          { name: 'confirmPassword', label: t('migration.confirmPassword'), kind: 'password', required: true },
         ],
         values: { scope: prefill?.scope === 'instance' ? 'instance' : 'login', path: prefill?.path ?? '' },
-        targetId: profile.id, submitLabel: '导出',
+        targetId: profile.id, submitLabel: t('assistantTool.exportButton'),
       })
     case 'listCodexChats':
-      return form(action, `读取 ${profile.name} 的近期 Codex 会话`, { targetId: profile.id, submitLabel: '读取' })
+      return form(action, t('assistantTool.getChats', { name: profile.name }), { targetId: profile.id, submitLabel: t('assistantTool.read') })
     case 'openCodexChat': {
       const chats = await invoke<CodexChat[]>('assistant_recent_codex_chats', { id: profile.id })
-      if (!chats.length) return result(`${profile.name} 暂无可打开的近期会话。`)
+      if (!chats.length) return result(t('assistantTool.noRecentChats', { name: profile.name }))
       const requested = prefill?.threadId?.trim()
       const matchingTitles = chats.filter(({ title }) => title === requested)
       const thread = requested === 'latest' ? chats[0]
         : chats.find(({ id }) => id === requested) ?? (matchingTitles.length === 1 ? matchingTitles[0] : undefined)
-      return form(action, `打开 ${profile.name} 的会话`, {
-        fields: [options('threadId', '近期 Codex 会话', chats.map(({ id, title, project }) => ({
+      return form(action, t('assistantTool.openChatTitle', { name: profile.name }), {
+        fields: [options('threadId', t('assistantTool.recentChats'), chats.map(({ id, title, project }) => ({
           value: id, label: project ? `${title} · ${project}` : title,
         })))],
         values: thread ? { threadId: thread.id } : {},
         ready: !!thread,
-        targetId: profile.id, submitLabel: '打开会话',
+        targetId: profile.id, submitLabel: t('assistantTool.openChat'),
       })
     }
     case 'newCodexChat':
-      return form(action, `在 ${profile.name} 中新建 Codex 会话`, { submitLabel: '新建会话', targetId: profile.id })
+      return form(action, t('assistantTool.newChatTitle', { name: profile.name }), { submitLabel: t('assistantTool.newChat'), targetId: profile.id })
     default:
-      return result('当前操作需要一个受支持的工具。', undefined, undefined, 'error')
+      return result(t('assistantTool.unsupportedTool'), undefined, undefined, 'error')
   }
 }
 
 export async function prepareAssistantAction(input: unknown, authorized = false, authorize?: DesktopAuthorizer): Promise<AssistantPlan> {
-  if (!desktop) return result('请在 MultiAWE 桌面应用中使用本机管理功能。', undefined, undefined, 'error')
+  if (!desktop) return result(t('workspace.desktopRequired'), undefined, undefined, 'error')
   const parsed = parseAssistantToolInput(input)
-  if (!parsed) return result('助手收到的操作参数无效。', undefined, undefined, 'error')
+  if (!parsed) return result(t('assistantTool.invalidParameters'), undefined, undefined, 'error')
   try {
     const plan = await prepare(parsed, !!authorize)
     return await dispatch(plan, authorized, authorize)
   } catch (reason) {
     const error = readableError(reason)
-    return result('本机操作未完成。', { diagnostic: diagnosticSummary(error) }, error, 'error')
+    return result(t('assistantTool.actionIncomplete'), { diagnostic: diagnosticSummary(error) }, error, 'error')
   }
 }
 
 function proxyForm(input: AssistantToolInput, proxy: ProxyConfig, profile?: Profile) {
-  return form(input.action, profile ? `检查 ${profile.name} 的代理` : '检查代理连接', {
+  return form(input.action, profile ? t('assistantTool.checkInstanceProxy', { name: profile.name }) : t('assistantTool.checkProxy'), {
     ready: !!profile || !!input.values?.proxyMode || !!input.values?.proxyAddress,
-    fields: proxyFields(), values: proxyValues(proxy, input.values), targetId: profile?.id, submitLabel: '开始检查',
+    fields: proxyFields(), values: proxyValues(proxy, input.values), targetId: profile?.id, submitLabel: t('assistantTool.startCheck'),
   })
 }
 
 async function checkProxy(proxy: ProxyConfig, app?: Profile['app']): Promise<Result> {
   const response = await native<NativeMessage & { address: string | null }>({ action: 'checkProxy', proxy, app })
-  return result(response.address ? '代理 TCP 端口可达。' : '当前配置为直连。', { mode: proxy.mode, checkedPort: !!response.address },
-    [response.address, response.message].filter(Boolean).join(' · '))
+  return result(response.address ? t('assistantTool.proxyReachable') : t('assistantTool.directConnection'), { mode: proxy.mode, checkedPort: !!response.address },
+    [response.address, nativeMessage(response)].filter(Boolean).join(' · '))
 }
 
 async function openFolder(target: 'profile' | 'data' | 'logs', id: string | null = null) {
   await native<NativeMessage>({ action: 'openFolder', target, id })
-  return result('已打开所选目录。')
+  return result(t('assistantTool.openedFolder'))
 }
 
 async function openCodex(profile: Profile, threadId: string | null) {
   await invoke('assistant_open_codex_thread', { id: profile.id, threadId })
-  return result(threadId ? '已提交打开 Codex 会话的请求。' : '已提交新建 Codex 会话的请求。', { instanceId: profile.id })
+  return result(threadId ? t('assistantTool.openChatRequested') : t('assistantTool.newChatRequested'), { instanceId: profile.id })
 }
 
 async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction, current?: Profile): Promise<AssistantPlan> {
   const isImport = !current && (plan.action === 'importInstance' || values.source === 'migration')
   const source = current?.source ?? (isImport ? 'managed' : values.source)
   const app = current?.app ?? values.app ?? 'chatgpt'
-  if (isImport && app !== 'chatgpt') throw new Error('迁移包导入仅适用于 ChatGPT。')
+  if (isImport && app !== 'chatgpt') throw new Error(t('assistantTool.onlyChatGptImport'))
   if (source === 'imported' && values.candidateRoot && !getManagerStore().candidates.some(
     candidate => candidate.root === values.candidateRoot && candidate.app === app,
-  )) throw new Error('所选资料目录与应用类型不符。')
+  )) throw new Error(t('assistantTool.wrongFolderApp'))
   const profileInput = parseProfileInput({
     app,
-    name: text(values, 'name', '实例名称'),
+    name: text(values, 'name', t('profile.name')),
     note: typeof values.note === 'string' ? values.note : '',
     color: source === 'default' ? current?.color ?? '#be185d' : values.color,
     source,
@@ -581,9 +571,9 @@ async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction
       source === 'imported' && values.candidateRoot ? values.candidateRoot : values.root ?? '',
     ).trim()),
     proxy: source === 'default' ? { mode: 'system', url: '' } : proxyFrom(values),
-  })
+  }, getPreferencesStore().locale)
   const request: Request = isImport ? {
-    action: 'importInstance', path: text(values, 'path', '迁移包路径'), password: migrationPassword(values),
+    action: 'importInstance', path: text(values, 'path', t('assistantTool.migrationPath')), password: migrationPassword(values),
     root: profileInput.root, name: profileInput.name, note: profileInput.note || undefined,
     color: profileInput.color === '#be185d' ? undefined : profileInput.color,
     proxy: profileInput.proxy, scope: values.scope === 'login' ? 'login' : 'package',
@@ -596,16 +586,17 @@ async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction
   return run({ ...parameters, defaultRoot }, async () => {
     const { config, profile } = await native<{ config: Config; profile: Profile }>(request)
     acceptConfig(config)
-    const saved = isImport ? '已导入' : current ? '已保存' : '已创建'
+    const saved = isImport ? t('assistantTool.imported') : current ? t('assistantTool.saved') : t('assistantTool.created')
+    const message = t('assistantTool.namedResult', { action: saved, name: profile.name })
     if (launchAfter) {
       try {
         const startup = await executeLifecycle('startInstance', profile)
-        return result(`${saved} ${profile.name}。${startup.output.message}`, startup.output.data, startup.details, startup.output.status)
+        return result(message + t('common.sentenceSeparator') + startup.output.message, startup.output.data, startup.details, startup.output.status)
       } catch (reason) {
-        return result(`${saved} ${profile.name}，启动请求失败。`, { instanceId: profile.id }, readableError(reason), 'error')
+        return result(t('assistantTool.launchFailed', { action: saved, name: profile.name }), { instanceId: profile.id }, readableError(reason), 'error')
       }
     }
-    return result(`${saved} ${profile.name}。`, { instanceId: profile.id })
+    return result(message, { instanceId: profile.id })
   })
 }
 
@@ -614,14 +605,14 @@ function fieldError(plan: Form, values: Values): string | undefined {
     if (field.visibleWhen && !field.visibleWhen.values.includes(String(values[field.visibleWhen.name]))) continue
     const value = values[field.name]
     if (field.required && (value === undefined || (typeof value === 'string' && !value.trim()))) {
-      return `请填写或选择${field.label}。`
+      return t('assistantTool.requiredField', { label: field.label })
     }
     if (field.kind === 'options' && value && !field.options?.some(option => option.value === value)) {
-      return `请重新选择${field.label}。`
+      return t('assistantTool.reselectField', { label: field.label })
     }
     if (field.kind === 'order' && (!Array.isArray(value) || value.length !== field.options?.length ||
         new Set(value).size !== value.length || !value.every(id => field.options?.some(option => option.value === id)))) {
-      return '请选择完整的实例顺序。'
+      return t('assistantTool.incompleteOrder')
     }
   }
 }
@@ -640,22 +631,22 @@ export async function submitAssistantAction(plan: Form, submitted: Values, autho
   const invalid = fieldError(plan, values)
   if (invalid) throw new Error(invalid)
   if (plan.fields.some(({ name }) => name === 'selectedId') && plan.data?.input) {
-    const target = text(values, 'selectedId', '目标实例')
-    if (!manager.profiles.some(({ id }) => id === target)) throw new Error('所选实例已变化，请重新选择。')
+    const target = text(values, 'selectedId', t('assistant.targetInstance'))
+    if (!manager.profiles.some(({ id }) => id === target)) throw new Error(t('assistantTool.instanceChanged'))
     const resolved = await prepare({ ...plan.data.input, target }, !!authorize)
     return dispatch(resolved, authorized, authorize)
   }
   if (plan.data?.configRevision !== undefined && manager.config?.revision !== plan.data.configRevision && plan.data.input) {
     const refreshed = await prepare(plan.data.input, !!authorize)
     if (refreshed.kind === 'form') {
-      refreshed.details = '配置已发生变化，请核对最新参数后提交。'
+      refreshed.details = t('assistantTool.configChanged')
     }
     return refreshed
   }
   const selected = values.folder === 'profile' && typeof values.selectedId === 'string' ? values.selectedId : undefined
   const target = plan.targetId ?? selected
   const profile = target ? manager.profiles.find(({ id }) => id === target) : undefined
-  if (target && !profile) throw new Error('实例不存在，可能已被移除。')
+  if (target && !profile) throw new Error(t('assistantTool.missingInstance'))
   const run: ExecuteDesktopAction = async (parameters, start) => {
     if (!authorize) return start()
     const revision = manager.config?.revision
@@ -670,7 +661,7 @@ export async function submitAssistantAction(plan: Form, submitted: Values, autho
     }
     if (Date.now() >= receipt.expiresAt || revision !== manager.config?.revision ||
         scope !== JSON.stringify(approval.audit?.operation) || scope !== JSON.stringify(operation)) {
-      return { kind: 'result', output: { status: 'cancelled', message: '审批已失效或执行参数已变化，请按最新参数重新发起操作。', approval } }
+      return { kind: 'result', output: { status: 'cancelled', message: t('assistantTool.staleApproval'), approval } }
     }
     try {
       const outcome = await start()
@@ -678,7 +669,7 @@ export async function submitAssistantAction(plan: Form, submitted: Values, autho
       return outcome
     } catch (cause) {
       const error = readableError(cause)
-      return { kind: 'result', details: error, output: { status: 'error', message: '本机操作未完成。', data: { diagnostic: diagnosticSummary(error) }, approval } }
+      return { kind: 'result', details: error, output: { status: 'error', message: t('assistantTool.actionIncomplete'), data: { diagnostic: diagnosticSummary(error) }, approval } }
     }
   }
   return execute(plan, values, run, profile)
@@ -695,7 +686,8 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
       return run({}, async () => {
         const snapshot = await readSnapshot()
         const items = profiles.map(profile => ({ ...profile, state: snapshot.profiles.find(p => p.id === profile.id)?.state ?? 'unknown' }))
-        return result(`共 ${items.length} 个实例。`, items, items.map(p => `${p.name} · ${appLabels[p.app]} · ${stateLabels[p.state]}`).join('\n'))
+        return result(t('assistantTool.instanceCount', { count: items.length }), items,
+          items.map(p => `${p.name} · ${appLabels[p.app]} · ${t(`status.${p.state}`)}`).join('\n'))
       })
     }
     case 'inspectInstance':
@@ -704,48 +696,48 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
       return run({ scope: profile ? 'instance' : 'global' }, () => readLogs(profile))
     case 'getSettings': {
       const { theme, closeBehavior, defaultProxy, defaultRoot } = manager.config!.settings
-      return run({}, async () => result('已读取全局设置。', {
+      return run({}, async () => result(t('assistantTool.settingsRead'), {
         theme, closeBehavior, proxyMode: defaultProxy.mode, installationVersion: manager.installations.chatgpt?.version ?? null,
         antigravityInstallationVersion: manager.installations.antigravity?.version ?? null,
         claudeInstallationVersion: manager.installations.claude?.version ?? null,
       }, [
-        `主题 ${themes.find(t => t.value === theme)?.label}`, `关闭窗口 ${closeBehaviors.find(t => t.value === closeBehavior)?.label}`,
-        `默认资料目录 ${defaultRoot}`, `默认代理 ${proxyLabels[defaultProxy.mode]} ${defaultProxy.url}`.trimEnd(),
+        t('assistantTool.theme', { theme: t(themes[theme]) }), t('assistantTool.onClose', { behavior: t(closeBehaviors[closeBehavior]) }),
+        t('assistantTool.defaultFolderDetails', { folder: defaultRoot }), t('assistantTool.defaultProxyDetails', { mode: t(proxyOptions[defaultProxy.mode]), address: defaultProxy.url }).trimEnd(),
         ...ProfileAppSchema.options.flatMap(app => [
-          `${appLabels[app]} ${manager.installations[app]?.version ?? '未检测到'}`, manager.installations[app]?.path,
+          `${appLabels[app]} ${manager.installations[app]?.version ?? t('settings.notDetected')}`, manager.installations[app]?.path,
         ]),
-        manager.dataDir && `管理器目录 ${manager.dataDir}`,
+        manager.dataDir && t('assistantTool.managerFolder', { folder: manager.dataDir }),
       ].filter(Boolean).join('\n')))
     }
     case 'restoreConfig':
-      if (!manager.backupAvailable) throw new Error('当前没有可恢复的配置备份。')
+      if (!manager.backupAvailable) throw new Error(t('assistantTool.noBackup'))
       return run({ dataDir: manager.dataDir }, () => loadConfiguration('restore'))
     case 'createInstance':
     case 'editInstance':
     case 'importInstance':
       return saveProfile(plan, values, run, profile)
     case 'reorderInstances': {
-      if (!Array.isArray(values.ids)) throw new Error('请选择实例顺序。')
+      if (!Array.isArray(values.ids)) throw new Error(t('assistantTool.noOrder'))
       const ids = values.ids
       return run({ ids }, async () => {
         acceptConfig(await native<Config>({ action: 'reorderProfiles', ids }))
-        return result('已保存实例顺序。')
+        return result(t('assistantTool.orderSaved'))
       })
     }
     case 'updateSettings': {
       const settings = parseSettings({
-        defaultRoot: text(values, 'defaultRoot', '默认资料目录'), defaultProxy: proxyFrom(values),
-        theme: values.theme, closeBehavior: values.closeBehavior,
-      })
+        defaultRoot: text(values, 'defaultRoot', t('assistantTool.defaultFolder')), defaultProxy: proxyFrom(values),
+        theme: values.theme, closeBehavior: values.closeBehavior, locale: manager.config!.settings.locale,
+      }, getPreferencesStore().locale)
       return run({ settings }, async () => {
         acceptConfig(await native<Config>({ action: 'saveSettings', settings }))
-        return result('已保存全局设置。')
+        return result(t('assistantTool.settingsSaved'))
       })
     }
     case 'removeInstance':
       return run({}, async () => {
         acceptConfig(await native<Config>({ action: 'removeProfile', id: profile!.id }))
-        return result(`已移除 ${profile!.name} 的管理记录，原资料已保留。`)
+        return result(t('assistantTool.instanceRemoved', { name: profile!.name }))
       })
     case 'startInstance':
     case 'focusInstance':
@@ -759,47 +751,47 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
       return run(profile ? { proxy, app: profile.app } : { proxy }, () => checkProxy(proxy, profile?.app))
     }
     case 'createShortcut': {
-      const name = text(values, 'name', '快捷方式名称')
+      const name = text(values, 'name', t('instances.shortcutName'))
       const replace = plan.data?.replace === true
       return run({ name, replace }, async () => {
         try {
           await native<NativeMessage>({ action: 'shortcut', id: profile!.id, name, replace })
           void manager.refreshLogs().catch(() => {})
-          return result('桌面快捷方式已创建。')
+          return result(t('assistantTool.shortcutCreated'))
         } catch (reason) {
           if (replace || !(reason instanceof NativeError) || reason.code !== 'SHORTCUT_EXISTS') throw reason
-          return result('同名快捷方式已存在。要覆盖它，请重新调用并指定 replace。', undefined, undefined, 'error')
+          return result(t('assistantTool.shortcutExists'), undefined, undefined, 'error')
         }
       })
     }
     case 'openFolder': {
       const target = v.parse(v.picklist(['profile', 'data', 'logs']), values.folder)
-      const id = target === 'profile' ? profile?.id ?? text(values, 'selectedId', '目标实例') : null
+      const id = target === 'profile' ? profile?.id ?? text(values, 'selectedId', t('assistant.targetInstance')) : null
       const path = target === 'profile' ? profile?.root
         : target === 'logs' && manager.dataDir ? manager.dataDir.replace(/[\\/]+$/, '') + '\\logs' : manager.dataDir
       return run({ folder: target, path }, () => openFolder(target, id))
     }
     case 'exportInstance': {
-      const path = text(values, 'path', '保存位置')
+      const path = text(values, 'path', t('assistantTool.saveLocation'))
       const password = migrationPassword(values, true)
       const scope = v.parse(v.picklist(['login', 'instance']), values.scope)
       return run({ path, scope, passwordProvided: true }, async () => {
-        const response = await native<NativeMessage>({ action: 'exportInstance', id: profile!.id, path, password, scope })
+        const response = await native<NativeMessage & { path?: string }>({ action: 'exportInstance', id: profile!.id, path, password, scope })
         void manager.refreshLogs().catch(() => {})
-        return result('实例已导出。', { instanceId: profile!.id }, response.path ?? response.message)
+        return result(t('assistantTool.exported'), { instanceId: profile!.id }, response.path ?? response.message)
       })
     }
     case 'listCodexChats':
       return run({}, async () => {
         const chats = await invoke<CodexChat[]>('assistant_recent_codex_chats', { id: profile!.id })
-        return result(`${profile!.name} 有 ${chats.length} 条近期会话。`,
+        return result(t('assistantTool.chatCount', { name: profile!.name, count: chats.length }),
           { instanceId: profile!.id, threadIds: chats.map(({ id }) => id) },
           chats.map(({ title, project }) => project ? `${title} · ${project}` : title).join('\n'))
       })
     case 'openCodexChat': {
-      const threadId = text(values, 'threadId', '会话')
+      const threadId = text(values, 'threadId', t('assistantTool.conversation'))
       const field = plan.fields.find(({ name }) => name === 'threadId')
-      if (!field?.options?.some(({ value }) => value === threadId)) throw new Error('请选择列表中的会话。')
+      if (!field?.options?.some(({ value }) => value === threadId)) throw new Error(t('assistantTool.chooseConversation'))
       return run({ threadId }, () => openCodex(profile!, threadId))
     }
     case 'newCodexChat':
@@ -807,9 +799,9 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
     case 'exitManager':
       return run({}, async () => {
         await invoke('exit_manager')
-        return result('已提交退出请求。')
+        return result(t('assistantTool.exitRequested'))
       })
     default:
-      return result('此操作已完成或无需表单。', undefined, undefined, 'error')
+      return result(t('assistantTool.alreadyComplete'), undefined, undefined, 'error')
   }
 }

@@ -10,10 +10,11 @@ import {
   type Settings,
   type Snapshot,
 } from '@multi-awe/shared'
-import { desktop, native, NativeError } from '@/services/native'
+import { desktop, native, NativeError, nativeMessage, type NativeMessage } from '@/services/native'
 import { getPreferencesStore } from '@/stores/preferences'
 import { proxy } from 'valtio/vanilla'
 import { bindStore } from './store'
+import { translate as t } from '@/i18n'
 
 // Coordinates UI requests and cached results. Lifecycle workflows live in the Rust engine.
 function createManagerStore() {
@@ -43,7 +44,8 @@ function createManagerStore() {
   })
 
   function acceptBootstrap(data: Bootstrap) {
-    state.config = parseConfig(data.config)
+    state.config = parseConfig(data.config, getPreferencesStore().locale)
+    applyPreferences(state.config.settings)
     state.installations = {
       chatgpt: data.installation,
       antigravity: data.antigravityInstallation ?? null,
@@ -52,6 +54,11 @@ function createManagerStore() {
     state.candidates = data.candidates.map(candidate => ({ ...candidate, app: candidate.app ?? 'chatgpt' }))
     state.dataDir = data.dataDir
     state.logs = data.logs
+  }
+  function applyPreferences({ theme, locale }: Settings) {
+    const preferences = getPreferencesStore()
+    preferences.setTheme(theme)
+    preferences.setLocale(locale)
   }
   function runtime(id: string) {
     return state.snapshot?.profiles.find(profile => profile.id === id)
@@ -83,7 +90,6 @@ function createManagerStore() {
         const data = await native<Bootstrap>({ action: 'bootstrap' })
         if (state.config && state.config !== current && data.config.revision < state.config.revision) return
         acceptBootstrap(data)
-        getPreferencesStore().setTheme(state.config!.settings.theme)
       } catch (reason) {
         report(reason)
       }
@@ -105,7 +111,6 @@ function createManagerStore() {
     state.loading = true
     try {
       acceptBootstrap(await native<Bootstrap>({ action }))
-      getPreferencesStore().setTheme(state.config!.settings.theme)
       clearError()
       await refresh()
     } catch (reason) {
@@ -139,11 +144,11 @@ function createManagerStore() {
     return execute('saveProfile', async () => {
       const result = await native<{ config: Config; profile: Config['profiles'][number] }>({
         action: 'saveProfile',
-        profile: parseProfileInput(value),
+        profile: parseProfileInput(value, getPreferencesStore().locale),
         id: id ?? null,
       })
       state.config = parseConfig(result.config)
-      state.notice = '实例配置已保存。'
+      state.notice = t('profile.saved')
       await refreshLogs().catch(report)
       return result.profile
     }, errorTarget)
@@ -162,10 +167,10 @@ function createManagerStore() {
   async function saveSettings(value: Settings, errorTarget: 'manager' | 'caller' = 'manager') {
     return execute('settings', async () => {
       state.config = parseConfig(
-        await native<Config>({ action: 'saveSettings', settings: parseSettings(value) }),
+        await native<Config>({ action: 'saveSettings', settings: parseSettings(value, getPreferencesStore().locale) }),
       )
-      getPreferencesStore().setTheme(state.config.settings.theme)
-      state.notice = '设置已保存。'
+      applyPreferences(state.config.settings)
+      state.notice = t('settings.saved')
       return true
     }, errorTarget)
   }
@@ -174,8 +179,8 @@ function createManagerStore() {
     kind: 'start' | 'focus' | 'stop' | 'forceStop' | 'restart' | 'applyAppearance',
   ) {
     return execute(id, async () => {
-      const result = await native<{ message: string }>({ action: kind, id })
-      state.notice = result.message
+      const result = await native<NativeMessage>({ action: kind, id })
+      state.notice = nativeMessage(result)
       await refreshLogs()
       return true
     })
@@ -183,7 +188,7 @@ function createManagerStore() {
   async function remove(id: string) {
     return execute(id, async () => {
       state.config = parseConfig(await native<Config>({ action: 'removeProfile', id }))
-      state.notice = '已移除管理记录，原资料完整保留。'
+      state.notice = t('instances.removed')
       await refreshLogs()
       return true
     })

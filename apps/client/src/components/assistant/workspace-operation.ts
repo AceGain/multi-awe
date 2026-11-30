@@ -1,19 +1,22 @@
 import { operationPath, type LocalComputerInput, type WorkspaceToolName } from '@multi-awe/shared/assistant-local'
+import { translate, type MessageKey, type Translate } from '@/i18n'
 
-const titles: Record<WorkspaceToolName, string> = {
-  list_files: '列出目录', file_stat: '查看文件属性', grep: '搜索文件内容', edit_file: '替换文件文本',
-  delete: '删除文件或目录', mkdir: '创建目录', ast_edit: '编辑代码结构', apply_patch: '应用补丁',
-  get_process_output: '读取后台进程输出', kill_process: '停止后台进程',
+const titles: Record<WorkspaceToolName, MessageKey> = {
+  list_files: 'localOperation.list', file_stat: 'localOperation.stat', grep: 'localOperation.find', edit_file: 'localOperation.replace',
+  delete: 'localOperation.remove', mkdir: 'localOperation.mkdir', ast_edit: 'localOperation.edit', apply_patch: 'localOperation.patch',
+  get_process_output: 'localOperation.poll', kill_process: 'localOperation.stop',
 }
 
-export function operationTitle(input: LocalComputerInput) {
-  if (input.action === 'agentTool') return { ask_user: '向你提问', web_fetch: '读取网页', web_search: '使用 Tavily 搜索网页', multiAwe: '执行实例管理操作',
-    skill: '加载技能', skill_search: '搜索技能资料', skill_read: '读取技能资料' }[input.tool]
-  if (input.action === 'readFile') return '读取文件'
-  if (input.action === 'writeFile') return '写入文件'
-  if (input.action === 'runCommand') return (input.background ? '后台运行 ' : '运行 ') + (input.shell === 'cmd' ? 'CMD' : 'PowerShell') + ' 命令'
-  if (input.tool === 'delete' && input.args.recursive) return '递归删除目录及内容'
-  return titles[input.tool]
+export function operationTitle(input: LocalComputerInput, t: Translate = translate) {
+  if (input.action === 'agentTool') return { ask_user: t('localOperation.ask'), web_fetch: t('localOperation.fetch'), web_search: t('localOperation.search'), multiAwe: t('localOperation.desktopAction'),
+    skill: t('localOperation.loadSkill'), skill_search: t('localOperation.searchSkill'), skill_read: t('localOperation.readSkill') }[input.tool]
+  if (input.action === 'readFile') return t('localOperation.read')
+  if (input.action === 'writeFile') return t('localOperation.write')
+  if (input.action === 'runCommand') return t(input.background ? 'localOperation.backgroundCommand' : 'localOperation.command', {
+    shell: input.shell === 'cmd' ? 'CMD' : 'PowerShell',
+  })
+  if (input.tool === 'delete' && input.args.recursive) return t('localOperation.removeTree')
+  return t(titles[input.tool])
 }
 
 export function operationTarget(input: LocalComputerInput) {

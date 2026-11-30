@@ -6,11 +6,12 @@ import { Card } from '@astryxdesign/core/Card'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Boxes, FolderInput, GripVertical, Plus, RefreshCw } from 'lucide-react'
-import { appLabels, formatBytes, proxyLabels, type Candidate, type Profile } from '@multi-awe/shared'
+import { appLabels, formatBytes, type Candidate, type Profile } from '@multi-awe/shared'
 import {
   InstanceActionButtons, InstanceStatusBadge, type InstanceActionProps, type instanceStatus,
 } from '@/components/InstanceControls'
 import InstanceMark from '@/components/InstanceMark'
+import { useTranslate, type MessageKey } from '@/i18n'
 
 type InstanceRow = {
   profile: Profile
@@ -36,13 +37,14 @@ export type InstancesPageProps = {
   onAction: (id: string, kind: Parameters<InstanceActionProps['onAction']>[0]) => void
 }
 
-const sourceLabels: Record<Profile['source'], string> = {
-  default: '系统默认实例', imported: '已有资料', managed: '独立资料',
+const sourceLabels: Record<Profile['source'], MessageKey> = {
+  default: 'instances.defaultInstance', imported: 'instances.existingData', managed: 'instances.isolatedData',
 }
 
 type GridProps = Pick<InstancesPageProps, 'rows' | 'dragDisabled' | 'reordering' | 'onAction' | 'onEdit' | 'onReorder'>
 
 function InstanceGrid(props: GridProps) {
+  const t = useTranslate()
   const { rows, dragDisabled, reordering, onAction, onEdit } = props
   const grid = useRef<HTMLDivElement>(null)
   const current = useRef(props)
@@ -93,11 +95,11 @@ function InstanceGrid(props: GridProps) {
   }
 
   return (
-    <div ref={grid} role="list" aria-label="实例" aria-busy={reordering || undefined}
+    <div ref={grid} role="list" aria-label={t('instances.title')} aria-busy={reordering || undefined}
       className="grid min-w-0 grid-cols-1 gap-3 @min-[90rem]/workspace:grid-cols-2">
       {rows.map(({ profile, href, metrics, controls, status }) => {
-        const description = [appLabels[profile.app], profile.note || sourceLabels[profile.source]].join(' · ')
-        const proxy = profile.source === 'default' ? '应用自行管理' : proxyLabels[profile.proxy.mode]
+        const description = [appLabels[profile.app], profile.note || t(sourceLabels[profile.source])].join(' · ')
+        const proxy = t(profile.source === 'default' ? 'instances.appManaged' : `proxy.${profile.proxy.mode}`)
         return (
           <Card key={profile.id} data-profile-id={profile.id} role="listitem" className="min-w-0">
             <div className="flex h-full min-w-0 flex-col gap-3">
@@ -111,15 +113,15 @@ function InstanceGrid(props: GridProps) {
                 </a>
                 <InstanceStatusBadge {...status} />
                 <Button isIconOnly variant="ghost" size="sm" icon={<GripVertical size={16} />}
-                  label={`调整 ${profile.name} 的顺序`} tooltip="拖动排序，或按方向键调整顺序"
+                  label={t('instances.reorder', { name: profile.name })} tooltip={t('instances.reorderHelp')}
                   data-drag-handle="" aria-disabled={dragDisabled} aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
                   className="touch-none cursor-grab active:cursor-grabbing aria-disabled:cursor-default aria-disabled:opacity-50"
                   onKeyDown={event => { void moveByKey(profile.id, event) }} />
               </div>
               <dl className="grid grid-cols-[0.85fr_1fr_1.25fr] divide-x divide-border rounded-md bg-muted/60 py-2">
                 <Metric label="CPU" value={metrics.cpu == null ? '—' : metrics.cpu.toFixed(1) + '%'} />
-                <Metric label="内存" value={formatBytes(metrics.memory)} />
-                <Metric label="代理" value={proxy} />
+                <Metric label={t('process.memory')} value={formatBytes(metrics.memory)} />
+                <Metric label={t('instances.proxy')} value={proxy} />
               </dl>
               <div className="mt-auto">
                 <InstanceActionButtons controls={controls} profileName={profile.name} app={profile.app} editable detailsHref={href}
@@ -154,40 +156,41 @@ function ToolbarButton({ label, icon, disabled, onClick }: {
 }
 
 export function InstancesPage(props: InstancesPageProps) {
+  const t = useTranslate()
   const { rows, candidates, canRefresh, canCreate, onRefresh, onCreate, onImport } = props
   const [importing, setImporting] = useState(false)
   const descriptionId = useId()
   const toolbar = document.getElementById('page-actions')
   return (
-    <section aria-label="实例列表" className="flex min-w-0 flex-col gap-3">
+    <section aria-label={t('instances.list')} className="flex min-w-0 flex-col gap-3">
       {toolbar && createPortal(<>
-        <ToolbarButton label="刷新" icon={<RefreshCw size={16} />} disabled={!canRefresh} onClick={onRefresh} />
-        <ToolbarButton label="新增" icon={<Plus size={16} />} disabled={!canCreate} onClick={() => onCreate('managed')} />
-        {candidates.length > 0 && <ToolbarButton label="接入已有资料" icon={<FolderInput size={16} />}
+        <ToolbarButton label={t('common.refresh')} icon={<RefreshCw size={16} />} disabled={!canRefresh} onClick={onRefresh} />
+        <ToolbarButton label={t('instances.add')} icon={<Plus size={16} />} disabled={!canCreate} onClick={() => onCreate('managed')} />
+        {candidates.length > 0 && <ToolbarButton label={t('instances.attach')} icon={<FolderInput size={16} />}
           onClick={() => setImporting(true)} />}
       </>, toolbar)}
       {rows.length ? <InstanceGrid {...props} /> : (
         <Card minHeight={256} className="grid place-content-center">
-          <EmptyState title="尚未配置实例" headingLevel={2} icon={<Boxes size={24} />}
-            description={props.loading ? '正在读取本地配置…' : '创建独立环境，或接入原版 A 与已有 B。'}
+          <EmptyState title={t('instances.empty')} headingLevel={2} icon={<Boxes size={24} />}
+            description={props.loading ? t('instances.loading') : t('instances.emptyHelp')}
             actions={<>
-              <Button variant="primary" label="新建实例" isDisabled={!canCreate} onClick={() => onCreate('managed')} />
-              <Button label="接入默认 A" isDisabled={!canCreate} onClick={() => onCreate('default')} />
+              <Button variant="primary" label={t('instances.create')} isDisabled={!canCreate} onClick={() => onCreate('managed')} />
+              <Button label={t('instances.attachDefault')} isDisabled={!canCreate} onClick={() => onCreate('default')} />
             </>} />
         </Card>
       )}
       {importing && <Dialog isOpen purpose="form" role="alertdialog" onOpenChange={setImporting} width={480}
         aria-describedby={descriptionId}>
-        <DialogHeader title="接入已有资料" />
+        <DialogHeader title={t('instances.attach')} />
         <div className="flex flex-col gap-3">
-          <p id={descriptionId}>选择要接入的资料，确认配置后保存。已有资料会保留在原目录。</p>
+          <p id={descriptionId}>{t('instances.attachHelp')}</p>
           <div className="flex max-h-64 flex-col gap-2 overflow-y-auto">
             {candidates.map(candidate => (
-              <Button key={candidate.root} label={`接入 ${candidate.name}`} tooltip={candidate.root}
+              <Button key={candidate.root} label={t('instances.attachCandidate', { name: candidate.name })} tooltip={candidate.root}
                 onClick={() => { setImporting(false); onImport(candidate) }} />
             ))}
           </div>
-          <div className="flex justify-end"><Button label="取消" data-autofocus="" onClick={() => setImporting(false)} /></div>
+          <div className="flex justify-end"><Button label={t('common.cancel')} data-autofocus="" onClick={() => setImporting(false)} /></div>
         </div>
       </Dialog>}
     </section>

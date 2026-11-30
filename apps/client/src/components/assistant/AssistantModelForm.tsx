@@ -9,6 +9,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { useAssistantStore, type AssistantModelSettings, type AssistantProfile } from '@/stores/assistant'
 import AssistantModelPicker, { providerPattern } from './AssistantModelPicker'
+import { useTranslate } from '@/i18n'
 
 type Protocol = NonNullable<AssistantProfile['api']>
 type Draft = Omit<AssistantProfile, 'id' | 'name' | 'createdAt' | 'updatedAt' | 'baseUrl' | 'timeoutMs'> & {
@@ -23,24 +24,24 @@ const protocols: { value: Protocol; label: string }[] = [
   { value: 'anthropic-messages', label: 'Messages' },
 ]
 const reasoningOptions = [
-  { value: 'default', label: '默认' },
-  { value: 'low', label: '低' },
-  { value: 'medium', label: '中' },
-  { value: 'high', label: '高' },
+  { value: 'default', label: 'model.defaultEffort' },
+  { value: 'low', label: 'model.low' },
+  { value: 'medium', label: 'model.medium' },
+  { value: 'high', label: 'model.high' },
 ] as const
 const runtimeFields = [
-  { name: 'timeoutSeconds', label: '请求超时（秒）', placeholder: '服务默认', min: 1, max: 600, step: 0.001 },
-  { name: 'maxRetries', label: '失败重试次数', placeholder: 'SDK 默认', min: 0, max: 10, step: 1 },
-  { name: 'maxSteps', label: '最大工具步骤', placeholder: '服务默认', min: 1, max: 50, step: 1 },
+  { name: 'timeoutSeconds', label: 'model.timeout', placeholder: 'model.serviceDefault', min: 1, max: 600, step: 0.001 },
+  { name: 'maxRetries', label: 'model.maxRetries', placeholder: 'model.sdkDefault', min: 0, max: 10, step: 1 },
+  { name: 'maxSteps', label: 'model.maxSteps', placeholder: 'model.serviceDefault', min: 1, max: 50, step: 1 },
 ] as const
 const legacyFields = [
-  { name: 'temperature', label: 'Temperature' },
-  { name: 'topP', label: 'Top P' },
-  { name: 'topK', label: 'Top K' },
-  { name: 'presencePenalty', label: 'Presence Penalty' },
-  { name: 'frequencyPenalty', label: 'Frequency Penalty' },
-  { name: 'stopSequences', label: '停止序列' },
-  { name: 'seed', label: '随机种子' },
+  { name: 'temperature', label: 'model.temperature' },
+  { name: 'topP', label: 'model.topP' },
+  { name: 'topK', label: 'model.topK' },
+  { name: 'presencePenalty', label: 'model.presencePenalty' },
+  { name: 'frequencyPenalty', label: 'model.frequencyPenalty' },
+  { name: 'stopSequences', label: 'model.stopSequences' },
+  { name: 'seed', label: 'model.seed' },
 ] as const
 
 function makeDraft(profile?: AssistantProfile): Draft {
@@ -94,6 +95,7 @@ type NumericName = 'maxOutputTokens' | typeof runtimeFields[number]['name']
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:@-]*(\/[a-zA-Z0-9][a-zA-Z0-9._:@-]*)*$/
 
 export default function AssistantModelForm({ settings, providerInputRef }: Props) {
+  const t = useTranslate()
   const assistant = useAssistantStore()
   const id = useId()
   const [draft, setDraft] = useState(makeDraft)
@@ -112,8 +114,8 @@ export default function AssistantModelForm({ settings, providerInputRef }: Props
   const previousConnection = !!assistant.savedProfile && endpoint.provider === assistant.savedProfile.provider &&
     endpoint.baseUrl === assistant.savedProfile.baseUrl
   const legacySettings = legacyFields.filter(({ name }) => draft[name] !== undefined)
-  const providerError = !providerPattern.test(draft.provider.trim()) ? '请填写由字母、数字和连字符组成的供应商名称。' : undefined
-  const modelError = !modelPattern.test(draft.modelId.trim()) ? '请输入供应商提供的模型 ID。' : undefined
+  const providerError = !providerPattern.test(draft.provider.trim()) ? t('model.invalidProvider') : undefined
+  const modelError = !modelPattern.test(draft.modelId.trim()) ? t('model.missingModel') : undefined
 
   async function loadConfiguration() {
     const request = ++loadId.current
@@ -163,15 +165,15 @@ export default function AssistantModelForm({ settings, providerInputRef }: Props
       const key = draft.apiKey.trim() || undefined
       if (action === 'test') {
         await assistant.testProfile(profile, key)
-        setNotice('连接验证通过')
+        setNotice(t('model.verified'))
       } else {
         const saved = await assistant.saveAndActivateProfile(profile, key)
         setDraft(makeDraft(saved))
         setSubmitted(false)
         setAutoFetchModels(false)
-        setNotice('配置已保存并启用')
+        setNotice(t('model.enabled'))
       }
-    } catch (cause) { setFailure(cause instanceof Error ? cause.message : '供应商请求失败。') }
+    } catch (cause) { setFailure(cause instanceof Error ? cause.message : t('model.requestFailed')) }
     finally { pending.current = false; setOperation(undefined) }
   }
   // Native number inputs retain the browser's empty, range and step validation on submission.
@@ -183,61 +185,61 @@ export default function AssistantModelForm({ settings, providerInputRef }: Props
         onChange={event => update(name, event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} />
     </Field>
   }
-  if (assistant.profilesLoading || !ready && !assistant.profilesError) return <p role="status">正在读取配置…</p>
-  if (assistant.profilesError) return <Banner collapsible={false} status="error" title="无法读取供应商配置" description={assistant.profilesError}>
-    <Button size="sm" label="重新读取" onClick={loadConfiguration} />
+  if (assistant.profilesLoading || !ready && !assistant.profilesError) return <p role="status">{t('model.reading')}</p>
+  if (assistant.profilesError) return <Banner collapsible={false} status="error" title={t('model.loadFailed')} description={assistant.profilesError}>
+    <Button size="sm" label={t('settings.reload')} onClick={loadConfiguration} />
   </Banner>
 
   return <form className="grid min-w-0 gap-4" onSubmit={submit}>
     <div className="grid min-w-0 gap-4"
       onFocus={() => setAutoFetchModels(false)}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setAutoFetchModels(true) }}>
-      <TextInput ref={providerInputRef} width="100%" label="供应商名称" value={draft.provider} placeholder="例如 openai" {...{ maxLength: 128 }}
+      <TextInput ref={providerInputRef} width="100%" label={t('model.providerName')} value={draft.provider} placeholder={t('model.providerPlaceholder')} {...{ maxLength: 128 }}
         isDisabled={disabled} onChange={changeProvider}
         status={submitted && providerError ? { type: 'error', message: providerError } : undefined} />
-      <TextInput width="100%" label="API 地址" type="url" value={draft.baseUrl} {...{ maxLength: 2048 }}
-        placeholder={defaultAddress ?? 'https://api.example.com/v1'} labelTooltip={defaultAddress ? '留空使用供应商默认地址。' : undefined}
+      <TextInput width="100%" label={t('model.apiEndpoint')} type="url" value={draft.baseUrl} {...{ maxLength: 2048 }}
+        placeholder={defaultAddress ?? 'https://api.example.com/v1'} labelTooltip={defaultAddress ? t('model.endpointHelp') : undefined}
         isDisabled={disabled} onChange={value => update('baseUrl', value)} />
-      <RadioList label="接口格式" value={draft.api ?? 'default'} orientation="horizontal" controlClassName="flex-wrap" size="sm"
+      <RadioList label={t('model.protocol')} value={draft.api ?? 'default'} orientation="horizontal" controlClassName="flex-wrap" size="sm"
         isDisabled={disabled} onChange={value => update('api', protocols.find(option => option.value === value)?.value)}>
-        <RadioListItem value="default" label="供应商默认" />
+        <RadioListItem value="default" label={t('model.providerDefault')} />
         {protocols.map(option => <RadioListItem key={option.value} {...option} />)}
       </RadioList>
-      <TextInput width="100%" label="API 密钥" type="password" autoComplete="new-password" value={draft.apiKey} {...{ maxLength: 8192 }}
-        placeholder={previousConnection ? '留空以保留现有凭据' : '输入供应商 API 密钥'}
-        labelTooltip={previousConnection ? undefined : '使用环境变量或无需认证的本地服务时可留空。'}
+      <TextInput width="100%" label={t('model.apiKey')} type="password" autoComplete="new-password" value={draft.apiKey} {...{ maxLength: 8192 }}
+        placeholder={previousConnection ? t('model.keepKey') : t('model.enterKey')}
+        labelTooltip={previousConnection ? undefined : t('model.apiKeyHelp')}
         isDisabled={disabled} onChange={value => update('apiKey', value)} />
     </div>
     <div className="grid gap-4 @min-[35rem]/settings:grid-cols-[minmax(0,1fr)_9rem]">
       <AssistantModelPicker {...endpoint} apiKey={draft.apiKey.trim()} defaultAddress={defaultAddress}
         previousConnection={previousConnection} autoFetch={autoFetchModels} modelId={draft.modelId} disabled={disabled}
         error={submitted ? modelError : undefined} onChange={value => update('modelId', value)} />
-      {numeric('maxOutputTokens', '输出 Token 上限', '模型默认', 1, 200000, 1)}
+      {numeric('maxOutputTokens', t('model.maxOutputTokens'), t('model.modelDefault'), 1, 200000, 1)}
     </div>
-    {supportsAssistantReasoning(endpoint) && <Field label="推理强度" inputID={id + 'effort'} isGroupLabel
-      description="较高的强度通常需要更长的响应时间和更多 Token。">
-      <SegmentedControl label="推理强度" id={id + 'effort'} value={draft.reasoningEffort ?? 'default'} isDisabled={disabled}
+    {supportsAssistantReasoning(endpoint) && <Field label={t('assistant.reasoningEffort')} inputID={id + 'effort'} isGroupLabel
+      description={t('model.reasoningHelp')}>
+      <SegmentedControl label={t('assistant.reasoningEffort')} id={id + 'effort'} value={draft.reasoningEffort ?? 'default'} isDisabled={disabled}
         onChange={value => { if (value === 'default' || value === 'low' || value === 'medium' || value === 'high') update('reasoningEffort', value === 'default' ? undefined : value) }}>
-        {reasoningOptions.map(option => <SegmentedControlItem key={option.value} {...option} />)}
+        {reasoningOptions.map(({ value, label }) => <SegmentedControlItem key={value} value={value} label={t(label)} />)}
       </SegmentedControl>
     </Field>}
     <div className="grid gap-4 @min-[32rem]/settings:grid-cols-3">
-      {runtimeFields.map(({ name, label, placeholder, min, max, step }) => numeric(name, label, placeholder, min, max, step))}
+      {runtimeFields.map(({ name, label, placeholder, min, max, step }) => numeric(name, t(label), t(placeholder), min, max, step))}
     </div>
-    {!!legacySettings.length && <Banner collapsible={false} status="info" title="已有兼容参数" description="这些选项来自已保存的配置。模型拒绝时，可清除后重新测试。">
+    {!!legacySettings.length && <Banner collapsible={false} status="info" title={t('model.compatibility')} description={t('model.compatibilityHelp')}>
       <dl className="flex flex-wrap gap-x-4 gap-y-1">
         {legacySettings.map(({ name, label }) => <div key={name} className="flex gap-1">
-          <dt>{label}</dt><dd className="break-all font-mono">{Array.isArray(draft[name]) ? JSON.stringify(draft[name]) : String(draft[name])}</dd>
+          <dt>{t(label)}</dt><dd className="break-all font-mono">{Array.isArray(draft[name]) ? JSON.stringify(draft[name]) : String(draft[name])}</dd>
         </div>)}
       </dl>
-      <Button size="sm" label="清除兼容参数" isDisabled={disabled} onClick={clearLegacy} />
+      <Button size="sm" label={t('model.clearCompatibility')} isDisabled={disabled} onClick={clearLegacy} />
     </Banner>}
-    {failure && <Banner collapsible={false} status="error" title="操作未完成" description={failure} />}
+    {failure && <Banner collapsible={false} status="error" title={t('common.operationFailed')} description={failure} />}
     <div className="flex flex-wrap items-center justify-end gap-2">
       {notice && <p className="mr-auto flex items-center gap-1 text-sm text-success" role="status"><Check size={14} />{notice}</p>}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="submit" size="sm" variant="primary" className="order-last" label={operation === 'save' ? '正在保存…' : '保存并启用'} isDisabled={disabled} />
-        <Button type="submit" size="sm" value="test" label={operation === 'test' ? '正在测试…' : '测试连接'} icon={<Plug size={14} />} isDisabled={disabled} />
+        <Button type="submit" size="sm" variant="primary" className="order-last" label={operation === 'save' ? t('model.saving') : t('model.saveAndEnable')} isDisabled={disabled} />
+        <Button type="submit" size="sm" value="test" label={operation === 'test' ? t('model.testing') : t('model.test')} icon={<Plug size={14} />} isDisabled={disabled} />
       </div>
     </div>
   </form>

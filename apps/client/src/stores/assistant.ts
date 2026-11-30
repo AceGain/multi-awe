@@ -12,13 +12,13 @@ import {
 import {
   clearAttachments, deleteAttachment, loadAttachmentPreview, uploadAttachment, maxAttachmentsPerMessage, maxAttachmentBytesPerMessage, type AssistantAttachment,
 } from '@/services/assistant-attachments'
-import { stateLabels } from '@multi-awe/shared'
 import { desktop } from '@/services/native'
 import {
   prepareAssistantAction, submitAssistantAction, type AssistantPlan, type AssistantToolOutput, type AssistantValue, type DesktopAuthorizer,
 } from '@/services/assistant-actions'
 import * as v from 'valibot'
 import { getManagerStore } from '@/stores/manager'
+import { translate as t, type MessageKey } from '@/i18n'
 
 type Endpoint = { url: string; token: string }
 type StoredConversation = { snapshot: string | null; revision: number }
@@ -86,16 +86,18 @@ class AssistantRequestError extends Error {
 function messageFor(error: unknown) {
   if (typeof error === 'string') return error
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') return error.message
-  return '助手请求失败。'
+  return t('assistant.requestFailed')
 }
 
 function result(status: AssistantToolOutput['status'], message: string): Result {
   return { kind: 'result', output: { status, message } }
 }
 
-const toggleOptions: { id: Effort; label: string }[] = [{ id: 'default', label: '默认' }, { id: 'enabled', label: '开启思考' }]
-const reasoningOptions: { id: Effort; label: string }[] = [
-  { id: 'default', label: '默认' }, { id: 'low', label: '低' }, { id: 'medium', label: '中' }, { id: 'high', label: '高' },
+type EffortOption = { id: Effort; label: MessageKey }
+const toggleOptions: EffortOption[] = [{ id: 'default', label: 'model.defaultEffort' }, { id: 'enabled', label: 'assistant.enableThinking' }]
+const reasoningOptions: EffortOption[] = [
+  { id: 'default', label: 'model.defaultEffort' }, { id: 'low', label: 'model.low' },
+  { id: 'medium', label: 'model.medium' }, { id: 'high', label: 'model.high' },
 ]
 const activeProfileStorageKey = 'multi-awe.assistant.active-profile.v1'
 const browserSecrets = new Map<string, string>()
@@ -172,7 +174,7 @@ export function createAssistantStore() {
       if (isAgnesThinkingChat(settings)) return 'toggle'
       return supportsAssistantReasoning(settings) ? 'effort' : 'none'
     },
-    get effortOptions(): { id: Effort; label: string }[] {
+    get effortOptions(): EffortOption[] {
       return this.reasoningMode === 'toggle' ? toggleOptions : reasoningOptions
     },
     get activeEffort(): Effort {
@@ -200,12 +202,12 @@ export function createAssistantStore() {
         }
         if (part.local && !part.output) {
           cards[part.toolCallId] = { busy: false, revision: 0, local: part.local,
-            error: part.local.decision ? '上次请求的结果尚未收到。可以核对同一次调用的执行结果。' : undefined }
+            error: part.local.decision ? t('assistant.verifyLastCall') : undefined }
           continue
         }
         // An interrupted desktop command may already have taken effect. Never dispatch it again on hydration.
         if (!part.output) {
-          part.output = { status: 'cancelled', message: '上次会话中断，请核对本机状态后再发起操作。', approval: part.approval }
+          part.output = { status: 'cancelled', message: t('assistant.previousInterrupted'), approval: part.approval }
           if (!conversation.current.pending) {
             conversation.current.pending = makeTurn({ type: 'tool-result', toolCallId: part.toolCallId, output: part.output })
           }
@@ -213,7 +215,7 @@ export function createAssistantStore() {
         cards[part.toolCallId] = { busy: false, revision: 0, local: part.local, plan: { kind: 'result', output: part.output } }
       }
     }
-    if (conversation.current.pending) state.error = new Error('上次回复尚未完成，可以重试。')
+    if (conversation.current.pending) state.error = new Error(t('assistant.previousReplyIncomplete'))
   }
   if (!desktop) restoreCards()
 
@@ -271,7 +273,7 @@ export function createAssistantStore() {
 
   async function assistantFetch(path: string, init?: RequestInit) {
     const address = endpoint
-    if (!address) throw new Error('尚未连接助手服务。')
+    if (!address) throw new Error(t('assistant.disconnected'))
     const headers = new Headers(init?.headers)
     headers.set('Authorization', `Bearer ${address.token}`)
     let response: Response
@@ -279,12 +281,12 @@ export function createAssistantStore() {
       response = await fetch(new URL(path, address.url), { ...init, headers, redirect: 'error' })
     } catch (error) {
       if (init?.signal?.aborted) throw error
-      throw new Error('与助手服务的连接已中断，请重新连接。', { cause: error })
+      throw new Error(t('assistant.connectionLost'), { cause: error })
     }
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => undefined)
       const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
-        ? body.error : `助手服务请求失败（HTTP ${response.status}）。`
+        ? body.error : t('assistant.httpError', { status: response.status })
       const code = body && typeof body === 'object' && 'code' in body && typeof body.code === 'string' ? body.code : undefined
       throw new AssistantRequestError(message, response.status, code)
     }
@@ -295,7 +297,7 @@ export function createAssistantStore() {
     const response = await assistantFetch('/api/assistant', init)
     const body = await response.json() as Partial<AssistantModelSettings>
     if (typeof body.model !== 'string' || typeof body.configured !== 'boolean') {
-      throw new Error('助手服务未返回有效的模型配置。')
+      throw new Error(t('assistant.invalidModelConfig'))
     }
     state.model = {
       model: body.model,
@@ -392,12 +394,12 @@ export function createAssistantStore() {
       signal,
     }).catch((error: unknown) => {
       if (error instanceof AssistantRequestError && error.status === 404) {
-        throw new Error('当前助手服务缺少模型列表接口。请退出 MultiAWE 并重新启动后再试。', { cause: error })
+        throw new Error(t('assistant.noModelEndpoint'), { cause: error })
       }
       throw error
     })
     const body = await response.json() as { models?: AssistantCatalogModel[] }
-    if (!Array.isArray(body.models)) throw new Error('助手服务未返回模型列表。')
+    if (!Array.isArray(body.models)) throw new Error(t('assistant.missingModelList'))
     return body.models
   }
 
@@ -408,13 +410,13 @@ export function createAssistantStore() {
 
   async function saveAndActivateProfile(profile: AssistantProfile, secret?: string) {
     const { requestKey, storedKey } = await credentialForDraft(profile, secret)
-    if (state.busy || state.connecting) throw new Error('请等待当前操作完成后再更换供应商。')
+    if (state.busy || state.connecting) throw new Error(t('assistant.waitBeforeSwitching'))
     await configureProfile(profile, requestKey)
     let saved: AssistantProfile
     try {
       saved = await saveProfile(profile, storedKey)
     } catch (error) {
-      throw new Error(`模型已启用，但未能保存供应商配置。${messageFor(error)}`, { cause: error })
+      throw new Error(t('assistant.providerSaveFailed', { error: messageFor(error) }), { cause: error })
     }
     if (!desktop) localStorage.setItem(activeProfileStorageKey, saved.id)
     state.activeProfileId = saved.id
@@ -448,7 +450,7 @@ export function createAssistantStore() {
         const address = await invoke<Endpoint>('assistant_endpoint')
         const localUrl = new URL(address.url)
         if (localUrl.hostname !== '127.0.0.1' || localUrl.protocol !== 'http:' || !address.token ||
-          localUrl.username || localUrl.password) throw new Error('助手服务地址无效。')
+          localUrl.username || localUrl.password) throw new Error(t('assistant.invalidServiceAddress'))
         endpoint = { url: localUrl.origin, token: address.token }
         await readSettings()
         await syncTavilyKey()
@@ -506,7 +508,7 @@ export function createAssistantStore() {
 
   async function configureProfile(profile: AssistantProfile, apiKey?: string) {
     await readSettings(profileRequest(profile, apiKey))
-    if (!state.model?.configured) throw new Error('请填写模型供应商的 API 密钥。')
+    if (!state.model?.configured) throw new Error(t('assistant.providerKeyRequired'))
     await reconcileProvider()
   }
 
@@ -568,15 +570,15 @@ export function createAssistantStore() {
     const data = plan.output.data as { instanceId?: string; expectedState?: 'running' | 'stopped'; priorPid?: number } | undefined
     if (data?.instanceId && data.expectedState) {
       const runtime = manager.runtime(data.instanceId)
-      const name = manager.profiles.find(profile => profile.id === data.instanceId)?.name ?? '目标实例'
+      const name = manager.profiles.find(profile => profile.id === data.instanceId)?.name ?? t('assistant.targetInstance')
       if (runtime?.error || runtime?.state === 'error') {
         return {
           ...plan, details: [plan.details, runtime.error].filter(Boolean).join('\n'),
-          output: { ...plan.output, status: 'error', message: `${name} · ${runtime.error?.includes('超时') ? '操作超时' : '操作失败'}`, data: { ...data, state: runtime.state } },
+          output: { ...plan.output, status: 'error', message: `${name} · ${t(runtime.error?.includes('超时') ? 'assistant.operationTimedOut' : 'assistantAction.failed')}`, data: { ...data, state: runtime.state } },
         }
       }
       if (runtime?.state === data.expectedState && (!data.priorPid || data.priorPid !== runtime.mainPid)) {
-        return { ...plan, output: { ...plan.output, status: 'ok', message: `${name} · ${stateLabels[data.expectedState]}`, data: { ...data, state: runtime.state } } }
+        return { ...plan, output: { ...plan.output, status: 'ok', message: `${name} · ${t(`status.${data.expectedState}`)}`, data: { ...data, state: runtime.state } } }
       }
     }
   }
@@ -647,7 +649,7 @@ export function createAssistantStore() {
       if (!await persist()) throw new Error(state.storageError)
       if (!execution.stopped) await connect(decision === 'status')
       if (execution.stopped) {
-        output = { status: 'cancelled', message: '本次本机操作请求已停止。' }
+        output = { status: 'cancelled', message: t('assistant.stoppedLocalRequest') }
       } else {
         execution.dispatched = true
         const response = await assistantFetch('/api/assistant/turn/local', jsonPost({ sessionId, toolCallId: id, decision }))
@@ -655,13 +657,13 @@ export function createAssistantStore() {
       }
     } catch (cause) {
       if (execution.stopped) {
-        output = { status: 'error', message: '已请求停止，但未收到本机操作回执。请核对本机状态。' }
+        output = { status: 'error', message: t('assistant.stoppedNoReceipt') }
       } else if (cause instanceof AssistantRequestError && cause.code === 'TOOL_CONTEXT_LOST') {
-        output = { status: 'error', message: '助手服务已失去这次调用的记录，无法核实执行结果。请先检查本机状态。' }
+        output = { status: 'error', message: t('assistant.lostCallRecord') }
       } else if (cause instanceof AssistantRequestError &&
           (cause.code === 'LOCAL_DECISION_MISSING' || (cause.status === 403 && decision === 'approve'))) {
         card.local.decision = undefined
-        cards[id] = { ...card, busy: false, error: '请核对本机操作并确认。' }
+        cards[id] = { ...card, busy: false, error: t('assistant.reviewLocalAction') }
         await persist()
         return
       } else {
@@ -675,7 +677,7 @@ export function createAssistantStore() {
     }
     if (execution.stopped) {
       finishStoppedReply()
-      if (output.status === 'pending') output = { status: 'error', message: '已请求停止，尚未收到执行结果。请核对本机状态。' }
+      if (output.status === 'pending') output = { status: 'error', message: t('assistant.stopPending') }
     }
     await complete(id, { kind: 'result', output }, !execution.stopped)
   }
@@ -686,16 +688,16 @@ export function createAssistantStore() {
     const sessionId = conversation.current.sessionId
     state.runningLocal = execution
     const authorize: DesktopAuthorizer = async (operation, confirmed) => {
-      if (execution.stopped) throw new Error('本次桌面操作已停止。')
+      if (execution.stopped) throw new Error(t('assistant.stoppedDesktopAction'))
       const response = await assistantFetch('/api/assistant/turn/desktop', jsonPost({ sessionId, toolCallId: id, operation, confirmed }))
       const receipt = v.safeParse(desktopApprovalResponseSchema, await response.json())
-      if (!receipt.success) throw new Error('助手服务未返回有效的桌面审批结果。')
+      if (!receipt.success) throw new Error(t('assistant.invalidApproval'))
       if (receipt.output.decision !== 'confirm') {
         const part = state.messages.at(-1)?.parts.find(part => part.type === 'tool' && part.toolCallId === id)
         if (part?.type === 'tool') part.approval = receipt.output.approval
-        if (!await persist()) throw new Error(state.storageError || '未能保存桌面审批记录。')
+        if (!await persist()) throw new Error(state.storageError || t('assistant.approvalSaveFailed'))
       }
-      if (execution.stopped) throw new Error('本次桌面操作已停止。')
+      if (execution.stopped) throw new Error(t('assistant.stoppedDesktopAction'))
       return receipt.output
     }
     try {
@@ -703,7 +705,7 @@ export function createAssistantStore() {
       return { plan, continueChat: !execution.stopped }
     } catch (cause) {
       if (!execution.stopped) throw cause
-      return { plan: result('cancelled', '本次桌面操作已停止。'), continueChat: false }
+      return { plan: result('cancelled', t('assistant.stoppedDesktopAction')), continueChat: false }
     } finally {
       if (execution.stopped) finishStoppedReply()
       state.runningLocal = undefined
@@ -754,8 +756,8 @@ export function createAssistantStore() {
   function cancel(id: string) {
     const card = cards[id]
     if (card?.local) { void decideLocal(id, 'decline'); return }
-    if (card && !card.busy && !card.plan && card.question) { void complete(id, result('cancelled', '已跳过这个问题。')); return }
-    if (card && !card.busy && card.plan?.kind === 'form') void complete(id, result('cancelled', '已取消。'))
+    if (card && !card.busy && !card.plan && card.question) { void complete(id, result('cancelled', t('assistant.questionSkipped'))); return }
+    if (card && !card.busy && card.plan?.kind === 'form') void complete(id, result('cancelled', t('assistant.actionCanceled')))
   }
 
   function localAction(action: AssistantAction) {
@@ -791,10 +793,10 @@ export function createAssistantStore() {
       await connect(reconnect)
       controller.signal.throwIfAborted()
       if (!state.model?.configured || state.providerRestoreError) {
-        throw new Error(state.providerRestoreError || state.connectionError || '请先配置 AI 供应商。')
+        throw new Error(state.providerRestoreError || state.connectionError || t('assistant.configureFirst'))
       }
       if (state.modelChange || (expectedProvider && expectedProvider !== connectionKey())) {
-        throw new Error('当前供应商已改变，请确认配置后重试。')
+        throw new Error(t('assistant.providerChanged'))
       }
       if (turn.dispatched === false) {
         // A reload after this write must treat the turn as possibly sent.
@@ -844,7 +846,7 @@ export function createAssistantStore() {
             cards[event.toolCallId] = { busy: false, revision: 0, local, plan: { kind: 'result', output: event.output } }
           } else await complete(event.toolCallId, { kind: 'result', output: event.output }, false)
         } else if (event.type === 'tool') {
-          if (tool) throw new Error('助手同时请求了多个本机操作。')
+          if (tool) throw new Error(t('assistant.multipleActions'))
           tool = event
         }
       }
@@ -877,7 +879,7 @@ export function createAssistantStore() {
         // A restarted sidecar can summarize the saved result without running the desktop operation again.
         for (const [id, card] of Object.entries(cards)) {
           if (card.local && card.plan?.kind === 'result' && card.plan.output.status === 'pending') {
-            await complete(id, { kind: 'result', output: { status: 'error', message: '助手服务缺少执行回执。请核对本机状态。' } }, false)
+            await complete(id, { kind: 'result', output: { status: 'error', message: t('assistant.missingReceipt') } }, false)
           }
         }
         turn.retryGeneration = true
@@ -955,7 +957,7 @@ export function createAssistantStore() {
       if (current?.dispatched || local?.dispatched) {
         await assistantFetch('/api/assistant/turn/abort', jsonPost({ sessionId: conversation.current.sessionId }))
       }
-    } catch (cause) { current?.controller.abort(); state.error = new Error('未能确认服务端已停止。' + messageFor(cause)) }
+    } catch (cause) { current?.controller.abort(); state.error = new Error(t('assistant.stopUnconfirmed') + messageFor(cause)) }
     finally {
       await persist()
       state.stopping = false
@@ -998,11 +1000,11 @@ export function createAssistantStore() {
     if (state.busy || conversation.current.pending) return
     state.uploadError = ''
     if (files.length + conversation.current.attachments.length > maxAttachmentsPerMessage) {
-      state.uploadError = '每条消息最多添加 4 个附件。'
+      state.uploadError = t('assistant.attachmentLimit')
       return
     }
     if (files.reduce((n, f) => n + f.size, 0) + conversation.current.attachments.reduce((n, f) => n + f.size, 0) > maxAttachmentBytesPerMessage) {
-      state.uploadError = '每条消息的附件总大小最多为 16 MiB。'
+      state.uploadError = t('assistant.attachmentSizeLimit')
       return
     }
     state.uploading = true
@@ -1049,7 +1051,7 @@ export function createAssistantStore() {
         await assistantFetch('/api/assistant/turn/reset', jsonPost({ sessionId: previous.sessionId }))
         await clearAttachments(assistantFetch, previous.sessionId)
       }
-    } catch (cause) { state.uploadError = '新对话已建立，清理上一轮会话失败。' + messageFor(cause) }
+    } catch (cause) { state.uploadError = t('assistant.chatCleanupFailed') + messageFor(cause) }
     finally { state.uploading = false }
   }
 

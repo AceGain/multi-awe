@@ -1,6 +1,7 @@
 import {
   attachmentValidationError, type AssistantAttachment,
 } from '@multi-awe/shared/assistant-attachments'
+import { translate as t } from '@/i18n'
 
 export {
   attachmentAccept, maxAttachmentsPerMessage, maxAttachmentBytesPerMessage, type AssistantAttachment,
@@ -34,7 +35,7 @@ export async function loadAttachmentPreview(fetcher: AssistantFetch, sessionId: 
   const data = await response.blob()
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onerror = () => reject(new Error('附件预览读取失败。'))
+    reader.onerror = () => reject(new Error(t('attachments.previewFailed')))
     reader.onload = () => resolve(String(reader.result))
     reader.readAsDataURL(data)
   })

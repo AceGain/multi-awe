@@ -22,27 +22,30 @@ import AppearancePanel from './AppearancePanel'
 import SessionMaintenancePanel from './SessionMaintenancePanel'
 import { panels, sectionIds } from './panels'
 import { SettingsSearchInput, SettingsSearchResults, useSettingsSearch } from './SettingsSearch'
+import { useTranslate } from '@/i18n'
 
 const AssistantSettings = lazy(() => import('@/components/assistant/AssistantSettings'))
 const dialogHeight = 'min(800px, calc(100dvh - 2rem))'
 
 function GeneralPanel() {
+  const t = useTranslate()
   const manager = useManagerStore()
-  if (!desktop) return <p>请在桌面应用中管理本机设置。</p>
+  if (!desktop) return <p>{t('settings.desktopRequired')}</p>
   if (manager.error && (!manager.config || manager.errorCode === 'CONFIG_CORRUPT')) {
-    return <Banner collapsible={false} status="error" title="配置读取失败" description={manager.error}>
+    return <Banner collapsible={false} status="error" title={t('settings.configFailed')} description={manager.error}>
       <HStack gap={2} wrap="wrap">
-        <Button size="sm" label="重新读取" isDisabled={manager.loading} onClick={() => manager.load()} />
+        <Button size="sm" label={t('settings.reload')} isDisabled={manager.loading} onClick={() => manager.load()} />
         {manager.errorCode === 'CONFIG_CORRUPT' && manager.backupAvailable &&
-          <Button size="sm" label="从备份恢复，保留原文件" isDisabled={manager.loading} onClick={() => manager.load('restore')} />}
+          <Button size="sm" label={t('settings.restore')} isDisabled={manager.loading} onClick={() => manager.load('restore')} />}
       </HStack>
     </Banner>
   }
   if (manager.config) return <ManagerSettings key={manager.config.revision} settings={manager.config.settings} />
-  return manager.loading && <p role="status">正在读取本机配置与安装信息…</p>
+  return manager.loading && <p role="status">{t('workspace.readingConfig')}</p>
 }
 
 export default function SettingsDialog() {
+  const t = useTranslate()
   const settings = useSettingsDialogStore()
   const section = settings.section
   const panel = panels[section]
@@ -57,42 +60,42 @@ export default function SettingsDialog() {
     settings.section = value
     search.setQuery('')
   }
-  const close = <IconButton label="关闭设置" variant="ghost" size="sm" icon={<Icon icon="close" size="sm" />}
+  const close = <IconButton label={t('settings.close')} variant="ghost" size="sm" icon={<Icon icon="close" size="sm" />}
     onClick={() => { settings.open = false }} />
   const sectionButtons = sectionIds.map(id => {
     const { label, icon } = panels[id]
     const glyph = <Icon icon={icon} size="sm" color="primary" />
     return isNarrow
-      ? <Button key={id} label={label} icon={glyph} variant={id === section ? 'secondary' : 'ghost'}
+      ? <Button key={id} label={t(label)} icon={glyph} variant={id === section ? 'secondary' : 'ghost'}
           size="sm" aria-current={id === section ? 'page' : undefined} onClick={() => selectPanel(id)} />
-      : <SideNavItem key={id} label={label} icon={glyph} isSelected={id === section} onClick={() => selectPanel(id)} />
+      : <SideNavItem key={id} label={t(label)} icon={glyph} isSelected={id === section} onClick={() => selectPanel(id)} />
   })
 
   return <Dialog isOpen={settings.open} onOpenChange={open => { settings.open = open }} purpose="info"
-    width={1120} maxHeight={dialogHeight} padding={0} aria-labelledby={titleId} aria-description="管理外观、常规选项、登录维护和助手配置。">
+    width={1120} maxHeight={dialogHeight} padding={0} aria-labelledby={titleId} aria-description={t('settings.dialogDescription')}>
     <VStack height={dialogHeight} gap={0}>
       <Layout
         header={isNarrow && <VStack gap={0}>
           <HStack gap={2} align="center" paddingInline={3} paddingBlock={3}>
-            <StackItem size="fill"><Text type="label" as="h1" id={titleId}>设置</Text></StackItem>
+            <StackItem size="fill"><Text type="label" as="h1" id={titleId}>{t('settings.title')}</Text></StackItem>
             {close}
           </HStack>
           <Divider />
           <VStack paddingInline={3} paddingBlock={2}><SettingsSearchInput search={search} /></VStack>
           {!search.isActive && <>
-            <HStack as="nav" aria-label="设置分类" gap={1} wrap="nowrap" isScrollable paddingInline={3} paddingBlock={2}>
+            <HStack as="nav" aria-label={t('settings.categories')} gap={1} wrap="nowrap" isScrollable paddingInline={3} paddingBlock={2}>
               {sectionButtons}
             </HStack>
             <Divider />
           </>}
         </VStack>}
-        start={!isNarrow && <SideNav aria-label="设置分类" className="shrink-0"
+        start={!isNarrow && <SideNav aria-label={t('settings.categories')} className="shrink-0"
           header={<HStack gap={2} align="center" paddingInline={2} minHeight={32}>
-            <Heading level={4} accessibilityLevel={1} id={titleId}>设置</Heading>
+            <Heading level={4} accessibilityLevel={1} id={titleId}>{t('settings.title')}</Heading>
           </HStack>}
           topContent={<SettingsSearchInput search={search} />}>
           {search.isActive ? <SettingsSearchResults search={search} /> :
-            <SideNavSection title="设置分类" isHeaderHidden>{sectionButtons}</SideNavSection>}
+            <SideNavSection title={t('settings.categories')} isHeaderHidden>{sectionButtons}</SideNavSection>}
         </SideNav>}
         content={<>
           {/* Keep edited values when search covers the panel or the window crosses the breakpoint. */}
@@ -100,18 +103,18 @@ export default function SettingsDialog() {
             {!isNarrow && <HStack width="100%" justify="end" className="sticky top-0 z-1 h-0">
               <HStack className="self-start rounded-md bg-(--color-background-surface)">{close}</HStack>
             </HStack>}
-            <VStack as="section" key={section} aria-label={panel.label} gap={4} className="@container/settings">
+            <VStack as="section" key={section} aria-label={t(panel.label)} gap={4} className="@container/settings">
               <HStack gap={2} align="start">
                 <StackItem size="fill"><VStack gap={0.5}>
-                  <Heading level={2}>{panel.label}</Heading>
-                  <Text type="supporting" color="secondary">{panel.description}</Text>
+                  <Heading level={2}>{t(panel.label)}</Heading>
+                  <Text type="supporting" color="secondary">{t(panel.description)}</Text>
                 </VStack></StackItem>
                 {!isNarrow && <VStack aria-hidden="true" width={32} />}
               </HStack>
               {section === 'appearance' && <AppearancePanel />}
               {section === 'general' && <GeneralPanel />}
               {section === 'maintenance' && <SessionMaintenancePanel />}
-              {section === 'agent' && <Suspense fallback={<p role="status">正在读取助手设置…</p>}><AssistantSettings /></Suspense>}
+              {section === 'agent' && <Suspense fallback={<p role="status">{t('settings.loadingAssistant')}</p>}><AssistantSettings /></Suspense>}
             </VStack>
           </LayoutContent>
           {narrowSearch && <LayoutContent padding={3} isScrollable><SettingsSearchResults search={search} /></LayoutContent>}

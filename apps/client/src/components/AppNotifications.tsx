@@ -6,10 +6,12 @@ import { CircleCheck, CircleAlert, Info, TriangleAlert } from 'lucide-react'
 import { desktop } from '@/services/native'
 import { listenForNotices, notify } from '@/services/notifications'
 import { useManagerStore } from '@/stores/manager'
+import { useTranslate } from '@/i18n'
 
 const icons = { success: CircleCheck, warning: TriangleAlert, error: CircleAlert, info: Info }
 
 export default function AppNotifications({ inlineRecovery }: { inlineRecovery: boolean }) {
+  const t = useTranslate()
   const manager = useManagerStore()
   const toast = useToast()
   const active = useRef(new Map<string, () => void>())
@@ -44,35 +46,37 @@ export default function AppNotifications({ inlineRecovery }: { inlineRecovery: b
   useEffect(() => {
     const recovery = !!error && (!configured || errorCode === 'CONFIG_CORRUPT')
     setRecoveryOpen(recovery)
-    if (error && !recovery) notify.error('操作未完成', { id: 'manager-error', description: error, duration: 8000 })
+    if (error && !recovery) notify.error(t('common.operationFailed'), { id: 'manager-error', description: error, duration: 8000 })
     else notify.dismiss('manager-error')
-  }, [error, errorCode, configured])
+  }, [error, errorCode, configured, t])
   useEffect(() => {
     if (!monitorError) return
-    notify.error('监控暂不可用', { id: 'monitor-error', description: monitorError + '。保留上次采样，相关操作暂不可用。',
-      duration: Infinity, action: { label: '重试', onClick: () => void manager.refresh() } })
+    notify.error(t('monitor.unavailable'), { id: 'monitor-error', description: t('monitor.staleSample', { error: monitorError }),
+      duration: Infinity, action: { label: t('common.retry'), onClick: () => void manager.refresh() } })
     return () => notify.dismiss('monitor-error')
-  }, [manager, monitorError])
+  }, [manager, monitorError, t])
   const timeouts = JSON.stringify((manager.snapshot?.profiles ?? []).filter(p => p.state !== 'stopped' && p.error?.includes('停止超时'))
-    .map(p => [p.id, manager.profiles.find(item => item.id === p.id)?.name ?? '实例']))
+    .map(p => [p.id, manager.profiles.find(item => item.id === p.id)?.name ?? t('instances.instance')]))
   useEffect(() => {
     const entries: [string, string][] = JSON.parse(timeouts)
-    for (const [id, name] of entries) notify.error(name + ' 停止超时', { id: 'stop-timeout-' + id, duration: Infinity,
-      description: '实例仍在后台运行，请强制结束后再重新打开。',
-      action: { label: '强制结束', onClick: () => void manager.action(id, 'forceStop') } })
+    for (const [id, name] of entries) notify.error(t('monitor.instanceStopTimeout', { name }), { id: 'stop-timeout-' + id, duration: Infinity,
+      description: t('monitor.stopTimeoutHelp'),
+      action: { label: t('instances.forceStop'), onClick: () => void manager.action(id, 'forceStop') } })
     return () => { for (const [id] of entries) notify.dismiss('stop-timeout-' + id) }
-  }, [manager, timeouts])
+  }, [manager, timeouts, t])
   useEffect(() => {
-    if (!desktop) notify.info('浏览器预览', { id: 'preview', description: '请运行 MultiAWE 桌面应用，使用资料管理、启动和监控功能。', duration: 8000 })
-  }, [])
-  return <Dialog isOpen={!inlineRecovery && recoveryOpen} purpose="required" role="alertdialog" aria-label="配置读取失败"
+    if (desktop) return
+    notify.info(t('workspace.browserPreview'), { id: 'preview', description: t('workspace.browserPreviewHelp'), duration: 8000 })
+    return () => notify.dismiss('preview')
+  }, [t])
+  return <Dialog isOpen={!inlineRecovery && recoveryOpen} purpose="required" role="alertdialog" aria-label={t('settings.configFailed')}
     onOpenChange={open => { if (!manager.loading) setRecoveryOpen(open) }}>
-    <DialogHeader title="配置读取失败" />
+    <DialogHeader title={t('settings.configFailed')} />
     <p className="whitespace-pre-wrap break-all">{error}</p>
     <div className="mt-4 flex flex-wrap justify-end gap-2">
-      <Button label="关闭" isDisabled={manager.loading} onClick={() => setRecoveryOpen(false)} />
-      <Button label="重新读取" isDisabled={manager.loading} onClick={() => void manager.load()} />
-      {errorCode === 'CONFIG_CORRUPT' && manager.backupAvailable && <Button label="从备份恢复，保留原文件" variant="primary"
+      <Button label={t('common.close')} isDisabled={manager.loading} onClick={() => setRecoveryOpen(false)} />
+      <Button label={t('settings.reload')} isDisabled={manager.loading} onClick={() => void manager.load()} />
+      {errorCode === 'CONFIG_CORRUPT' && manager.backupAvailable && <Button label={t('settings.restore')} variant="primary"
         isDisabled={manager.loading} onClick={() => void manager.load('restore')} />}
     </div>
   </Dialog>
