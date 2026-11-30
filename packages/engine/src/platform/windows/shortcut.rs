@@ -602,15 +602,18 @@ mod tests {
         .unwrap();
         let group = "MultiAWE.Source.ChatGPT";
         let current = super::super::icon::for_shell(&data, &profile).unwrap();
-        let old = current.with_file_name(concat!(
-            "taskbar-a3789323c8549317cacd38dc1e822dde7030e77980929ed5cccba174370b100d-",
-            "lobe-chatgpt-211d44b5641870aa-brand.ico"
-        ));
-        assert_ne!(old, current);
-        std::fs::write(&old, b"1.7.5 icon location").unwrap();
-        let links = [desktop.join("renamed.lnk"), taskbar.join("source.lnk")];
-        for link in &links {
-            create_for_profile(link, &exe, &profile, "GPT Origin", &old, false).unwrap();
+        let prefix = "taskbar-a3789323c8549317cacd38dc1e822dde7030e77980929ed5cccba174370b100d-";
+        let green =
+            current.with_file_name(format!("{prefix}lobe-chatgpt-211d44b5641870aa-brand.ico"));
+        let padded =
+            current.with_file_name(format!("{prefix}lobe-chatgpt-74f8efb5121e7d47-brand.ico"));
+        let links = [
+            (desktop.join("renamed.lnk"), &green),
+            (taskbar.join("source.lnk"), &padded),
+        ];
+        for (link, old) in &links {
+            assert_ne!(*old, &current);
+            create_for_profile(link, &exe, &profile, "GPT Origin", old, false).unwrap();
         }
         let official = taskbar.join("official.lnk");
         create_for_profile(
@@ -618,13 +621,13 @@ mod tests {
             &temp.path().join("ChatGPT.exe"),
             &profile,
             "ChatGPT",
-            &old,
+            &padded,
             false,
         )
         .unwrap();
         let original = std::fs::read(&official).unwrap();
         refresh_icons_in(Ok(desktop), Some(&pinned), &data, &exe, &[profile]).unwrap();
-        for link in &links {
+        for (link, _) in &links {
             assert_eq!(
                 read_icon_and_group(link),
                 (current.clone(), group.to_owned())

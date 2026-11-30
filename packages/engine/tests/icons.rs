@@ -22,7 +22,13 @@ fn lobe_icons_are_available_offline_in_brand_and_profile_colors() {
         let brand = icon::ensure(temp.path(), &profile).unwrap();
         let source = ico::IconDir::read(std::fs::File::open(&brand).unwrap()).unwrap();
         assert_eq!(source.entries().len(), 16);
-        for entry in source.entries() {
+        let original = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/lobe/{app}.ico")),
+        )
+        .unwrap();
+        let before = ico::IconDir::read(Cursor::new(original)).unwrap();
+        assert_eq!(source.entries().len(), before.entries().len());
+        for (entry, mask) in source.entries().iter().zip(before.entries()) {
             let image = entry.decode().unwrap();
             let mut dominant = [false; 3];
             for rgb in image.rgba_data().chunks_exact(4).filter(|p| p[3] >= 220) {
@@ -34,42 +40,36 @@ fn lobe_icons_are_available_offline_in_brand_and_profile_colors() {
                 }
             }
             let expected = match app {
-                CHATGPT => [false; 3],             // black on white
+                CHATGPT => [false; 3],             // monochrome
                 ANTIGRAVITY => [true, true, true], // gradient across the mark
                 CLAUDE => [true, false, false],    // terracotta
                 _ => unreachable!(),
             };
             assert_eq!(dominant, expected, "{app} at {}px", image.width());
-            if app == CHATGPT && matches!(image.width(), 16 | 32) {
-                let pixels = image.rgba_data();
-                let area = (image.width() * image.height()) as usize;
-                let opaque = pixels.chunks_exact(4).filter(|p| p[3] == 255);
-                let white = opaque.clone().filter(|p| p[..3] == [255; 3]).count();
-                // Antialiasing covers most knot strokes in the 16 px rendering.
-                let max_ink = if image.width() == 16 { 64 } else { 0 };
-                let black = opaque
-                    .filter(|p| p[..3].iter().all(|&c| c <= max_ink))
-                    .count();
-                assert!(
-                    white >= area / 3,
-                    "missing white background at {}px",
-                    image.width()
+            if app == CHATGPT {
+                let mask = mask.decode().unwrap();
+                assert_eq!(
+                    (image.width(), image.height()),
+                    (mask.width(), mask.height())
                 );
-                assert!(
-                    black >= area / 40,
-                    "missing black knot at {}px",
-                    image.width()
-                );
+                // The unmodified Lobe glyph defines the entire alpha mask,
+                // including the antialiased edges, inner gaps and margins.
+                for (pixel, reference) in image
+                    .rgba_data()
+                    .chunks_exact(4)
+                    .zip(mask.rgba_data().chunks_exact(4))
+                {
+                    assert_eq!(pixel[3], reference[3], "source mask at {}px", image.width());
+                    if pixel[3] != 0 {
+                        assert_eq!(&pixel[..3], &[0, 0, 0], "source ink at {}px", image.width());
+                    }
+                }
             }
         }
-        let original = std::fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/lobe/{app}.ico")),
-        )
-        .unwrap();
         profile.source = "managed".into();
         let colored = icon::ensure(temp.path(), &profile).unwrap();
         assert_ne!(brand, colored);
-        let before = ico::IconDir::read(Cursor::new(original)).unwrap();
+
         let after = ico::IconDir::read(std::fs::File::open(&colored).unwrap()).unwrap();
         assert_eq!(before.entries().len(), after.entries().len());
         for (a, b) in before.entries().iter().zip(after.entries()) {
