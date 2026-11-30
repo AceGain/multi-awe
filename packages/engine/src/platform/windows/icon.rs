@@ -118,37 +118,54 @@ pub(crate) fn for_shell(data: &Path, profile: &Profile) -> Result<PathBuf> {
 pub(super) fn refresh_legacy_icons(data: &Path) -> Result<()> {
     // SHA-256 of the original chatgpt.ico shipped for MultiAWE desktop links.
     const LEGACY_SHA256: &str = "56b60f54c33d204eb6c0bfea1283fc3e82c0d3966d428fe98176a2335d2fe57c";
+    const MONO_CHATGPT: &str = "321b13a236c9da2d739d6ff4714181d8d31c2dee587457434e1c39acdbcba51f";
+    const GREEN_CHATGPT: &str = "211d44b5641870aa7eb70dcd785b562fe94ba66c645e9b6b1514d81e357b929f";
+    const MONO_ANTIGRAVITY: &str =
+        "840b955f9a1682ccfdc23e06427d359e4b59e7dc765228c67f844e66cc0232d1";
     let assets = data.join("assets");
     refresh_cached_shortcut(
         &assets.join("chatgpt-shortcut.ico"),
-        LEGACY_SHA256,
+        &[LEGACY_SHA256],
         template(CHATGPT, false)?,
     )?;
-    // Lobe source shortcuts created by 1.7.2 and 1.7.3 used the mono template.
-    for (app, hash) in [
-        (
-            CHATGPT,
-            "321b13a236c9da2d739d6ff4714181d8d31c2dee587457434e1c39acdbcba51f",
-        ),
-        (
-            ANTIGRAVITY,
-            "840b955f9a1682ccfdc23e06427d359e4b59e7dc765228c67f844e66cc0232d1",
-        ),
-    ] {
-        let path = assets.join(format!("lobe-{app}-{}-brand.ico", &hash[..16]));
-        refresh_cached_shortcut(&path, hash, template(app, true)?)?;
-    }
-    Ok(())
+    let flat = |app: &str, hash: &str| assets.join(format!("lobe-{app}-{}-brand.ico", &hash[..16]));
+    let chatgpt = template(CHATGPT, true)?;
+    // 1.7.4 could already have updated the pixels at the old monochrome path.
+    refresh_cached_shortcut(
+        &flat(CHATGPT, MONO_CHATGPT),
+        &[MONO_CHATGPT, GREEN_CHATGPT],
+        chatgpt,
+    )?;
+    let green = flat(CHATGPT, GREEN_CHATGPT);
+    refresh_cached_shortcut(&green, &[GREEN_CHATGPT], chatgpt)?;
+    // A pin created from an official source window can reference our ICO while
+    // keeping the vendor's launch command and shortcut properties.
+    let group = crate::identity::source_taskbar_id("ChatGPT");
+    refresh_cached_shortcut(
+        &shell_path(&green, &shell_prefix(&group)),
+        &[GREEN_CHATGPT],
+        chatgpt,
+    )?;
+    refresh_cached_shortcut(
+        &flat(ANTIGRAVITY, MONO_ANTIGRAVITY),
+        &[MONO_ANTIGRAVITY],
+        template(ANTIGRAVITY, true)?,
+    )
 }
 
-fn refresh_cached_shortcut(path: &Path, expected_hash: &str, replacement: &[u8]) -> Result<()> {
+fn refresh_cached_shortcut(
+    path: &Path,
+    expected_hashes: &[&str],
+    replacement: &[u8],
+) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() && !meta.is_symlink() => (),
         Ok(_) => return Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.into()),
     }
-    if format!("{:x}", Sha256::digest(fs::read(path)?)) == expected_hash {
+    let digest = format!("{:x}", Sha256::digest(fs::read(path)?));
+    if expected_hashes.contains(&digest.as_str()) {
         publish(path, |temp| Ok(fs::write(temp, replacement)?))?;
         super::shortcut::notify_update(path);
     }
@@ -170,8 +187,12 @@ mod tests {
         refresh_legacy_icons(temp.path()).unwrap();
         assert_eq!(fs::read(&path).unwrap(), legacy);
         let replacement = template(CHATGPT, false).unwrap();
-        refresh_cached_shortcut(&path, &format!("{:x}", Sha256::digest(legacy)), replacement)
-            .unwrap();
+        refresh_cached_shortcut(
+            &path,
+            &[&format!("{:x}", Sha256::digest(legacy))],
+            replacement,
+        )
+        .unwrap();
         assert_eq!(fs::read(path).unwrap(), replacement);
     }
 

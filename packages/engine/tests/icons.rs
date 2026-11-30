@@ -34,12 +34,33 @@ fn lobe_icons_are_available_offline_in_brand_and_profile_colors() {
                 }
             }
             let expected = match app {
-                CHATGPT => [false, true, false],   // GPT green
+                CHATGPT => [false; 3],             // black on white
                 ANTIGRAVITY => [true, true, true], // gradient across the mark
                 CLAUDE => [true, false, false],    // terracotta
                 _ => unreachable!(),
             };
             assert_eq!(dominant, expected, "{app} at {}px", image.width());
+            if app == CHATGPT && matches!(image.width(), 16 | 32) {
+                let pixels = image.rgba_data();
+                let area = (image.width() * image.height()) as usize;
+                let opaque = pixels.chunks_exact(4).filter(|p| p[3] == 255);
+                let white = opaque.clone().filter(|p| p[..3] == [255; 3]).count();
+                // Antialiasing covers most knot strokes in the 16 px rendering.
+                let max_ink = if image.width() == 16 { 64 } else { 0 };
+                let black = opaque
+                    .filter(|p| p[..3].iter().all(|&c| c <= max_ink))
+                    .count();
+                assert!(
+                    white >= area / 3,
+                    "missing white background at {}px",
+                    image.width()
+                );
+                assert!(
+                    black >= area / 40,
+                    "missing black knot at {}px",
+                    image.width()
+                );
+            }
         }
         let original = std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/lobe/{app}.ico")),
