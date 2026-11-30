@@ -13,6 +13,8 @@ use std::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GW_OWNER, GWL_EXSTYLE, SW_RESTORE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
+mod source;
+pub use source::SourceIcons;
 #[link(name = "user32")]
 unsafe extern "system" {
     fn EnumWindows(
@@ -252,17 +254,20 @@ unsafe fn get(store: &Com, id: u32) -> Result<String> {
 /// # Safety
 /// `store` must be an IPropertyStore in the current COM apartment.
 unsafe fn set_app_id(store: &Com, id: u32, text: &str) -> Result<()> {
+    unsafe { set_property(store, id, Some(text)) }
+}
+unsafe fn set_property(store: &Com, id: u32, text: Option<&str>) -> Result<()> {
     unsafe {
-        let text = wide(text);
+        let text = text.map(wide);
         let call: unsafe extern "system" fn(*mut *mut usize, *const Key, *const Variant) -> i32 =
             store.method(6);
         hr(call(
             store.0,
             &Key { format: FORMAT, id },
             &Variant {
-                kind: 31,
+                kind: if text.is_some() { 31 } else { 0 },
                 pad: [0; 3],
-                data: [text.as_ptr() as usize, 0],
+                data: [text.as_ref().map_or(0, |value| value.as_ptr() as usize), 0],
             },
         ))
     }
@@ -285,9 +290,12 @@ pub fn app_id(pid: u32) -> Result<String> {
 }
 #[derive(Default)]
 pub struct Appearance {
-    icons: HashMap<(PathBuf, i32), usize>,
+    icons: IconCache,
     names: HashMap<usize, String>,
 }
+
+#[derive(Default)]
+struct IconCache(HashMap<(PathBuf, i32), usize>);
 
 fn labeled_title(current: &str, name: &str, previous: Option<&str>, app: &str) -> String {
     let prefix = format!("[{name}] ");
@@ -306,19 +314,19 @@ fn labeled_title(current: &str, name: &str, previous: Option<&str>, app: &str) -
     format!("{prefix}{title}")
 }
 
-impl Drop for Appearance {
+impl Drop for IconCache {
     fn drop(&mut self) {
-        for icon in self.icons.values() {
+        for icon in self.0.values() {
             unsafe {
                 DestroyIcon(*icon as _);
             }
         }
     }
 }
-impl Appearance {
-    fn icon(&mut self, path: &Path, size: i32) -> Result<usize> {
+impl IconCache {
+    fn load(&mut self, path: &Path, size: i32) -> Result<usize> {
         let key = (path.to_owned(), size);
-        if let Some(icon) = self.icons.get(&key) {
+        if let Some(icon) = self.0.get(&key) {
             return Ok(*icon);
         }
         let icon = unsafe {
@@ -332,9 +340,12 @@ impl Appearance {
             )
         };
         require(!icon.is_null(), "无法加载实例图标。")?;
-        self.icons.insert(key, icon as usize);
+        self.0.insert(key, icon as usize);
         Ok(icon as usize)
     }
+}
+
+impl Appearance {
     pub fn apply(&mut self, pid: u32, profile: &Profile, icon: &Path, exe: &Path) -> Result<()> {
         let _com = Apartment::new()?;
         let profile_id = &profile.id;
@@ -387,8 +398,8 @@ impl Appearance {
                     commit(&store)?;
                 }
                 let dpi = GetDpiForWindow(hwnd).max(96);
-                let small = self.icon(icon, GetSystemMetricsForDpi(49, dpi))?;
-                let large = self.icon(icon, GetSystemMetricsForDpi(11, dpi))?;
+                let small = self.icons.load(icon, GetSystemMetricsForDpi(49, dpi))?;
+                let large = self.icons.load(icon, GetSystemMetricsForDpi(11, dpi))?;
                 SendMessageTimeoutW(hwnd, 0x80, 0, small as isize, 2, 500, &mut result);
                 SendMessageTimeoutW(hwnd, 0x80, 1, large as isize, 2, 500, &mut result);
             }
@@ -402,7 +413,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn restores_minimized_app_windows_and_leaves_hidden_windows_to_the_app() {
+    fn restores_minimized_windows_and_applies_source_icons_only_to_app_windows() {
         use std::{ptr::null_mut, sync::mpsc};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, PostQuitMessage,
@@ -514,6 +525,7 @@ mod tests {
             Restore::Shown | Restore::Focused
         ));
         assert_eq!(unsafe { IsIconic(main) }, 0);
+        source::test_source_window(main, tool as Handle);
         drop(close);
         owner.join().unwrap();
     }

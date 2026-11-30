@@ -122,7 +122,7 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<assistant::AssistantServer>().stop();
-                app.state::<AppState>().engine.stop_sampling();
+                app.state::<AppState>().engine.stop_monitor();
             }
         });
 }
