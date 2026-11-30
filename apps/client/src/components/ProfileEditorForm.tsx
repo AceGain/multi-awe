@@ -162,7 +162,7 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
           )}
           {!editing && (
             <Field label="实例来源" isGroupLabel inputID="profile-source"
-              labelTooltip={`新建实例会创建独立资料。历史实例使用已有的独立资料。${app === 'chatgpt' ? '导入实例从迁移包恢复。' : ''}源实例沿用原版应用的资料和代理。管理器运行时，从 MultiAWE 或开始菜单启动的源实例都使用彩色任务栏图标。`}>
+              labelTooltip={`新建实例会创建独立资料。历史实例使用已有的独立资料。${app === 'chatgpt' ? '导入实例从迁移包恢复。' : ''}源实例沿用原版应用的资料和代理。源实例使用品牌彩色图标，其他实例使用所选颜色。此配色用于应用内、桌面快捷方式、任务栏和系统托盘。`}>
               <SegmentedControl id="profile-source" label="实例来源" value={source} onChange={next => updateSelection(app, next as EditorSource)} isDisabled={busy}>
                 <SegmentedControlItem value="managed" label="新建实例" />
                 <SegmentedControlItem value="imported" label="历史实例" />

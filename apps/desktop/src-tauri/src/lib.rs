@@ -67,23 +67,13 @@ pub fn run() {
             ));
             companion.ensure_running(|| true);
             let tray_companion = companion.clone();
-            let tray_engine = Arc::downgrade(&engine);
             engine.listen(Arc::new(move |snapshot| {
                 let _ = handle.emit("runtime-updated", &snapshot);
                 tray_companion.ensure_running(|| {
-                    tray_engine
-                        .upgrade()
-                        .and_then(|engine| engine.storage.read().ok())
-                        .is_some_and(|config| {
-                            config.profiles.iter().any(|profile| {
-                                profile.source != "default"
-                                    && snapshot.profiles.iter().any(|state| {
-                                        state.id == profile.id
-                                            && (state.main_pid.is_some()
-                                                || state.state == "starting")
-                                    })
-                            })
-                        })
+                    snapshot
+                        .profiles
+                        .iter()
+                        .any(|state| state.main_pid.is_some() || state.state == "starting")
                 });
             }));
             let handle = app.handle().clone();

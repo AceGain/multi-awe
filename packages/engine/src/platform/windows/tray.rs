@@ -1,6 +1,9 @@
+mod electron;
+
 use super::{ffi, installation, paths, process};
+use crate::models::CHATGPT;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     mem::size_of,
     ptr::null_mut,
     time::{Duration, Instant},
@@ -35,6 +38,7 @@ const SOURCE_RETRY_INTERVAL: Duration = Duration::from_secs(15);
 struct TrayHost {
     window: usize,
     pid: u32,
+    created: u64,
 }
 
 impl TrayHost {
@@ -43,7 +47,16 @@ impl TrayHost {
     }
 
     fn still_owned(self) -> bool {
-        owner(self.hwnd()) == self.pid
+        if owner(self.hwnd()) != self.pid {
+            return false;
+        }
+        let process = ffi::OwnedHandle(unsafe {
+            ffi::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, self.pid)
+        });
+        !process.0.is_null()
+            && unsafe { process::ticks(process.0) }
+                .is_some_and(|(created, _)| created == self.created)
+            && owner(self.hwnd()) == self.pid
     }
 
     fn rebuild_icon(self) {
@@ -83,8 +96,8 @@ fn owner(window: HWND) -> u32 {
     pid
 }
 
-fn native_windows() -> Vec<TrayHost> {
-    let Some(installation) = installation::detect() else {
+fn native_windows(app: &str) -> Vec<TrayHost> {
+    let Some(installation) = installation::for_app(app) else {
         return Vec::new();
     };
     let mut windows = Vec::new();
@@ -107,17 +120,44 @@ fn native_windows() -> Vec<TrayHost> {
             {
                 continue;
             }
+            let Some((created, _)) = (unsafe { process::ticks(process.0) }) else {
+                continue;
+            };
             windows.push(TrayHost {
                 window: window as usize,
                 pid,
+                created,
             });
         }
     }
     windows
 }
 
+/// The companion supplies only PIDs with a successfully published replacement.
 #[derive(Default)]
-pub struct ChatGptTray {
+pub struct NativeTrays {
+    chatgpt: ChatGptTray,
+    electron: electron::ElectronTrays,
+}
+
+impl NativeTrays {
+    pub fn update(&mut self, replacements: &HashMap<u32, String>, native_sources: &HashSet<u32>) {
+        let chatgpt = replacements
+            .iter()
+            .filter_map(|(pid, app)| (app == CHATGPT).then_some(*pid))
+            .collect();
+        self.chatgpt.update(&chatgpt, native_sources);
+        self.electron.update(replacements);
+    }
+
+    pub fn restore(&mut self) {
+        self.chatgpt.restore();
+        self.electron.restore();
+    }
+}
+
+#[derive(Default)]
+struct ChatGptTray {
     hidden_hosts: Vec<TrayHost>,
     source_host: Option<TrayHost>,
     other_hosts: HashSet<TrayHost>,
@@ -127,12 +167,16 @@ pub struct ChatGptTray {
 
 impl ChatGptTray {
     pub fn update(&mut self, replacements: &HashSet<u32>, source_pids: &HashSet<u32>) {
-        let hosts = native_windows();
+        if replacements.is_empty() && self.hidden_hosts.is_empty() && self.other_hosts.is_empty() {
+            self.source_host = None;
+            return;
+        }
+        let hosts = native_windows(CHATGPT);
         if !source_pids.is_empty() {
             // The GUID identifies one Explorer entry. A managed HWND still modifies that
             // entry while the source is starting or owns it.
             let had_hidden_hosts = !self.hidden_hosts.is_empty();
-            self.hidden_hosts.clear();
+            self.restore_hidden(&hosts);
             let source = hosts
                 .iter()
                 .copied()
@@ -212,17 +256,20 @@ impl ChatGptTray {
     }
 
     fn restore_hidden(&mut self, hosts: &[TrayHost]) {
-        let hidden_hosts = std::mem::take(&mut self.hidden_hosts);
-        if let Some(host) = hosts.first().copied()
-            && hosts.iter().all(|host| hidden_hosts.contains(host))
+        self.hidden_hosts.retain(|host| hosts.contains(host));
+        // A new, unrepresented source can join while an earlier host still
+        // owns the shared registration. Restore through a previously verified
+        // host, then let the source reclaim its own click callback.
+        if let Some(host) = self.hidden_hosts.first().copied()
+            && set_hidden(host, false)
         {
-            set_hidden(host, false);
+            self.hidden_hosts.clear();
         }
     }
 
     pub fn restore(&mut self) {
         if !self.hidden_hosts.is_empty() {
-            self.restore_hidden(&native_windows());
+            self.restore_hidden(&native_windows(CHATGPT));
         }
     }
 }
@@ -237,11 +284,13 @@ mod tests {
         let source = TrayHost {
             window: 14,
             pid: 99,
+            created: 1,
         };
 
         let isolated = TrayHost {
             window: 15,
             pid: 42,
+            created: 2,
         };
         let now = Instant::now();
         let other_hosts = HashSet::from([isolated]);
@@ -263,6 +312,7 @@ mod tests {
         let source = TrayHost {
             window: 14,
             pid: 99,
+            created: 1,
         };
 
         let now = Instant::now();
