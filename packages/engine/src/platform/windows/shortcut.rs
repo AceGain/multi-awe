@@ -105,7 +105,7 @@ pub(super) fn notify_update(path: &Path) {
 }
 
 pub(crate) fn refresh_icons(data: &Path, exe: &Path, profiles: &[Profile]) -> Result<()> {
-    super::icon::refresh_legacy_chatgpt(data)?;
+    super::icon::refresh_legacy_icons(data)?;
     if profiles.is_empty() {
         return Ok(());
     }

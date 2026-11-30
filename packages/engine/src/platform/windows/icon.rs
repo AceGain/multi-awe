@@ -9,11 +9,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn brand(app: &str) -> Result<&'static [u8]> {
-    match app {
-        CHATGPT => Ok(include_bytes!("../../../assets/lobe/chatgpt.ico")),
-        ANTIGRAVITY => Ok(include_bytes!("../../../assets/lobe/antigravity.ico")),
-        CLAUDE => Ok(include_bytes!("../../../assets/lobe/claude.ico")),
+fn template(app: &str, source: bool) -> Result<&'static [u8]> {
+    match (app, source) {
+        (CHATGPT, true) => Ok(include_bytes!("../../../assets/lobe/chatgpt-source.ico")),
+        (ANTIGRAVITY, true) => Ok(include_bytes!(
+            "../../../assets/lobe/antigravity-source.ico"
+        )),
+        (CHATGPT, false) => Ok(include_bytes!("../../../assets/lobe/chatgpt.ico")),
+        (ANTIGRAVITY, false) => Ok(include_bytes!("../../../assets/lobe/antigravity.ico")),
+        (CLAUDE, _) => Ok(include_bytes!("../../../assets/lobe/claude.ico")),
         _ => Err(Error::new("没有对应应用的品牌图标。")),
     }
 }
@@ -28,8 +32,9 @@ fn publish(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
 }
 
 pub fn ensure(data: &Path, profile: &Profile) -> Result<PathBuf> {
-    let template = brand(&profile.app)?;
-    let tone = if profile.source == "default" {
+    let source = profile.source == "default";
+    let template = template(&profile.app, source)?;
+    let tone = if source {
         "brand".to_owned()
     } else {
         let hex = profile
@@ -45,7 +50,7 @@ pub fn ensure(data: &Path, profile: &Profile) -> Result<PathBuf> {
     if !path.is_file() {
         fs::create_dir_all(&dir)?;
         publish(&path, |temp| {
-            if profile.source == "default" {
+            if source {
                 Ok(fs::write(temp, template)?)
             } else {
                 recolor_bytes(template, temp, &profile.color)
@@ -57,23 +62,42 @@ pub fn ensure(data: &Path, profile: &Profile) -> Result<PathBuf> {
 }
 
 // Shortcuts copied off the desktop may still refer to this shared cache path.
-pub(super) fn refresh_legacy_chatgpt(data: &Path) -> Result<()> {
+pub(super) fn refresh_legacy_icons(data: &Path) -> Result<()> {
     // SHA-256 of the original chatgpt.ico shipped for MultiAWE desktop links.
     const LEGACY_SHA256: &str = "56b60f54c33d204eb6c0bfea1283fc3e82c0d3966d428fe98176a2335d2fe57c";
-    refresh_cached_shortcut(data, LEGACY_SHA256)
+    let assets = data.join("assets");
+    refresh_cached_shortcut(
+        &assets.join("chatgpt-shortcut.ico"),
+        LEGACY_SHA256,
+        template(CHATGPT, false)?,
+    )?;
+    // Lobe source shortcuts created by 1.7.2 and 1.7.3 used the mono template.
+    for (app, hash) in [
+        (
+            CHATGPT,
+            "321b13a236c9da2d739d6ff4714181d8d31c2dee587457434e1c39acdbcba51f",
+        ),
+        (
+            ANTIGRAVITY,
+            "840b955f9a1682ccfdc23e06427d359e4b59e7dc765228c67f844e66cc0232d1",
+        ),
+    ] {
+        let path = assets.join(format!("lobe-{app}-{}-brand.ico", &hash[..16]));
+        refresh_cached_shortcut(&path, hash, template(app, true)?)?;
+    }
+    Ok(())
 }
 
-fn refresh_cached_shortcut(data: &Path, expected_hash: &str) -> Result<()> {
-    let path = data.join("assets/chatgpt-shortcut.ico");
-    match fs::symlink_metadata(&path) {
+fn refresh_cached_shortcut(path: &Path, expected_hash: &str, replacement: &[u8]) -> Result<()> {
+    match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() && !meta.is_symlink() => (),
         Ok(_) => return Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.into()),
     }
-    if format!("{:x}", Sha256::digest(fs::read(&path)?)) == expected_hash {
-        publish(&path, |temp| Ok(fs::write(temp, brand(CHATGPT)?)?))?;
-        super::shortcut::notify_update(&path);
+    if format!("{:x}", Sha256::digest(fs::read(path)?)) == expected_hash {
+        publish(path, |temp| Ok(fs::write(temp, replacement)?))?;
+        super::shortcut::notify_update(path);
     }
     Ok(())
 }
@@ -90,10 +114,30 @@ mod tests {
         let path = assets.join("chatgpt-shortcut.ico");
         let legacy = b"old distributed cache";
         fs::write(&path, legacy).unwrap();
-        refresh_legacy_chatgpt(temp.path()).unwrap();
+        refresh_legacy_icons(temp.path()).unwrap();
         assert_eq!(fs::read(&path).unwrap(), legacy);
-        refresh_cached_shortcut(temp.path(), &format!("{:x}", Sha256::digest(legacy))).unwrap();
-        assert_eq!(fs::read(path).unwrap(), brand(CHATGPT).unwrap());
+        let replacement = template(CHATGPT, false).unwrap();
+        refresh_cached_shortcut(&path, &format!("{:x}", Sha256::digest(legacy)), replacement)
+            .unwrap();
+        assert_eq!(fs::read(path).unwrap(), replacement);
+    }
+
+    #[test]
+    fn upgrades_moved_source_shortcuts_without_recoloring_custom_icons() {
+        let data = tempfile::tempdir().unwrap();
+        let assets = data.path().join("assets");
+        fs::create_dir(&assets).unwrap();
+        for app in [CHATGPT, ANTIGRAVITY] {
+            let old = template(app, false).unwrap();
+            let hash = format!("{:x}", Sha256::digest(old));
+            let path = assets.join(format!("lobe-{app}-{}-brand.ico", &hash[..16]));
+            fs::write(&path, old).unwrap();
+            refresh_legacy_icons(data.path()).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), template(app, true).unwrap());
+            fs::write(&path, b"custom").unwrap();
+            refresh_legacy_icons(data.path()).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"custom");
+        }
     }
 }
 
