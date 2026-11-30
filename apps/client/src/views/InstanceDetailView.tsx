@@ -33,7 +33,7 @@ function Detail({ id }: { id: string }) {
   useEffect(() => {
     if (!external) return
     const toastId = 'external-instance-' + id
-    notify.info('外部启动的实例', { id: toastId, description: '当前只观察与控制。下次通过 MultiAWE 启动时接管窗口外观。', duration: 8000 })
+    notify.info('外部启动的实例', { id: toastId, description: '任务栏图标使用此实例的颜色。通过 MultiAWE 启动时，窗口标题也会显示实例名称。', duration: 8000 })
     return () => notify.dismiss(toastId)
   }, [id, external])
 

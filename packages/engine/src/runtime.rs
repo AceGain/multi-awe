@@ -106,34 +106,41 @@ pub struct TrayProfiles {
     pub source_pids: HashSet<u32>,
 }
 
-/// A source process matched directly in this scan, including its creation
+/// A registered process matched directly in this scan, including its creation
 /// time so the window observer can detect PID reuse.
-pub(crate) struct SourceMain {
+pub(crate) struct ObservedMain {
     pub pid: u32,
     pub creation_ticks: u64,
     pub profile: Profile,
 }
 
-fn source_mains(
+fn observed_window_mains(
     profiles: &[Profile],
     processes: &[ProcessInfo],
     installations: &HashMap<&str, Installation>,
-) -> Vec<SourceMain> {
+    records: &HashMap<String, RuntimeRecord>,
+) -> Vec<ObservedMain> {
     let mut sources = Vec::new();
-    for profile in profiles
-        .iter()
-        .filter(|profile| profile.source == "default")
-    {
-        let installed = installations.get(profile.app.as_str());
+    for profile in profiles {
+        // Independents started by the manager already have their own appearance helper.
+        if profile.source != "default"
+            && records.get(&profile.id).is_some_and(|r| r.appearance_owned)
+        {
+            continue;
+        }
+        let Some(installed) = installations.get(profile.app.as_str()) else {
+            continue;
+        };
         // The general ownership map also accepts saved identities for processes
         // with unreadable arguments. Changing a window requires a direct match.
         for main in processes.iter().filter(|p| {
             p.visible
                 && p.role == "main"
                 && p.profile_id.as_ref() == Some(&profile.id)
-                && matches_main(p, profile, installed)
+                && paths::same(&p.executable, &installed.path)
+                && matches_main(p, profile, Some(installed))
         }) {
-            sources.push(SourceMain {
+            sources.push(ObservedMain {
                 pid: main.pid,
                 creation_ticks: main.creation_ticks,
                 profile: profile.clone(),
@@ -218,20 +225,19 @@ pub(crate) fn sample(
     previous: Option<&Snapshot>,
     io: &crate::platform::windows::io::IoSampler,
     appearance: &crate::appearance::Supervisor,
-    source_windows: Option<&mut Vec<SourceMain>>,
+    observed_windows: Option<&mut Vec<ObservedMain>>,
 ) -> Result<Snapshot> {
     let mut processes = process::scan()?;
     let installations = PROFILE_APPS
         .into_iter()
         .filter(|app| {
-            config
-                .profiles
-                .iter()
-                .any(|p| p.app == *app && (*app != CHATGPT || p.source == "default"))
-                || *app == CLAUDE
-                    && processes
-                        .iter()
-                        .any(|p| p.name.eq_ignore_ascii_case(installation::CLAUDE_EXE))
+            config.profiles.iter().any(|p| {
+                p.app == *app
+                    && (*app != CHATGPT || p.source == "default" || observed_windows.is_some())
+            }) || *app == CLAUDE
+                && processes
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(installation::CLAUDE_EXE))
         })
         .filter_map(|app| Some((app, installation::for_app(app)?)))
         .collect::<HashMap<_, _>>();
@@ -350,10 +356,10 @@ pub(crate) fn sample(
         p.cpu = cpu_usage(p, previous, elapsed, cores);
     }
     let appearance_paused = crate::upgrade::appearance_paused(&storage.data);
-    if let Some(targets) = source_windows
+    if let Some(targets) = observed_windows
         && !appearance_paused
     {
-        *targets = source_mains(&config.profiles, &processes, &installations);
+        *targets = observed_window_mains(&config.profiles, &processes, &installations, &records);
     }
     let mut states = Vec::new();
     for profile in &config.profiles {
@@ -643,15 +649,24 @@ mod tests {
                 ..process()
             };
             let targets = |main: &ProcessInfo| {
-                source_mains(
+                observed_window_mains(
                     std::slice::from_ref(&profile),
                     std::slice::from_ref(main),
                     &installations,
+                    &HashMap::new(),
                 )
             };
             let matched = targets(&main);
             assert_eq!((matched[0].pid, matched[0].creation_ticks), (main.pid, 10));
-            assert!(source_mains(&[], std::slice::from_ref(&main), &installations).is_empty());
+            assert!(
+                observed_window_mains(
+                    &[],
+                    std::slice::from_ref(&main),
+                    &installations,
+                    &HashMap::new()
+                )
+                .is_empty()
+            );
             for candidate in [
                 ProcessInfo {
                     command: String::new(),
@@ -690,11 +705,44 @@ mod tests {
             let independent = Profile {
                 input: ProfileInput {
                     source: "managed".into(),
+                    root: r"C:\Profiles\Work".into(),
                     ..profile.input.clone()
                 },
                 ..profile
             };
-            assert!(source_mains(&[independent], &[main], &installations).is_empty());
+            let profiles = [independent];
+            assert!(
+                observed_window_mains(
+                    &profiles,
+                    std::slice::from_ref(&main),
+                    &installations,
+                    &HashMap::new()
+                )
+                .is_empty()
+            );
+            let external = ProcessInfo {
+                command: format!(
+                    r#"{} "--user-data-dir={}""#,
+                    main.name,
+                    isolated_user_data(&profiles[0]).display()
+                ),
+                ..main
+            };
+            let processes = [external];
+            assert_eq!(
+                observed_window_mains(&profiles, &processes, &installations, &HashMap::new()).len(),
+                1
+            );
+            let records = HashMap::from([(
+                profiles[0].id.clone(),
+                RuntimeRecord {
+                    appearance_owned: true,
+                    ..Default::default()
+                },
+            )]);
+            assert!(
+                observed_window_mains(&profiles, &processes, &installations, &records).is_empty()
+            );
         }
     }
 
