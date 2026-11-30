@@ -21,9 +21,10 @@ Var MultiAweShowStatus
 
 ; When a legacy uninstall is selected, the hook runs in a page callback.
 ; Banner owns a UI thread and paints the status while PowerShell is busy.
-!macro MultiAweRunStopScript STATUS TIMEOUT FLAGS
+; Use both Modern UI labels to keep each line within the fixed banner width.
+!macro MultiAweRunStopScript LINE1 LINE2 TIMEOUT FLAGS
   ${If} $MultiAweShowStatus == 1
-    Banner::show /NOUNLOAD /set 76 "MultiAWE" "${STATUS}"
+    Banner::show /NOUNLOAD /set 76 "${LINE1}" /set 1030 "${LINE2}" "MultiAWE"
   ${EndIf}
   nsExec::ExecToStack /TIMEOUT=${TIMEOUT} '"$MultiAwePowerShell" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-installed-manager.ps1" -InstallDir "$MultiAweTarget\." ${FLAGS}'
   Pop $MultiAweStopResult
@@ -52,7 +53,7 @@ Function ${PREFIX}MultiAweReleaseDirectory
   IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 probe
   StrCpy $MultiAwePowerShell "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
   probe:
-    !insertmacro MultiAweRunStopScript "正在检查哪些进程使用此安装目录…" 15000 "-CheckOnly"
+    !insertmacro MultiAweRunStopScript "正在检查哪些进程" "占用此安装目录…" 15000 "-CheckOnly"
     StrCmp $MultiAweStopResult "0" done
     StrCmp $MultiAweStopResult "10" 0 failed
     IfSilent close
@@ -60,7 +61,7 @@ Function ${PREFIX}MultiAweReleaseDirectory
     IfErrors 0 close
     MessageBox MB_OKCANCEL|MB_ICONQUESTION "MultiAWE 正在运行。点击“确定”关闭此安装目录的管理器和后台助手，然后继续。已启动的 ChatGPT、Antigravity 和 Claude 实例会保持运行。" IDOK close IDCANCEL cancel
   close:
-    !insertmacro MultiAweRunStopScript "正在关闭此安装目录的 MultiAWE 管理器和后台助手…" 30000 ""
+    !insertmacro MultiAweRunStopScript "正在关闭此安装目录的" "管理器和后台助手…" 30000 ""
     StrCmp $MultiAweStopResult "0" done
   failed:
     DetailPrint "MultiAWE process check failed ($MultiAweStopResult): $MultiAweTarget $MultiAweStopDetail"
