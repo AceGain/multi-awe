@@ -100,45 +100,18 @@ pub(super) fn shell_resource(cache: &Path, taskbar_id: &str) -> String {
     format!("{},0", path.display())
 }
 
-// Explorer can keep the old pixels for a pinned path after SHUpdateImageW.
-// Publish a new per-profile name for the active color and keep the other
-// copies current for shortcuts Windows reads again later.
+// Explorer caches taskbar images by path. A group and color always identify
+// the same pixels, even after an instance switches away and back to that color.
 pub(crate) fn for_shell(data: &Path, profile: &Profile) -> Result<PathBuf> {
-    use std::os::windows::fs::MetadataExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     let cache = ensure(data, profile)?;
-    let assets = data.join("assets");
-    let prefix = shell_prefix(&crate::identity::taskbar_id(profile));
-    let target = shell_path(&cache, &prefix);
-    let image = fs::read(cache)?;
-    update_shell_copy(&target, &image)?;
-    for entry in fs::read_dir(&assets)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if let Some(name) = name.to_str().and_then(|name| name.strip_prefix(&prefix))
-            && is_cache_name(name, &profile.app)
-            && assets.join(name).is_file()
-            && entry.path() != target
-            && fs::symlink_metadata(entry.path()).is_ok_and(|meta| {
-                meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
-            })
-        {
-            update_shell_copy(&entry.path(), &image)?;
-        }
+    let target = shell_path(&cache, &shell_prefix(&crate::identity::taskbar_id(profile)));
+    if !target.is_file() {
+        publish(&target, |temp| {
+            fs::copy(&cache, temp)?;
+            Ok(())
+        })?;
     }
     Ok(target)
-}
-
-fn update_shell_copy(target: &Path, image: &[u8]) -> Result<()> {
-    match fs::read(target) {
-        Ok(current) if current == image => return Ok(()),
-        Ok(_) => (),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
-    }
-    publish(target, |temp| Ok(fs::write(temp, image)?))?;
-    super::shortcut::notify_icon_update(target);
-    Ok(())
 }
 
 // Shortcuts copied off the desktop may still refer to this shared cache path.
