@@ -292,7 +292,6 @@ pub fn app_id(pid: u32) -> Result<String> {
 pub struct Appearance {
     icons: IconCache,
     names: HashMap<usize, String>,
-    last_icon: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -353,8 +352,6 @@ impl Appearance {
         let name = &profile.name;
         let id = crate::identity::taskbar_id(profile);
         let resource = super::icon::shell_resource(icon, &id);
-        // A pinned group's resource path stays fixed when the palette changes.
-        let icon_changed = self.last_icon.as_deref() != Some(icon);
         let relaunch = format!("\"{}\" --profile {profile_id}", exe.display());
         for (window, p, current) in windows() {
             if p != pid {
@@ -388,8 +385,7 @@ impl Appearance {
                 {
                     self.names.insert(window, name.clone());
                 }
-                let changed = icon_changed
-                    || current_id != id
+                let changed = current_id != id
                     || get(&store, 3)? != resource
                     || current_name != *name
                     || get(&store, 2)? != relaunch;
@@ -407,9 +403,6 @@ impl Appearance {
                 SendMessageTimeoutW(hwnd, 0x80, 0, small as isize, 2, 500, &mut result);
                 SendMessageTimeoutW(hwnd, 0x80, 1, large as isize, 2, 500, &mut result);
             }
-        }
-        if icon_changed {
-            self.last_icon = Some(icon.to_owned());
         }
         Ok(())
     }
