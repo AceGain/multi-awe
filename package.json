@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "pnpm --filter @multi-awe/shared typecheck && pnpm --filter @multi-awe/agent typecheck && pnpm --filter @multi-awe/client typecheck",
     "build": "pnpm --filter @multi-awe/shared build && pnpm --filter @multi-awe/agent build && pnpm --filter @multi-awe/client build",
+    "icons:generate": "node apps/client/scripts/generate-instance-icons.mjs",
     "test:windows": "cargo test -p multi-awe-engine --test windows -- --test-threads=1",
     "test:engine": "cargo test -p multi-awe-engine",
     "test:windows:live": "cargo test -p multi-awe-engine --test live -- --ignored --test-threads=1",
