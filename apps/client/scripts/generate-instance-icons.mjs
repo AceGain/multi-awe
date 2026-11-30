@@ -8,9 +8,9 @@ import AntigravityColor from '@lobehub/icons/es/Antigravity/components/Color'
 import Antigravity from '@lobehub/icons/es/Antigravity/components/Mono'
 import ClaudeColor from '@lobehub/icons/es/Claude/components/Color'
 import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono'
-import { COLOR_GPT_3 } from '@lobehub/icons/es/OpenAI/style'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import ChatGptSourceMark from '../src/components/ChatGptSourceMark.mjs'
 
 const requireDesktop = createRequire(new URL('../../desktop/package.json', import.meta.url))
 const tauri = requireDesktop.resolve('@tauri-apps/cli/tauri.js')
@@ -20,7 +20,7 @@ const sizes = [16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 128, 256]
 const neutral = '#767676'
 const brands = [
   { name: 'chatgpt', mark: OpenAI, color: neutral },
-  { name: 'chatgpt-source', mark: OpenAI, color: COLOR_GPT_3 },
+  { name: 'chatgpt-source', mark: ChatGptSourceMark },
   { name: 'antigravity', mark: Antigravity, color: neutral },
   { name: 'antigravity-source', mark: AntigravityColor },
   { name: 'claude', mark: ClaudeColor },
