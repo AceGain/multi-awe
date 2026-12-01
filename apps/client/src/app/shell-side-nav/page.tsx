@@ -85,9 +85,9 @@ function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
       <SideNavItem label={name} aria-label={name} aria-description={status.label} href={'#' + path}
         isSelected={selected} onClick={closeDrawer} icon={<InstanceMark profile={profile} className="size-4" />}
         actions={<span className="relative inline-grid place-items-center" onClick={event => event.stopPropagation()}>
-          <span className="instance-nav-status absolute inline-flex pointer-events-none">
+          {status.state !== 'stopped' && <span className="instance-nav-status absolute inline-flex pointer-events-none">
             <InstanceStatusBadge {...status} dot />
-          </span>
+          </span>}
           <span className="instance-nav-menu" onFocus={event => {
             if (!event.currentTarget.contains(event.target)) return
             setKeyboardMenu(!openedWithPointer.current && event.target.matches(':focus-visible'))
