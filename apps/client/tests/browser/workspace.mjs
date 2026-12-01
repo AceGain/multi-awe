@@ -133,6 +133,16 @@ function installDesktop(options) {
           if (options.exportDelay) await new Promise(resolve => setTimeout(resolve, options.exportDelay))
           if (options.exportError) throw { code: 'EXPORT_FAILED', message: options.exportError }
           return { message: '操作完成' }
+        case 'updateInstanceLogin':
+          if (options.holdLoginUpdateOnce) {
+            options.holdLoginUpdateOnce = false
+            await new Promise(resolve => { window.releaseLoginUpdate = resolve })
+          }
+          if (options.loginUpdateErrorOnce) {
+            options.loginUpdateErrorOnce = false
+            throw { messageKey: 'migration.loginAccountMismatch' }
+          }
+          return { messageKey: 'migration.loginUpdated' }
         default: throw new Error('Unhandled test operation: ' + request.action)
       }
     },

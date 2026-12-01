@@ -116,6 +116,13 @@ pub enum Request {
         #[ts(type = "'package' | 'login'")]
         scope: migration::ImportScope,
     },
+    #[serde(rename = "updateInstanceLogin")]
+    UpdateInstanceLogin {
+        id: String,
+        path: String,
+        #[ts(type = "string")]
+        password: migration::Password,
+    },
     #[serde(rename = "restore")]
     Restore,
 }
@@ -370,6 +377,10 @@ impl Engine {
         if let Request::RunSessionMaintenance { id } = request {
             return Ok(json!(session_maintenance::run(self, id, false)?));
         }
+        if let Request::UpdateInstanceLogin { id, path, password } = request {
+            migration::update_login(self, id, Path::new(path), password)?;
+            return Ok(notice("migration.loginUpdated", "实例的登录状态已更新。"));
+        }
         let _gate = self
             .gate
             .lock()
@@ -441,7 +452,12 @@ impl Engine {
                 let profile = profiles::get(&config, id)?;
                 error::require(profile.app == CHATGPT, "此入口仅适用于 ChatGPT 实例。")?;
                 if *scope == migration::ExportScope::Instance {
-                    profiles::require_stopped_for_export(self, &config, id)?;
+                    profiles::require_stopped_for_migration(
+                        self,
+                        &config,
+                        id,
+                        Error::new("请先停止实例，再导出登录状态和实例资料。"),
+                    )?;
                 }
                 migration::export(profile, Path::new(path), password, *scope)
             }

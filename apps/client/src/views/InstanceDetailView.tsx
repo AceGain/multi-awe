@@ -57,16 +57,21 @@ function Detail({ id }: { id: string }) {
     catch (reason) { notify.error(t('instances.samplingFailed'), { description: String(reason) }) }
   }
   const toolbar = document.getElementById('page-actions')
+  const canChangeStoppedInstance = !!profile && !manager.busy[id] && !manager.monitorError && ['stopped', 'error'].includes(runtime?.state ?? '')
   return <>
     {profile && toolbar && createPortal(<InstanceActionButtons expanded responsive profileName={profile.name} app={profile.app}
       controls={instanceControlState(manager, id)} onAction={action => void manager.action(id, action)} />, toolbar)}
     <InstanceDetailPage profile={profile} runtime={runtime} sampledAt={manager.snapshot?.sampledAt} metrics={manager.metrics(id)}
       sampling={manager.snapshot?.ioSampling} processes={manager.snapshot?.processes.filter(proc => proc.profileId === id) ?? []}
       logs={manager.logs.filter(log => log.profileId === id).slice(0, 15)}
-      canRemove={!!profile && !manager.busy[id] && !manager.monitorError && ['stopped', 'error'].includes(runtime?.state ?? '')}
+      canRemove={canChangeStoppedInstance} canUpdateLogin={canChangeStoppedInstance}
       openEditor={() => setEditing(true)} createShortcut={createShortcut} retrySampling={retrySampling}
       openFolder={profileId => void manager.openFolder('profile', profileId)}
       remove={async profileId => { if (await manager.remove(profileId)) await navigate('/instances') }}
+      onLoginUpdated={() => {
+        notify.success(t('migration.loginUpdated'), { description: t('migration.loginUpdatedHelp') })
+        void manager.refreshLogs().catch(manager.report)
+      }}
       onExported={scope => {
         notify.success(scope === 'instance' ? t('instances.exportComplete') : t('instances.loginExportComplete'), { description: t('instances.exportCompleteHelp') })
         void manager.refreshLogs().catch(() => {})

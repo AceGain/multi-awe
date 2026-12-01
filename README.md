@@ -88,6 +88,8 @@ ChatGPT 源实例通过 Windows 应用入口启动。独立实例优先使用安
 
 先在实例详情核对资料位置。若 MultiAWE 提示目录缺失，请恢复原盘符和目录，再打开原实例。ChatGPT 需要原来的 `desktop-data` 和 `codex-home`，Antigravity 需要原来的 `desktop-data` 和 `home`。已登记的独立实例缺少这些目录时，管理器会提示缺失位置。
 
+如果已有同一 ChatGPT 账号新导出的迁移包，可以停止目标实例，在详情选择「更新登录状态」，恢复登录并保留原实例的资料和配置。见 [更新登录状态](docs/login-migration.md#更新原实例的登录状态)。
+
 资料完整时，用原实例的代理设置正常联网打开应用。ChatGPT 的 Codex 登录会在使用期间自动续期。如果桌面应用明确要求重新验证，请在原实例内完成登录。多台设备或多个实例需要长期同时使用同一账号时，分别登录可让每个实例获得自己的会话。[OpenAI 登录说明](https://learn.chatgpt.com/docs/auth#login-caching)
 
 Antigravity 使用 Google 授权。长期未使用、用户撤销授权或组织的会话策略都可能要求重新登录。若出现 Google 登录提示，请在原实例选择「Sign in」并完成浏览器授权。[Antigravity 登录说明](https://antigravity.google/docs/install) · [Google 授权有效期说明](https://developers.google.com/identity/protocols/oauth2#expiration)
