@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
@@ -65,6 +65,14 @@ export default function AssistantComposer({ onSend }: { onSend: () => void }) {
   const t = useTranslate()
   const assistant = useAssistantStore()
   const picker = useRef<HTMLInputElement>(null)
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const composing = useRef(false)
+  const draft = assistant.draft
+  // Let the IME own the DOM during composition. Only write external draft changes.
+  useLayoutEffect(() => {
+    const input = textarea.current
+    if (input && !composing.current && input.value !== draft) input.value = draft
+  }, [draft])
   const [modelOpen, setModelOpen] = useState(false)
   const locked = assistant.connecting || !assistant.model?.configured || assistant.busy || !!assistant.pending
   const reasoningLabel = assistant.reasoningMode === 'toggle' ? t('assistant.thinkingMode') : t('assistant.reasoningEffort')
@@ -73,18 +81,24 @@ export default function AssistantComposer({ onSend }: { onSend: () => void }) {
     return { value: item.id, label: assistant.reasoningMode === 'toggle' ? level : t('assistant.reasoningLabel', { level }) }
   })
   return <Dialog open={modelOpen} onOpenChange={setModelOpen}>
-    <form className="@container/composer min-w-0" onSubmit={e => { e.preventDefault(); if (assistant.canSend) onSend() }}>
+    <form className="@container/composer min-w-0" onSubmit={e => { e.preventDefault(); if (!composing.current && assistant.canSend) onSend() }}>
       <input ref={picker} type="file" hidden multiple accept={attachmentAccept} onChange={e => {
         const files = Array.from(e.currentTarget.files ?? [])
         e.currentTarget.value = ''
         if (files.length) void assistant.attach(files)
       }} />
       <InputGroup className="rounded-[0.5rem] bg-card shadow-md/8 dark:bg-card">
-        <InputGroupTextarea value={assistant.draft} onChange={e => { assistant.draft = e.currentTarget.value }}
+        <InputGroupTextarea ref={textarea}
+          onCompositionStart={() => { composing.current = true }}
+          onCompositionEnd={e => {
+            composing.current = false
+            assistant.draft = e.currentTarget.value
+          }}
+          onChange={e => { if (!composing.current) assistant.draft = e.currentTarget.value }}
           aria-label={t('assistant.messageLabel')} rows={1} className="max-h-40 min-h-11 px-3.5 pt-3 pb-1"
           placeholder={assistant.hasPendingAction ? t('assistant.completePending') : t('assistant.messageLabel')}
           disabled={!assistant.sessionReady} onKeyDown={e => {
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+            if (e.key !== 'Enter' || e.shiftKey || composing.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
             e.preventDefault()
             if (assistant.canSend) onSend()
           }} />

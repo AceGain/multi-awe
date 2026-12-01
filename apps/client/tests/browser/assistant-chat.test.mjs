@@ -18,6 +18,7 @@ function installAssistant({ approval, failConnection, actionForm } = {}) {
       ] },
     ],
   }
+  window.testSessionId = session.sessionId
   const fetch = window.fetch.bind(window)
   window.fetch = async (input, init) => {
     const url = new URL(input)
@@ -40,7 +41,7 @@ function installAssistant({ approval, failConnection, actionForm } = {}) {
         },
       }))
     }
-    if (url.pathname === '/api/assistant') return Response.json({ configured: true, model: 'demo/model-a', provider: 'demo', modelId: 'model-a' })
+    if (url.pathname === '/api/assistant') return Response.json({ configured: true, model: 'demo/model-a', provider: 'demo', modelId: 'model-a', baseUrl: 'https://models.example.test' })
     throw new Error('Unexpected assistant request ' + url.pathname)
   }
   function decorate(internals) {
@@ -83,10 +84,21 @@ test('restores chat, previews attachments, selects a manual model and streams a 
   const searchModel = picker.getByRole('combobox', { name: '搜索或输入模型 ID' })
   await searchModel.fill('ｃａｆｅ')
   await picker.getByRole('option', { name: /Café 模型乙/ }).waitFor()
-  await searchModel.fill('manual-model')
-  await picker.getByRole('option', { name: '使用 manual-model' }).waitFor()
+  await searchModel.fill('agnes-3.0-flash')
+  await picker.getByRole('option', { name: '使用 agnes-3.0-flash' }).waitFor()
   await searchModel.press('Enter')
-  await page.getByRole('button', { name: '继续当前对话' }).click()
+  await picker.waitFor({ state: 'hidden' })
+  assert.equal(await page.getByRole('alertdialog').count(), 0)
+  for (const [name, value] of [['权限', 'auto'], ['思考模式', 'enabled']]) {
+    const select = chat.getByRole('combobox', { name, exact: true })
+    await select.focus()
+    await select.selectOption(value)
+    const frame = await select.evaluate(el => {
+      const css = getComputedStyle(el)
+      return [css.outlineStyle, css.boxShadow, css.borderTopWidth]
+    })
+    assert.deepEqual(frame, ['none', 'none', '0px'])
+  }
   const draft = chat.getByRole('textbox', { name: '发给助手的指令' })
   assert.equal(await draft.inputValue(), '保存的草稿')
   await draft.press('Shift+Enter')
@@ -97,6 +109,12 @@ test('restores chat, previews attachments, selects a manual model and streams a 
   await draft.press('Enter')
   const log = chat.getByRole('log')
   await log.getByText('流式', { exact: true }).waitFor()
+  const turn = await page.evaluate(() => window.testTurn)
+  assert.equal(turn.sessionId, await page.evaluate(() => window.testSessionId))
+  assert.equal(turn.modelId, 'agnes-3.0-flash')
+  assert.equal(turn.permission, 'auto')
+  assert.equal(turn.reasoningEffort, 'enabled')
+  assert.ok(turn.history.some(entry => entry.text === '查看附件' && entry.attachmentIds.length === 1))
   assert.equal(await log.getAttribute('aria-busy'), 'true')
   assert.equal(await chat.getByRole('button', { name: '停止生成' }).isEnabled(), true)
   await page.evaluate(() => window.finishTurn())
@@ -108,6 +126,28 @@ test('restores chat, previews attachments, selects a manual model and streams a 
   await page.getByRole('button', { name: '新对话', exact: true }).click()
   await page.getByRole('button', { name: '开始新对话' }).click()
   await chat.getByText('你想让助手做什么？').waitFor()
+})
+
+test('Chinese IME can revise a composition and commit the candidate before sending', async t => {
+  const page = await openWorkspace(t, { path: '/assistant', initialize: installAssistant })
+  const draft = page.getByRole('textbox', { name: '发给助手的指令' })
+  await draft.fill('问：')
+  await draft.press('End')
+  const cdp = await page.context().newCDPSession(page)
+  for (const text of ['n', 'ni', 'nihao']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
+    assert.equal(await draft.inputValue(), '问：' + text)
+  }
+  // Some WebView key events omit isComposing while the IME owns Enter.
+  await draft.dispatchEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  assert.equal(await page.evaluate(() => window.testTurn), undefined)
+  await cdp.send('Input.insertText', { text: '你好' })
+  assert.equal(await draft.inputValue(), '问：你好')
+  await draft.press('Enter')
+  await page.waitForFunction(() => window.testTurn?.input.text === '问：你好')
+  assert.equal(await draft.inputValue(), '')
+  await page.evaluate(() => window.finishTurn())
 })
 
 test('restores pending local approval with its original path and range before enabling another message', async t => {
