@@ -51,7 +51,6 @@ function WorkspaceContent({ collapsed, setCollapsed, version, assistant }: {
       if ((!e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey) return
       const key = e.key.toLowerCase()
       if (key === 'b') { e.preventDefault(); toggle() }
-      if (key === 'a' && !(e.target instanceof HTMLElement && (e.target.matches('input, textarea') || e.target.isContentEditable))) e.preventDefault()
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
@@ -116,6 +115,8 @@ export default function App() {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || settings.open || editor) return
       const combo = shortcutFromEvent(event)
+      if ((combo === 'Control+A' || combo === 'Meta+A') && event.target instanceof HTMLElement &&
+        (event.target.matches('input, textarea, select') || event.target.isContentEditable)) return
       const action = navigationActions.find(id => shortcuts[id] === combo)
       if (!action || (command && action !== 'search')) return
       if (!drawer && !command && document.querySelector('dialog:modal')) return
@@ -124,6 +125,7 @@ export default function App() {
       setDrawer(false)
       if (action === 'create') setEditor({})
       else if (action === 'search') search()
+      else if (action === 'settings') settings.show()
       else void navigate('/' + action)
     }
     window.addEventListener('keydown', onKeyDown)

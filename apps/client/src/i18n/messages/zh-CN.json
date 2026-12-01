@@ -1,7 +1,7 @@
 {
   "shortcuts.title": "快捷键",
   "shortcuts.description": "选中一个操作的输入框，然后按下新的组合键。修改会自动保存。",
-  "shortcuts.invalid": "请用 Ctrl、Alt 或系统键搭配字母或数字，可同时按 Shift。",
+  "shortcuts.invalid": "请用 Ctrl、Alt 或系统键搭配字母、数字或逗号，可同时按 Shift。",
   "shortcuts.conflict": "此快捷键已被占用，请换一个组合。",
   "shortcuts.reset": "恢复默认快捷键",
   "updates.title": "版本与更新",

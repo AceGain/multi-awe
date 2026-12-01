@@ -92,6 +92,8 @@ test('restores chat, previews attachments, selects a manual model and streams a 
   await draft.press('Shift+Enter')
   assert.match(await draft.inputValue(), /\n/)
   await draft.fill('流式测试')
+  await draft.press('Control+a')
+  assert.equal(await draft.evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd)), '流式测试')
   await draft.press('Enter')
   const log = chat.getByRole('log')
   await log.getByText('流式', { exact: true }).waitFor()
