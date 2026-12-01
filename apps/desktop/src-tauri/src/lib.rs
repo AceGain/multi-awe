@@ -5,6 +5,7 @@ mod commands;
 mod lifecycle;
 mod tray;
 mod tray_chats;
+mod updates;
 mod webview;
 use multi_awe_engine::Engine;
 use std::sync::{Arc, atomic::AtomicBool};
@@ -58,7 +59,11 @@ pub fn run() {
             assistant_store::assistant_secret_delete,
             commands::assistant_recent_codex_chats,
             commands::assistant_open_codex_thread,
-            tray::set_tray_profiles
+            tray::set_tray_profiles,
+            updates::update_status,
+            updates::check_update,
+            updates::download_update,
+            updates::install_update
         ])
         .setup(|app| {
             let engine = Engine::new(app.path().app_data_dir()?, std::env::current_exe()?)?;
@@ -127,12 +132,7 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            // Elevate only the collector. UAC cancellation leaves the manager usable,
-            // and the existing authorization button remains available for a later retry.
-            let sampling_engine = engine.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let _ = sampling_engine.execute(multi_awe_engine::Request::EnableIoSampling);
-            });
+            updates::setup(app)?;
             Ok(())
         })
         .on_window_event(lifecycle::on_window_event)

@@ -20,6 +20,7 @@ import { useManagerStore } from '@/stores/manager'
 import { useSettingsDialogStore, type SettingsSection } from '@/stores/settings-dialog'
 import AppearancePanel from './AppearancePanel'
 import SessionMaintenancePanel from './SessionMaintenancePanel'
+import UpdatePanel from './UpdatePanel'
 import { panels, sectionIds } from './panels'
 import { SettingsSearchInput, SettingsSearchResults, useSettingsSearch } from './SettingsSearch'
 import { useTranslate } from '@/i18n'
@@ -112,7 +113,7 @@ export default function SettingsDialog() {
                 {!isNarrow && <VStack aria-hidden="true" width={32} />}
               </HStack>
               {section === 'appearance' && <AppearancePanel />}
-              {section === 'general' && <GeneralPanel />}
+              {section === 'general' && <><UpdatePanel /><GeneralPanel /></>}
               {section === 'maintenance' && <SessionMaintenancePanel />}
               {section === 'agent' && <Suspense fallback={<p role="status">{t('settings.loadingAssistant')}</p>}><AssistantSettings /></Suspense>}
             </VStack>

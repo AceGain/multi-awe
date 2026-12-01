@@ -6,6 +6,8 @@ import { CircleCheck, CircleAlert, Info, TriangleAlert } from 'lucide-react'
 import { desktop } from '@/services/native'
 import { listenForNotices, notify } from '@/services/notifications'
 import { useManagerStore } from '@/stores/manager'
+import { getSettingsDialogStore } from '@/stores/settings-dialog'
+import { useUpdateStore } from '@/stores/updates'
 import { useTranslate } from '@/i18n'
 
 const icons = { success: CircleCheck, warning: TriangleAlert, error: CircleAlert, info: Info }
@@ -13,6 +15,8 @@ const icons = { success: CircleCheck, warning: TriangleAlert, error: CircleAlert
 export default function AppNotifications({ inlineRecovery }: { inlineRecovery: boolean }) {
   const t = useTranslate()
   const manager = useManagerStore()
+  const { status: update } = useUpdateStore()
+  const notifiedVersion = useRef<string | null>(null)
   const toast = useToast()
   const active = useRef(new Map<string, () => void>())
   useLayoutEffect(() => listenForNotices(event => {
@@ -34,6 +38,16 @@ export default function AppNotifications({ inlineRecovery }: { inlineRecovery: b
     })
     if (id) active.current.set(id, dismiss)
   }), [toast])
+
+  useEffect(() => {
+    if (update?.phase !== 'available' || !update.version || notifiedVersion.current === update.version) return
+    notifiedVersion.current = update.version
+    notify.info(t('updates.phase.available', { version: update.version }), {
+      id: 'desktop-update',
+      duration: 10000,
+      action: { label: t('updates.title'), onClick: () => getSettingsDialogStore().show('general') },
+    })
+  }, [t, update])
 
   const { notice, error, errorCode, monitorError } = manager
   const configured = !!manager.config

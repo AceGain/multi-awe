@@ -10,6 +10,7 @@ function installSettingsFixture(options = {}) {
   let profiles = profile ? [profile] : []
   let workspace = { directory: null, defaultDirectory: 'C:/fixture/assistant' }
   let tavilyKey = null
+  let update = options.update
   let secret = profile ? 'fixture-existing' : null
   let model = profile ? { model: 'openai/gpt-5', configured: true, profileId: profile.id, provider: 'openai' } : { model: '', configured: false }
   const calls = window.settingsCalls = []
@@ -34,6 +35,14 @@ function installSettingsFixture(options = {}) {
     const invoke = internals.invoke.bind(internals)
     internals.invoke = async (cmd, args) => {
       calls.push({ cmd, args })
+      if (update && cmd === 'update_status') return update
+      if (update && cmd === 'download_update') {
+        const phase = options.failDownload ? 'downloadFailed' : 'ready'
+        options.failDownload = false
+        update = { ...update, revision: update.revision + 1, phase }
+        window.emitDesktopEvent('desktop-update', update)
+        return phase === 'ready'
+      }
       if (cmd === 'assistant_endpoint') {
         if (options.runtimeUnavailable) throw new Error('助手服务未能启动。')
         return { url: root, token: 'fixture-token' }
@@ -91,6 +100,30 @@ async function openSection(t, section, fixture = {}) {
   await settings.getByRole('button', { name: section, exact: true }).click()
   return { page, settings: settings.getByRole('region', { name: section, exact: true }) }
 }
+
+test('应用内更新可稍后处理，验证失败后可以重试', async t => {
+  const { page, settings } = await openSection(t, '常规', {
+    update: { revision: 1, currentVersion: '1.8.0', phase: 'available', version: '1.8.1', notes: '修复示例', downloaded: 0, total: null, detail: null },
+    failDownload: true,
+  })
+  const updates = settings.getByRole('region', { name: '版本与更新' })
+  await updates.getByText('当前版本 1.8.0', { exact: true }).waitFor()
+  await updates.getByText('修复示例', { exact: true }).waitFor()
+  await updates.getByRole('button', { name: '稍后', exact: true }).click()
+  const actions = () => page.evaluate(() => window.settingsCalls.filter(call => ['download_update', 'install_update'].includes(call.cmd)))
+  assert.deepEqual(await actions(), [])
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('dialog', { name: '设置', exact: true }).getByRole('button', { name: '常规', exact: true }).click()
+  const apply = updates.getByRole('button', { name: '更新并重启', exact: true })
+  await apply.click()
+  await updates.getByText('下载或验证失败，请重试。', { exact: true }).waitFor()
+  assert.deepEqual((await actions()).map(call => call.cmd), ['download_update'])
+  await apply.click()
+  await page.waitForFunction(() => window.settingsCalls.some(call => call.cmd === 'install_update'))
+  assert.deepEqual((await actions()).map(call => [call.cmd, call.args.version]), [
+    ['download_update', '1.8.1'], ['download_update', '1.8.1'], ['install_update', '1.8.1'],
+  ])
+})
 
 test('窄屏设置横向切换分类，搜索支持键盘，取消搜索保留表单草稿', async t => {
   const page = await openWorkspace(t, { path: '/settings', viewport: { width: 390, height: 720 }, initialize: installSettingsFixture })

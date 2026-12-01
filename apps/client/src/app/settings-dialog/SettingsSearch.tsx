@@ -1,6 +1,6 @@
 // Adapted from the Astryx settings-dialog template, © Meta Platforms, Inc. and affiliates.
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Bot, ChevronRight, Clock, Folder, FolderOpen, Globe, Languages, Monitor, Network, Paintbrush, PanelTopClose, Plug, Search } from 'lucide-react'
+import { Bot, ChevronRight, Clock, Folder, FolderOpen, Globe, Languages, Monitor, Network, Paintbrush, PanelTopClose, Plug, RefreshCw, Search } from 'lucide-react'
 import { Icon } from '@astryxdesign/core/Icon'
 import { ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
@@ -18,6 +18,7 @@ const settings = [
   { id: 'root', panel: 'general', label: 'settings.defaultRoot', icon: FolderOpen, description: 'settings.searchRoot' },
   { id: 'proxy', panel: 'general', label: 'settings.proxy', icon: Network, description: 'settings.searchProxy' },
   { id: 'environment', panel: 'general', label: 'settings.environment', icon: Monitor, description: 'settings.searchEnvironment' },
+  { id: 'updates', panel: 'general', label: 'updates.title', icon: RefreshCw, description: 'updates.check' },
   { id: 'maintenance', panel: 'maintenance', label: 'settings.maintenance', icon: Clock, description: 'settings.searchMaintenance' },
   { id: 'workspace', panel: 'agent', label: 'settings.workspace', icon: Folder, description: 'settings.searchWorkspace' },
   { id: 'provider', panel: 'agent', label: 'settings.provider', icon: Plug, description: 'settings.searchProvider' },

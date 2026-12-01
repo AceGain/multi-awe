@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "MultiAWE",
-  "version": "1.7.10",
+  "version": "1.8.1",
   "identifier": "com.acegain.multigpt",
   "build": {
     "frontendDist": "../../client/dist",
@@ -28,10 +28,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
     "resources": ["assistant-runtime"],
     "windows": {
+      "allowDowngrades": false,
       "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "TradChinese", "English"],
         "template": "nsis/installer.nsi",
         "installerHooks": "nsis/manager-lifecycle.nsh",
         "installerIcon": "icons/icon.ico",
