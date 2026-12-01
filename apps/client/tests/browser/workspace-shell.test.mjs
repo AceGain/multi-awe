@@ -17,7 +17,7 @@ test('命令搜索按名称、备注匹配重音和全角字符', async t => {
   }] })
   await page.getByRole('region', { name: '实例列表' }).waitFor()
   await page.keyboard.press('Control+k')
-  const dialog = page.getByRole('dialog', { name: '搜索实例或命令' })
+  const dialog = page.getByRole('dialog', { name: '搜索', exact: true })
   for (const query of ['cafe', '部署a']) {
     await dialog.getByRole('combobox').fill(query)
     await dialog.getByRole('option', { name: 'Café', exact: true }).waitFor({ timeout: 3000 })
@@ -79,7 +79,7 @@ test('Ctrl+K 通过备注打开实例，Ctrl+B 折叠状态跨刷新保留', asy
   }] })
   await page.getByRole('region', { name: '实例列表' }).waitFor()
   await page.keyboard.press('Control+k')
-  const palette = page.getByRole('dialog', { name: '搜索实例或命令' })
+  const palette = page.getByRole('dialog', { name: '搜索', exact: true })
   await palette.getByRole('combobox').fill('工作账号')
   await palette.getByRole('option', { name: '测试', exact: true }).waitFor()
   await palette.getByRole('combobox').press('Enter')
