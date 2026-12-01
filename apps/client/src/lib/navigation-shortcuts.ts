@@ -1,0 +1,40 @@
+export const navigationActions = ['create', 'search', 'assistant', 'instances'] as const
+export type NavigationAction = typeof navigationActions[number]
+export type NavigationShortcuts = Record<NavigationAction, string>
+
+export const navigationLabels = {
+  create: 'sidebar.addInstance', search: 'sidebar.search', assistant: 'assistant.title', instances: 'instances.title',
+} as const
+
+const primary = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? 'Meta' : 'Control'
+export const defaultNavigationShortcuts: NavigationShortcuts = {
+  create: primary + '+N', search: primary + '+K', assistant: primary + '+1', instances: primary + '+2',
+}
+
+export function shortcutFromEvent(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.getModifierState('AltGraph')) return ''
+  if (!(event.ctrlKey || event.metaKey || event.altKey)) return ''
+  const typed = event.key.toUpperCase()
+  const key = /^[A-Z0-9]$/.test(typed) ? typed : event.code.replace(/^(Key|Digit)/, '')
+  if (!/^[A-Z0-9]$/.test(key)) return ''
+  return [event.ctrlKey && 'Control', event.altKey && 'Alt', event.shiftKey && 'Shift', event.metaKey && 'Meta', key].filter(Boolean).join('+')
+}
+
+export function shortcutLabel(combo: string) {
+  return combo.replace('Control', 'Ctrl').replace('Meta', primary === 'Meta' ? '⌘' : 'Win')
+}
+
+export function isReservedShortcut(combo: string) {
+  // Keep the sidebar toggle and standard text-editing commands available.
+  return /^(Control|Meta)\+[ABCVXYZ]$/.test(combo) || combo === 'Control+Shift+Z' || combo === 'Shift+Meta+Z'
+}
+
+export function readNavigationShortcuts(raw: string | null): NavigationShortcuts {
+  if (!raw) return { ...defaultNavigationShortcuts }
+  const values = JSON.parse(raw)
+  const combos = navigationActions.map(action => values?.[action])
+  const valid = combos.every(combo => typeof combo === 'string' && /Control|Alt|Meta/.test(combo) &&
+    /^(Control\+)?(Alt\+)?(Shift\+)?(Meta\+)?[A-Z0-9]$/.test(combo) && !isReservedShortcut(combo))
+  if (!valid || new Set(combos).size !== combos.length) return { ...defaultNavigationShortcuts }
+  return { create: values.create, search: values.search, assistant: values.assistant, instances: values.instances }
+}

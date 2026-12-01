@@ -1,6 +1,6 @@
 // Adapted from the Astryx settings-dialog template, © Meta Platforms, Inc. and affiliates.
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Bot, ChevronRight, Clock, Folder, FolderOpen, Globe, Languages, Monitor, Network, Paintbrush, PanelTopClose, Plug, RefreshCw, Search } from 'lucide-react'
+import { Bot, ChevronRight, Clock, Folder, FolderOpen, Globe, Keyboard, Languages, Monitor, Network, Paintbrush, PanelTopClose, Plug, RefreshCw, Search } from 'lucide-react'
 import { Icon } from '@astryxdesign/core/Icon'
 import { ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
@@ -12,6 +12,7 @@ import { panels } from './panels'
 import { useTranslate, type MessageKey } from '@/i18n'
 
 const settings = [
+  { id: 'shortcuts', panel: 'shortcuts', label: 'shortcuts.title', icon: Keyboard, description: 'shortcuts.description' },
   { id: 'language', panel: 'appearance', label: 'appearance.language', icon: Languages, description: 'appearance.languageDescription' },
   { id: 'theme', panel: 'appearance', label: 'appearance.theme', icon: Paintbrush, description: 'settings.searchTheme' },
   { id: 'close', panel: 'general', label: 'settings.windowBehavior', icon: PanelTopClose, description: 'settings.searchClose' },

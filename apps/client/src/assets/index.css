@@ -6,6 +6,14 @@
 
 @custom-variant dark (&:is(.dark *));
 
+.instance-nav-menu { opacity: 0; pointer-events: none; }
+.instance-nav-row:is(:hover, :focus-within, [data-menu-open]) .instance-nav-status { display: none; }
+.instance-nav-row:is(:hover, :focus-within, [data-menu-open]) .instance-nav-menu { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .instance-nav-row .instance-nav-menu { opacity: 1; pointer-events: auto; }
+  .instance-nav-row .instance-nav-status { display: none; }
+}
+
 @theme inline {
   --font-sans: var(--font-family-body);
   --font-heading: var(--font-family-heading);

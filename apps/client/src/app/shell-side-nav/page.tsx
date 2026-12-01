@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Badge } from '@astryxdesign/core/Badge'
 import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import { ContextMenu } from '@astryxdesign/core/ContextMenu'
@@ -6,11 +6,10 @@ import { Divider } from '@astryxdesign/core/Divider'
 import { MoreMenu } from '@astryxdesign/core/MoreMenu'
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
-import { Stack, VStack } from '@astryxdesign/core/Stack'
-import { StatusDot, type StatusDotVariant } from '@astryxdesign/core/StatusDot'
-import { useContainerReveal } from '@astryxdesign/core/hooks'
+import { VStack } from '@astryxdesign/core/Stack'
+import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router'
-import { appLabels, ProfileAppSchema, type Profile, type ProfileRuntime } from '@multi-awe/shared'
+import { appLabels, ProfileAppSchema, type Profile } from '@multi-awe/shared'
 import { Bot, Boxes, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
 import CommandSearchInput from '@/components/CommandSearchInput'
 import InstanceMark, { AppMark } from '@/components/InstanceMark'
@@ -19,6 +18,8 @@ import { useTranslate } from '@/i18n'
 import { createCommandSource } from '@/lib/command-search'
 import { desktop } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
+import { usePreferencesStore } from '@/stores/preferences'
+import { navigationLabels, shortcutLabel, type NavigationAction } from '@/lib/navigation-shortcuts'
 import { getSettingsDialogStore } from '@/stores/settings-dialog'
 
 const links = [
@@ -46,10 +47,6 @@ export function SearchCommands({ close }: { close: () => void }) {
     }} />
 }
 
-const dotVariants: Record<ProfileRuntime['state'], StatusDotVariant> = {
-  running: 'success', starting: 'accent', stopping: 'warning', stopped: 'neutral', error: 'error', unknown: 'warning',
-}
-
 type SidebarProps = {
   collapsed: boolean
   setCollapsed: (value: boolean) => void
@@ -67,7 +64,6 @@ function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
   const t = useTranslate()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
-  const { getContainerProps, getContentRevealProps } = useContainerReveal()
   const { id, name } = profile
   const status = instanceStatus(manager, id, t)
   const path = '/instances/' + encodeURIComponent(id)
@@ -84,14 +80,16 @@ function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
     { label: t('sidebar.openData'), icon: <FolderOpen size={16} />, isDisabled: !!manager.busy.folder, onClick: () => void manager.openFolder('profile', id) },
   ]
   return <ContextMenu label={menuLabel} items={items}>
-    <Stack {...getContainerProps({ forceState: menuOpen ? 'active' : undefined })}>
+    <div className="instance-nav-row" data-menu-open={menuOpen || undefined}>
       <SideNavItem label={name} aria-label={name} aria-description={status.label} href={'#' + path}
         isSelected={selected} onClick={closeDrawer} icon={<InstanceMark profile={profile} className="size-4" />}
-        endContent={<StatusDot variant={dotVariants[status.state]} label={status.label} tooltip={status.label} />}
-        actions={<span {...getContentRevealProps()} onClick={event => event.stopPropagation()}>
-          <MoreMenu size="sm" label={menuLabel} items={items} onOpenChange={setMenuOpen} />
+        actions={<span className="relative inline-grid place-items-center" onClick={event => event.stopPropagation()}>
+          {status.state === 'running' && <span className="instance-nav-status absolute pointer-events-none">
+            <StatusDot variant="success" label={status.label} />
+          </span>}
+          <span className="instance-nav-menu"><MoreMenu size="sm" label={menuLabel} items={items} onOpenChange={setMenuOpen} /></span>
         </span>} />
-    </Stack>
+    </div>
   </ContextMenu>
 }
 
@@ -100,6 +98,24 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
   const manager = useManagerStore()
   const { pathname } = useLocation()
   const detail = useMatch('/instances/:id')
+  const { shortcuts } = usePreferencesStore()
+  const [hoveredAction, setHoveredAction] = useState<NavigationAction>()
+  function shortcutProps(action: NavigationAction, idleContent?: ReactNode) {
+    const label = t(navigationLabels[action])
+    const keys = shortcutLabel(shortcuts[action])
+    return {
+      className: 'group/nav-action',
+      label: collapsed && hoveredAction === action ? label + ' (' + keys + ')' : label,
+      onMouseEnter: collapsed ? () => setHoveredAction(action) : undefined,
+      onMouseLeave: collapsed ? () => setHoveredAction(undefined) : undefined,
+      'aria-label': label,
+      'aria-keyshortcuts': shortcuts[action],
+      endContent: <>
+        {idleContent && <span className="group-hover/nav-action:hidden">{idleContent}</span>}
+        <kbd aria-hidden="true" className="hidden whitespace-nowrap text-xs text-muted-foreground group-hover/nav-action:inline">{keys}</kbd>
+      </>,
+    }
+  }
   return <SideNav aria-label={t('sidebar.workspaceNavigation')}
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
     resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 420 }}
@@ -110,14 +126,15 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
         }} />
     </SideNavSection>}>
     <SideNavSection title={t('sidebar.navigation')} isHeaderHidden>
-      <SideNavItem label={t('sidebar.addInstance')} aria-haspopup="dialog" aria-expanded={createOpen}
+      <SideNavItem {...shortcutProps('create')} aria-haspopup="dialog" aria-expanded={createOpen}
         icon={<Plus size={17} />} isDisabled={!desktop || !manager.config} onClick={() => edit()} />
-      <SideNavItem label={t('sidebar.search')} aria-label={t('sidebar.search')} aria-haspopup="dialog" aria-expanded={commandOpen}
-        icon={<Search size={17} />} endContent={<kbd>Ctrl K</kbd>} onClick={search} />
-      {links.map(({ id, label, icon: Icon }) => <SideNavItem key={id} label={t(label)} aria-label={t(label)} href={'#' + id}
+      <SideNavItem {...shortcutProps('search')} aria-haspopup="dialog" aria-expanded={commandOpen}
+        icon={<Search size={17} />} onClick={search} />
+      {links.map(({ id, icon: Icon }) => <SideNavItem key={id} href={'#' + id}
+        {...shortcutProps(id === '/instances' ? 'instances' : 'assistant',
+          id === '/instances' && <Badge variant="neutral" label={String(manager.profiles.length)} />)}
         isSelected={!!matchPath(id, pathname)} icon={<Icon size={17} />} onClick={closeDrawer}
-        aria-description={id === '/instances' ? t('sidebar.instanceCount', { count: manager.profiles.length }) : undefined}
-        endContent={id === '/instances' ? <Badge variant="neutral" label={String(manager.profiles.length)} /> : undefined} />)}
+        aria-description={id === '/instances' ? t('sidebar.instanceCount', { count: manager.profiles.length }) : undefined} />)}
     </SideNavSection>
     {(manager.loading || manager.profiles.length > 0) && <Divider />}
     {manager.loading && !manager.config && <div role="status" className="grid gap-2 px-3 py-2">
@@ -128,7 +145,7 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
       {ProfileAppSchema.options.map(app => {
         const profiles = manager.profiles.filter(profile => profile.app === app)
         if (!profiles.length) return null
-        return <SideNavItem key={app} label={appLabels[app]} aria-label={appLabels[app]} icon={<AppMark app={app} />} collapsible>
+        return <SideNavItem key={app} label={appLabels[app]} aria-label={appLabels[app]} icon={collapsed && <AppMark app={app} />} collapsible>
           <VStack gap={0.5}>
             {profiles.map(profile => <InstanceNavItem key={profile.id} profile={profile} manager={manager}
               selected={detail?.params.id === profile.id} closeDrawer={closeDrawer} edit={edit} />)}

@@ -2,6 +2,78 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openWorkspace } from './workspace.mjs'
 
+test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async t => {
+  const page = await openWorkspace(t, { runtimes: [{ id: '11111111-1111-4111-8111-111111111111', state: 'running', visible: true }] })
+  const nav = page.getByRole('navigation', { name: '工作空间导航' })
+  await nav.getByRole('link', { name: '测试 A' }).waitFor()
+  for (const [role, name, combo] of [
+    ['button', '新增实例', 'Ctrl+N'], ['button', '搜索', 'Ctrl+K'],
+    ['link', '助手', 'Ctrl+1'], ['link', '实例', 'Ctrl+2'],
+  ]) {
+    const item = nav.getByRole(role, { name, exact: true })
+    const hint = item.getByText(combo, { exact: true })
+    assert.equal(await hint.isVisible(), false)
+    await item.hover()
+    await hint.waitFor()
+  }
+  const running = nav.locator('.instance-nav-row').filter({ has: page.getByRole('link', { name: '测试 A' }) })
+  const stopped = nav.locator('.instance-nav-row').filter({ has: page.getByRole('link', { name: '测试 B' }) })
+  await running.locator('.instance-nav-status').waitFor()
+  assert.equal(await stopped.locator('.instance-nav-status').count(), 0)
+  for (const row of [running, stopped]) {
+    await row.hover()
+    assert.equal(await row.locator('.instance-nav-status').isVisible(), false)
+    await row.getByRole('button').click()
+    await page.getByRole('menuitem', { name: '编辑配置' }).waitFor()
+    await page.keyboard.press('Escape')
+  }
+})
+
+test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复默认', async t => {
+  const page = await openWorkspace(t)
+  const nav = page.getByRole('navigation', { name: '工作空间导航' })
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  async function openShortcuts() {
+    await nav.getByRole('button', { name: '设置', exact: true }).click()
+    await settings.getByRole('button', { name: '快捷键', exact: true }).click()
+  }
+  await openShortcuts()
+  const search = settings.getByRole('textbox', { name: '搜索', exact: true })
+  await search.press('Control+b')
+  await settings.getByRole('alert').waitFor()
+  assert.equal(await search.inputValue(), 'Ctrl+K')
+  await search.press('Control+n')
+  assert.equal(await search.inputValue(), 'Ctrl+K')
+  const bindings = [['新增实例', 'n'], ['搜索', 'k'], ['助手', 'j'], ['实例', 'l']]
+  for (const [name, key] of bindings) {
+    const input = settings.getByRole('textbox', { name, exact: true })
+    await input.press('Alt+Shift+' + key)
+    assert.equal(await input.inputValue(), 'Alt+Shift+' + key.toUpperCase())
+  }
+  await page.reload()
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
+  await page.keyboard.press('Control+k')
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  await page.keyboard.press('Alt+Shift+n')
+  await page.getByRole('textbox', { name: '实例名称' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Alt+Shift+k')
+  await page.getByRole('dialog', { name: '搜索', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Alt+Shift+j')
+  await page.waitForURL('**/#/assistant')
+  await page.keyboard.press('Alt+Shift+l')
+  await page.waitForURL('**/#/instances')
+  await nav.getByRole('button', { name: '搜索', exact: true }).hover()
+  await nav.getByText('Alt+Shift+K', { exact: true }).waitFor()
+  await openShortcuts()
+  await settings.getByRole('button', { name: '恢复默认快捷键' }).click()
+  assert.equal(await search.inputValue(), 'Ctrl+K')
+  await settings.getByRole('button', { name: '关闭设置' }).click()
+  await page.keyboard.press('Control+k')
+  await page.getByRole('dialog', { name: '搜索', exact: true }).waitFor()
+})
+
 test('助手深链接使用匹配的页面标题、布局和侧栏选中项', async t => {
   const page = await openWorkspace(t, { path: '/Assistant/', desktop: false })
   await page.getByRole('region', { name: 'MultiAWE 助手对话' }).waitFor()
