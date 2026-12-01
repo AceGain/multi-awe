@@ -101,7 +101,7 @@ try {
     }
     try {
         if ($LocalSigningDirectory) {
-            $secure = Get-Content -LiteralPath $localPassword -Raw | ConvertTo-SecureString
+            $secure = (Get-Content -LiteralPath $localPassword -Raw).Trim() | ConvertTo-SecureString
             $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $localKey
             $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [PSCredential]::new('signer', $secure).GetNetworkCredential().Password
         } else {
