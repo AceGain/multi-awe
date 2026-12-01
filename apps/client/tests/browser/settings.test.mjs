@@ -21,10 +21,11 @@ function installSettingsFixture(options = {}) {
     const path = new URL(url).pathname
     const body = init?.body ? JSON.parse(init.body) : {}
     calls.push({ path, body })
-    if (path.endsWith('/models')) return Response.json({ models: [{ id: 'gpt-5', label: '模型甲' }, { id: 'gpt-6', label: '模型乙 · Café' }] })
-    if (path.endsWith('/test')) return Response.json({ ok: true })
     if (path.endsWith('/tavily')) return Response.json({ configured: !!tavilyKey })
-    if (init?.method === 'POST') model = { ...body, providerId: body.provider, modelId: body.model, model: body.provider + '/' + body.model, configured: true }
+    if (init?.method === 'POST') {
+      if (options.holdModelChange && body.model === 'gpt-6') await new Promise(resolve => { window.releaseModelChange = resolve })
+      model = { ...body, providerId: body.provider, modelId: body.model, model: body.provider + '/' + body.model, configured: true }
+    }
     return Response.json(model)
   }
   // Both scripts run at document creation. Handle either initialization order.
@@ -33,7 +34,10 @@ function installSettingsFixture(options = {}) {
     const invoke = internals.invoke.bind(internals)
     internals.invoke = async (cmd, args) => {
       calls.push({ cmd, args })
-      if (cmd === 'assistant_endpoint') return { url: root, token: 'fixture-token' }
+      if (cmd === 'assistant_endpoint') {
+        if (options.runtimeUnavailable) throw new Error('助手服务未能启动。')
+        return { url: root, token: 'fixture-token' }
+      }
       if (cmd === 'assistant_conversation_load') return { snapshot: null, revision: 0 }
       if (cmd === 'assistant_conversation_save') return (args.revision ?? 0) + 1
       if (cmd === 'assistant_profiles_list') return { profiles, activeProfileId: profiles[0]?.id ?? null }
@@ -44,9 +48,13 @@ function installSettingsFixture(options = {}) {
         return stored
       }
       if (cmd === 'assistant_secret_get') return secret
+      if (cmd === 'assistant_provider_request') {
+        if (args.kind === 'models') return { models: [{ id: 'gpt-5', label: '模型甲' }, { id: 'gpt-6', label: '模型乙 · Café' }] }
+        if (args.kind === 'test') return { ok: true }
+      }
       if (cmd === 'assistant_tavily_key') {
-        if (args.secret !== undefined) tavilyKey = args.secret
-        return tavilyKey
+        if (args?.secret !== undefined) tavilyKey = args.secret
+        return { key: tavilyKey, configured: !!tavilyKey }
       }
       if (cmd === 'assistant_workspace_settings') return workspace
       if (cmd === 'assistant_workspace_save') {
@@ -122,20 +130,36 @@ test('窄屏设置横向切换分类，搜索支持键盘，取消搜索保留�
   assert.equal(new URL(page.url()).hash, '#/instances')
 })
 
-test('助手设置直接显示各分组的字段，工具栏入口聚焦供应商名称', async t => {
-  const page = await openWorkspace(t, { path: '/settings/assistant', initialize: installSettingsFixture })
+test('助手设置可在启动聊天服务前保存配置，工具栏入口聚焦供应商名称', async t => {
+  const page = await openWorkspace(t, { path: '/settings/assistant', initialize: installSettingsFixture, fixture: { holdModelChange: true } })
   const dialog = page.getByRole('dialog', { name: '设置', exact: true })
   const assistant = dialog.getByRole('region', { name: '助手', exact: true })
-  const provider = assistant.getByRole('textbox', { name: '供应商名称' })
+  const provider = assistant.getByRole('region', { name: '供应商', exact: true }).getByRole('textbox', { name: '供应商名称' })
+  const model = assistant.getByRole('region', { name: '模型', exact: true })
   const data = assistant.getByRole('region', { name: '数据', exact: true })
   await data.getByRole('textbox', { name: '助手目录', exact: true }).waitFor()
   await provider.waitFor()
   await assistant.getByLabel('Tavily API 密钥', { exact: true }).waitFor()
+  await provider.fill('openai')
+  await assistant.getByLabel('API 密钥', { exact: true }).fill('fixture-key')
+  await model.getByLabel('默认模型', { exact: true }).fill('gpt-5')
+  await model.getByRole('button', { name: '保存配置' }).click()
+  await model.getByText('配置已保存', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => window.settingsCalls.some(call =>
+    call.cmd === 'assistant_endpoint' || call.cmd === 'assistant_conversation_load' || call.path)), false)
   await dialog.getByRole('button', { name: '关闭设置' }).click()
   await dialog.waitFor({ state: 'hidden' })
-  assert.equal(new URL(page.url()).hash, '#/assistant')
-  await page.locator('#page-actions').getByRole('button', { name: 'AI 供应商', exact: true }).click()
+  assert.equal(new URL(page.url()).hash, '#/instances')
+  await page.getByRole('link', { name: '助手', exact: true }).click()
+  await page.waitForFunction(() => window.settingsCalls.some(call => call.path === '/api/assistant' && call.body.model === 'gpt-5'))
+  await page.locator('#page-actions').getByRole('button', { name: '供应商和模型', exact: true }).click()
   await provider.and(page.locator(':focus')).waitFor()
+  assert.equal(await assistant.getByText('当前模型', { exact: true }).count(), 0)
+  await model.getByLabel('默认模型', { exact: true }).fill('gpt-6')
+  await model.getByRole('button', { name: '保存配置' }).click()
+  await model.getByText('配置已保存', { exact: true }).waitFor()
+  await page.waitForFunction(() => typeof window.releaseModelChange === 'function')
+  await page.evaluate(() => window.releaseModelChange())
 })
 
 test('settings validate root and proxy, check the proxy, and save native defaults', async t => {
@@ -239,17 +263,22 @@ test('assistant directory preserves rejected input, supports browsing and restor
 })
 
 test('assistant provider validates, searches the catalog, tests and enables a model, and manages its search key', async t => {
-  const { page, settings } = await openSection(t, '助手')
+  const { page, settings } = await openSection(t, '助手', { runtimeUnavailable: true })
   await settings.getByRole('button', { name: '测试连接' }).click()
   await settings.getByText('请填写由字母、数字和连字符组成的供应商名称。').waitFor()
   await settings.getByText('请输入供应商提供的模型 ID。').waitFor()
   await settings.getByRole('textbox', { name: '供应商名称' }).fill('OpenAI')
-  const provider = settings.getByRole('region', { name: 'AI 供应商', exact: true })
+  const provider = settings.getByRole('region', { name: '供应商', exact: true })
+  const model = settings.getByRole('region', { name: '模型', exact: true })
   assert.deepEqual(await provider.getByText(/^(API 地址|接口格式|API 密钥)$/).allTextContents(),
     ['API 地址', '接口格式', 'API 密钥'])
-  await provider.getByRole('radiogroup', { name: '接口格式' }).getByRole('radio', { name: 'Responses', exact: true }).click()
+  const protocol = provider.getByRole('radiogroup', { name: '接口格式' })
+  assert.equal(await protocol.getByRole('radio').count(), 3)
+  assert.equal(await protocol.getByRole('radio', { name: 'Responses', exact: true }).isChecked(), true)
+  assert.equal(await settings.getByText('当前模型', { exact: true }).count(), 0)
+  assert.equal(await settings.getByText('打开助手', { exact: true }).count(), 0)
   await settings.getByLabel('API 密钥', { exact: true }).fill(' fixture-key ')
-  await settings.getByRole('button', { name: /获取模型|刷新模型|正在获取/ }).click()
+  await model.getByRole('button', { name: '获取模型', exact: true }).click()
   const picker = page.getByRole('dialog', { name: '选择默认模型' })
   const search = picker.getByLabel('搜索模型')
   await search.fill('gpt-6')
@@ -265,12 +294,11 @@ test('assistant provider validates, searches the catalog, tests and enables a mo
   await picker.waitFor({ state: 'hidden', timeout: 4000 })
   await settings.getByRole('button', { name: '测试连接' }).click()
   await settings.getByText('连接验证通过').waitFor()
-  const payload = await page.evaluate(() => window.settingsCalls.find(call => call.path?.endsWith('/test')).body)
+  const payload = await page.evaluate(() => window.settingsCalls.find(call => call.cmd === 'assistant_provider_request' && call.args.kind === 'test').args.request)
   assert.deepEqual([payload.provider, payload.model, payload.api, payload.apiKey], ['openai', 'gpt-6', 'responses', 'fixture-key'])
-  await settings.getByRole('button', { name: '保存并启用' }).click()
-  await settings.getByText('配置已保存并启用', { exact: true }).waitFor()
+  await settings.getByRole('button', { name: '保存配置' }).click()
+  await settings.getByText('配置已保存', { exact: true }).waitFor()
   assert.equal(await page.evaluate(() => window.settingsCalls.find(call => call.cmd === 'assistant_profile_save').args.input.api), 'responses')
-  await settings.getByText('openai/gpt-6', { exact: true }).waitFor()
   assert.equal(await settings.getByRole('textbox', { name: '供应商名称' }).inputValue(), 'openai')
   assert.equal(await settings.getByLabel('API 密钥', { exact: true }).inputValue(), '')
   const searchKey = settings.getByLabel('Tavily API 密钥', { exact: true })
@@ -282,8 +310,9 @@ test('assistant provider validates, searches the catalog, tests and enables a mo
   await clear.click()
   await settings.getByText('尚未配置 Tavily API 密钥', { exact: true }).waitFor()
   assert.deepEqual(await page.evaluate(() => window.settingsCalls
-    .filter(call => call.cmd === 'assistant_tavily_key' && call.args.secret !== undefined)
+    .filter(call => call.cmd === 'assistant_tavily_key' && call.args?.secret !== undefined)
     .map(call => call.args.secret)), ['search-fixture', ''])
+  assert.equal(await page.evaluate(() => window.settingsCalls.some(call => call.cmd === 'assistant_endpoint' || call.path)), false)
 })
 
 test('saved provider credentials stay on their endpoint and legacy parameters remain editable', async t => {
@@ -300,11 +329,21 @@ test('saved provider credentials stay on their endpoint and legacy parameters re
   await settings.getByLabel('API 地址', { exact: true }).fill('https://example.test/v1/')
   await settings.getByRole('button', { name: '测试连接' }).click()
   await settings.getByText('连接验证通过').waitFor()
-  const requests = await page.evaluate(() => window.settingsCalls.filter(call => call.path?.endsWith('/test')).map(call => call.body))
+  const requests = await page.evaluate(() => window.settingsCalls
+    .filter(call => call.cmd === 'assistant_provider_request' && call.args.kind === 'test').map(call => call.args.request))
   assert.deepEqual(requests.map(value => [value.apiKey, value.temperature, value.timeoutMs]), [
     ['fixture-existing', 0.3, 1500], [undefined, undefined, 1500],
   ])
-  await settings.getByRole('button', { name: '保存并启用' }).click()
+  await settings.getByRole('radio', { name: 'Chat Completions', exact: true }).click()
+  await settings.getByRole('button', { name: '保存配置' }).click()
   await page.waitForFunction(() => window.settingsCalls.some(call => call.cmd === 'assistant_profile_save'))
-  assert.equal(await page.evaluate(() => window.settingsCalls.find(call => call.cmd === 'assistant_profile_save').args.input.apiKey), '')
+  const saved = await page.evaluate(() => window.settingsCalls.find(call => call.cmd === 'assistant_profile_save').args.input)
+  assert.equal(saved.apiKey, '')
+  assert.equal(saved.api, 'chat')
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+  await dialog.getByRole('button', { name: '常规', exact: true }).click()
+  await dialog.getByRole('button', { name: '助手', exact: true }).click()
+  const chat = settings.getByRole('radio', { name: 'Chat Completions', exact: true })
+  await chat.waitFor()
+  assert.equal(await chat.isChecked(), true)
 })

@@ -7,20 +7,22 @@ import { Field } from '@astryxdesign/core/Field'
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { useAssistantStore, type AssistantModelSettings, type AssistantProfile } from '@/stores/assistant'
+import { useAssistantStore, type AssistantProfile } from '@/stores/assistant'
+import SettingsRow from '../SettingsRow'
 import AssistantModelPicker, { providerPattern } from './AssistantModelPicker'
 import { useTranslate } from '@/i18n'
 
 type Protocol = NonNullable<AssistantProfile['api']>
-type Draft = Omit<AssistantProfile, 'id' | 'name' | 'createdAt' | 'updatedAt' | 'baseUrl' | 'timeoutMs'> & {
+type Draft = Omit<AssistantProfile, 'id' | 'name' | 'createdAt' | 'updatedAt' | 'baseUrl' | 'timeoutMs' | 'api'> & {
   baseUrl: string
+  api: Protocol
   apiKey: string
   timeoutSeconds?: number
 }
 
 const protocols: { value: Protocol; label: string }[] = [
-  { value: 'chat', label: 'Chat Completions' },
   { value: 'responses', label: 'Responses' },
+  { value: 'chat', label: 'Chat Completions' },
   { value: 'anthropic-messages', label: 'Messages' },
 ]
 const reasoningOptions = [
@@ -44,11 +46,15 @@ const legacyFields = [
   { name: 'seed', label: 'model.seed' },
 ] as const
 
-function makeDraft(profile?: AssistantProfile): Draft {
+function makeDraft(profile?: AssistantProfile, initialModel = ''): Draft {
+  const [initialProvider, ...initialModelId] = initialModel.split('/')
+  const provider = profile?.provider ?? initialProvider
+  // A saved profile with no protocol used the provider or endpoint's previous implicit format.
+  const api = profile?.api ?? (profile?.baseUrl ? 'chat' : provider === 'anthropic' ? 'anthropic-messages' : 'responses')
   return {
-    provider: profile?.provider ?? '',
-    modelId: profile?.modelId ?? '',
-    api: profile?.api,
+    provider,
+    modelId: profile?.modelId ?? initialModelId.join('/'),
+    api,
     baseUrl: profile?.baseUrl ?? '',
     apiKey: '',
     reasoningEffort: profile?.reasoningEffort,
@@ -90,11 +96,11 @@ function toProfile(draft: Draft, savedProfile?: AssistantProfile): AssistantProf
   }
 }
 
-type Props = { settings: AssistantModelSettings; providerInputRef?: Ref<HTMLInputElement> }
+type Props = { providerInputRef?: Ref<HTMLInputElement> }
 type NumericName = 'maxOutputTokens' | typeof runtimeFields[number]['name']
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:@-]*(\/[a-zA-Z0-9][a-zA-Z0-9._:@-]*)*$/
 
-export default function AssistantModelForm({ settings, providerInputRef }: Props) {
+export default function AssistantModelForm({ providerInputRef }: Props) {
   const t = useTranslate()
   const assistant = useAssistantStore()
   const id = useId()
@@ -105,9 +111,8 @@ export default function AssistantModelForm({ settings, providerInputRef }: Props
   const [failure, setFailure] = useState('')
   const [notice, setNotice] = useState('')
   const [submitted, setSubmitted] = useState(false)
-  const [autoFetchModels, setAutoFetchModels] = useState(false)
   const loadId = useRef(0)
-  const disabled = !!operation || !ready || !!assistant.profilesError || assistant.busy
+  const disabled = !!operation || !ready || assistant.profilesSaving || assistant.busy
   const endpoint = connection(draft)
   const defaultAddress = endpoint.provider === 'openai' ? 'https://api.openai.com/v1'
     : endpoint.provider === 'anthropic' ? 'https://api.anthropic.com/v1' : undefined
@@ -122,12 +127,7 @@ export default function AssistantModelForm({ settings, providerInputRef }: Props
     setReady(false)
     await assistant.loadProfiles()
     if (loadId.current !== request) return
-    if (assistant.savedProfile) setDraft(makeDraft(assistant.savedProfile))
-    else if (settings.model) {
-      const [provider, ...model] = settings.model.split('/')
-      setDraft(makeDraft({ ...settings, id: '', name: settings.profileName ?? '',
-        provider: settings.providerId || provider || '', modelId: settings.modelId || model.join('/') }))
-    }
+    setDraft(makeDraft(assistant.savedProfile, assistant.initialModel))
     setSubmitted(false)
     setReady(true)
   }
@@ -167,11 +167,10 @@ export default function AssistantModelForm({ settings, providerInputRef }: Props
         await assistant.testProfile(profile, key)
         setNotice(t('model.verified'))
       } else {
-        const saved = await assistant.saveAndActivateProfile(profile, key)
+        const saved = await assistant.saveModelProfile(profile, key)
         setDraft(makeDraft(saved))
         setSubmitted(false)
-        setAutoFetchModels(false)
-        setNotice(t('model.enabled'))
+        setNotice(t('model.saved'))
       }
     } catch (cause) { setFailure(cause instanceof Error ? cause.message : t('model.requestFailed')) }
     finally { pending.current = false; setOperation(undefined) }
@@ -185,62 +184,67 @@ export default function AssistantModelForm({ settings, providerInputRef }: Props
         onChange={event => update(name, event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} />
     </Field>
   }
-  if (assistant.profilesLoading || !ready && !assistant.profilesError) return <p role="status">{t('model.reading')}</p>
-  if (assistant.profilesError) return <Banner collapsible={false} status="error" title={t('model.loadFailed')} description={assistant.profilesError}>
-    <Button size="sm" label={t('settings.reload')} onClick={loadConfiguration} />
-  </Banner>
+  if (!ready || assistant.profilesError) return <SettingsRow title={t('settings.provider')}>
+    {assistant.profilesError
+      ? <Banner collapsible={false} status="error" title={t('model.loadFailed')} description={assistant.profilesError}>
+          <Button size="sm" label={t('settings.reload')} onClick={loadConfiguration} />
+        </Banner>
+      : <p role="status">{t('model.reading')}</p>}
+  </SettingsRow>
 
   return <form className="grid min-w-0 gap-4" onSubmit={submit}>
-    <div className="grid min-w-0 gap-4"
-      onFocus={() => setAutoFetchModels(false)}
-      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setAutoFetchModels(true) }}>
+    <SettingsRow title={t('settings.provider')}>
+      {assistant.busy && <p role="status" className="text-sm">{t('assistantSettings.finishChatFirst')}</p>}
       <TextInput ref={providerInputRef} width="100%" label={t('model.providerName')} value={draft.provider} placeholder={t('model.providerPlaceholder')} {...{ maxLength: 128 }}
         isDisabled={disabled} onChange={changeProvider}
         status={submitted && providerError ? { type: 'error', message: providerError } : undefined} />
       <TextInput width="100%" label={t('model.apiEndpoint')} type="url" value={draft.baseUrl} {...{ maxLength: 2048 }}
         placeholder={defaultAddress ?? 'https://api.example.com/v1'} labelTooltip={defaultAddress ? t('model.endpointHelp') : undefined}
         isDisabled={disabled} onChange={value => update('baseUrl', value)} />
-      <RadioList label={t('model.protocol')} value={draft.api ?? 'default'} orientation="horizontal" controlClassName="flex-wrap" size="sm"
-        isDisabled={disabled} onChange={value => update('api', protocols.find(option => option.value === value)?.value)}>
-        <RadioListItem value="default" label={t('model.providerDefault')} />
+      <RadioList label={t('model.protocol')} value={draft.api} orientation="horizontal" controlClassName="flex-wrap" size="sm"
+        isDisabled={disabled} onChange={value => {
+          const protocol = protocols.find(option => option.value === value)
+          if (protocol) update('api', protocol.value)
+        }}>
         {protocols.map(option => <RadioListItem key={option.value} {...option} />)}
       </RadioList>
       <TextInput width="100%" label={t('model.apiKey')} type="password" autoComplete="new-password" value={draft.apiKey} {...{ maxLength: 8192 }}
         placeholder={previousConnection ? t('model.keepKey') : t('model.enterKey')}
         labelTooltip={previousConnection ? undefined : t('model.apiKeyHelp')}
         isDisabled={disabled} onChange={value => update('apiKey', value)} />
-    </div>
-    <div className="grid gap-4 @min-[35rem]/settings:grid-cols-[minmax(0,1fr)_9rem]">
-      <AssistantModelPicker {...endpoint} apiKey={draft.apiKey.trim()} defaultAddress={defaultAddress}
-        previousConnection={previousConnection} autoFetch={autoFetchModels} modelId={draft.modelId} disabled={disabled}
-        error={submitted ? modelError : undefined} onChange={value => update('modelId', value)} />
-      {numeric('maxOutputTokens', t('model.maxOutputTokens'), t('model.modelDefault'), 1, 200000, 1)}
-    </div>
-    {supportsAssistantReasoning(endpoint) && <Field label={t('assistant.reasoningEffort')} inputID={id + 'effort'} isGroupLabel
-      description={t('model.reasoningHelp')}>
-      <SegmentedControl label={t('assistant.reasoningEffort')} id={id + 'effort'} value={draft.reasoningEffort ?? 'default'} isDisabled={disabled}
-        onChange={value => { if (value === 'default' || value === 'low' || value === 'medium' || value === 'high') update('reasoningEffort', value === 'default' ? undefined : value) }}>
-        {reasoningOptions.map(({ value, label }) => <SegmentedControlItem key={value} value={value} label={t(label)} />)}
-      </SegmentedControl>
-    </Field>}
-    <div className="grid gap-4 @min-[32rem]/settings:grid-cols-3">
-      {runtimeFields.map(({ name, label, placeholder, min, max, step }) => numeric(name, t(label), t(placeholder), min, max, step))}
-    </div>
-    {!!legacySettings.length && <Banner collapsible={false} status="info" title={t('model.compatibility')} description={t('model.compatibilityHelp')}>
-      <dl className="flex flex-wrap gap-x-4 gap-y-1">
-        {legacySettings.map(({ name, label }) => <div key={name} className="flex gap-1">
-          <dt>{t(label)}</dt><dd className="break-all font-mono">{Array.isArray(draft[name]) ? JSON.stringify(draft[name]) : String(draft[name])}</dd>
-        </div>)}
-      </dl>
-      <Button size="sm" label={t('model.clearCompatibility')} isDisabled={disabled} onClick={clearLegacy} />
-    </Banner>}
-    {failure && <Banner collapsible={false} status="error" title={t('common.operationFailed')} description={failure} />}
-    <div className="flex flex-wrap items-center justify-end gap-2">
-      {notice && <p className="mr-auto flex items-center gap-1 text-sm text-success" role="status"><Check size={14} />{notice}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="submit" size="sm" variant="primary" className="order-last" label={operation === 'save' ? t('model.saving') : t('model.saveAndEnable')} isDisabled={disabled} />
-        <Button type="submit" size="sm" value="test" label={operation === 'test' ? t('model.testing') : t('model.test')} icon={<Plug size={14} />} isDisabled={disabled} />
+    </SettingsRow>
+    <SettingsRow title={t('settings.model')}>
+      <div className="grid gap-4 @min-[35rem]/settings:grid-cols-[minmax(0,1fr)_9rem]">
+        <AssistantModelPicker {...endpoint} apiKey={draft.apiKey.trim()} defaultAddress={defaultAddress}
+          modelId={draft.modelId} disabled={disabled} error={submitted ? modelError : undefined} onChange={value => update('modelId', value)} />
+        {numeric('maxOutputTokens', t('model.maxOutputTokens'), t('model.modelDefault'), 1, 200000, 1)}
       </div>
-    </div>
+      {supportsAssistantReasoning(endpoint) && <Field label={t('assistant.reasoningEffort')} inputID={id + 'effort'} isGroupLabel
+        description={t('model.reasoningHelp')}>
+        <SegmentedControl label={t('assistant.reasoningEffort')} id={id + 'effort'} value={draft.reasoningEffort ?? 'default'} isDisabled={disabled}
+          onChange={value => { if (value === 'default' || value === 'low' || value === 'medium' || value === 'high') update('reasoningEffort', value === 'default' ? undefined : value) }}>
+          {reasoningOptions.map(({ value, label }) => <SegmentedControlItem key={value} value={value} label={t(label)} />)}
+        </SegmentedControl>
+      </Field>}
+      <div className="grid gap-4 @min-[32rem]/settings:grid-cols-3">
+        {runtimeFields.map(({ name, label, placeholder, min, max, step }) => numeric(name, t(label), t(placeholder), min, max, step))}
+      </div>
+      {!!legacySettings.length && <Banner collapsible={false} status="info" title={t('model.compatibility')} description={t('model.compatibilityHelp')}>
+        <dl className="flex flex-wrap gap-x-4 gap-y-1">
+          {legacySettings.map(({ name, label }) => <div key={name} className="flex gap-1">
+            <dt>{t(label)}</dt><dd className="break-all font-mono">{Array.isArray(draft[name]) ? JSON.stringify(draft[name]) : String(draft[name])}</dd>
+          </div>)}
+        </dl>
+        <Button size="sm" label={t('model.clearCompatibility')} isDisabled={disabled} onClick={clearLegacy} />
+      </Banner>}
+      {failure && <Banner collapsible={false} status="error" title={t('common.operationFailed')} description={failure} />}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {notice && <p className="mr-auto flex items-center gap-1 text-sm text-success" role="status"><Check size={14} />{notice}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="submit" size="sm" variant="primary" className="order-last" label={operation === 'save' ? t('model.saving') : t('model.save')} isDisabled={disabled} />
+          <Button type="submit" size="sm" value="test" label={operation === 'test' ? t('model.testing') : t('model.test')} icon={<Plug size={14} />} isDisabled={disabled} />
+        </div>
+      </div>
+    </SettingsRow>
   </form>
 }

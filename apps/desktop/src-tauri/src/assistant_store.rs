@@ -106,6 +106,27 @@ fn write_profiles(path: &Path, profiles: &[AssistantProfile]) -> Result<(), Stri
     write_json(path, &profiles, None).map_err(|error| format!("无法保存助手供应商配置：{error}"))
 }
 
+fn valid_model(provider: &str, model: &str) -> bool {
+    provider.len() <= 128
+        && model.len() <= 240
+        && provider.len() + 1 + model.len() <= 256
+        && provider
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && provider
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && model.split('/').all(|part| {
+            part.as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+                && part.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'@' | b'-')
+                })
+        })
+}
+
 fn validate_profile(profile: &AssistantProfile) -> Result<(), String> {
     if Uuid::parse_str(&profile.id).is_err() {
         return Err("供应商配置 ID 无效。".into());
@@ -113,16 +134,16 @@ fn validate_profile(profile: &AssistantProfile) -> Result<(), String> {
     if profile.name.trim().is_empty() || profile.name.chars().count() > 128 {
         return Err("供应商配置名称无效。".into());
     }
-    if profile.provider.trim().is_empty() || profile.provider.chars().count() > 128 {
-        return Err("供应商标识无效。".into());
-    }
-    if profile.model.trim().is_empty() || profile.model.chars().count() > 256 {
-        return Err("模型名称无效。".into());
+    if !valid_model(&profile.provider, &profile.model) {
+        return Err("供应商标识或模型名称无效。".into());
     }
     if let Some(url) = profile.base_url.as_deref() {
         let parsed = url::Url::parse(url).map_err(|_| "API 地址无效。".to_string())?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err("API 地址必须使用 HTTP 或 HTTPS。".into());
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err("请在 API 密钥字段填写凭据。".into());
         }
     }
     if let Some(api) = profile.api.as_deref()
@@ -466,8 +487,14 @@ pub(crate) async fn delete_secret(app: AppHandle, id: String) -> Result<(), Stri
     set_secret(app, id, String::new()).await
 }
 
+#[derive(Serialize)]
+pub(crate) struct TavilySettings {
+    key: Option<String>,
+    configured: bool,
+}
+
 #[tauri::command]
-pub(crate) async fn assistant_tavily_key(secret: Option<String>) -> Result<Option<String>, String> {
+pub(crate) async fn assistant_tavily_key(secret: Option<String>) -> Result<TavilySettings, String> {
     tauri::async_runtime::spawn_blocking(move || {
         const ID: &str = "tavily-search";
         if let Some(value) = secret {
@@ -477,7 +504,10 @@ pub(crate) async fn assistant_tavily_key(secret: Option<String>) -> Result<Optio
                 credential_write(ID, value.trim())?;
             }
         }
-        credential_read(ID)
+        let key = credential_read(ID)?;
+        let configured = key.as_ref().is_some_and(|key| !key.is_empty())
+            || std::env::var_os("TAVILY_API_KEY").is_some_and(|value| !value.is_empty());
+        Ok(TavilySettings { key, configured })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -488,6 +518,8 @@ pub(crate) async fn assistant_tavily_key(secret: Option<String>) -> Result<Optio
 pub(crate) struct AssistantProfiles {
     profiles: Vec<AssistantProfile>,
     active_profile_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_model: Option<String>,
 }
 
 #[tauri::command]
@@ -504,9 +536,18 @@ pub(crate) async fn assistant_profiles_list(
                 &profiles,
                 legacy_active_profile_id.as_deref(),
             )?;
+            let initial_model = std::env::var("MULTIAWE_ASSISTANT_MODEL")
+                .ok()
+                .map(|model| model.trim().to_owned())
+                .filter(|model| {
+                    model
+                        .split_once('/')
+                        .is_some_and(|(provider, id)| valid_model(provider, id))
+                });
             Ok(AssistantProfiles {
                 profiles,
                 active_profile_id,
+                initial_model,
             })
         })
     })

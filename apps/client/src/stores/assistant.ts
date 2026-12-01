@@ -22,6 +22,7 @@ import { translate as t, type MessageKey } from '@/i18n'
 
 type Endpoint = { url: string; token: string }
 type StoredConversation = { snapshot: string | null; revision: number }
+type TavilySettings = { key: string | null; configured: boolean }
 export type AssistantProfile = {
   id: string
   name: string
@@ -119,7 +120,10 @@ export function createAssistantStore() {
     modelChange: undefined as { previousModel: string; model: string } | undefined,
     profiles: [] as AssistantProfile[],
     activeProfileId: desktop ? undefined : legacyActiveProfileId(),
+    initialModel: '',
     profilesLoading: false,
+    profilesSaving: false,
+    profileSyncing: false,
     profilesError: '',
     connectionError: '',
     providerRestoreError: '',
@@ -161,7 +165,8 @@ export function createAssistantStore() {
       return saved
     },
     get canSend(): boolean {
-      return this.sessionReady && !this.profilesLoading && !!this.selectedSettings && !this.providerRestoreError &&
+      return this.sessionReady && !this.profilesLoading && !this.profilesSaving && !this.profileSyncing &&
+        !!this.selectedSettings && !this.providerRestoreError &&
         (!conversation.current.providerKey || conversation.current.providerKey === connectionKey(this.selectedSettings)) &&
         !this.busy && !this.pending && !this.modelChange && !!(this.draft.trim() || this.attachments.length)
     },
@@ -185,7 +190,10 @@ export function createAssistantStore() {
   const { cards } = state
   let endpoint: Endpoint | undefined
   let connection: Promise<void> | undefined
+  let profileSync: Promise<void> | undefined
   let profileLoad: Promise<AssistantProfile[]> | undefined
+  let tavilyVersion = 0
+  let activeTavilyVersion: number | undefined
   let conversationLoad: Promise<void> | undefined
   let conversationRevision = 0
   let lastSnapshot: string | undefined
@@ -334,11 +342,12 @@ export function createAssistantStore() {
         const stored = JSON.parse(localStorage.getItem('multi-awe.assistant.profiles.v1') ?? '[]')
         state.profiles = Array.isArray(stored) ? stored : []
       } else {
-        const result = await invoke<{ profiles: Array<AssistantProfile & { model?: string }>; activeProfileId: string | null }>(
+        const result = await invoke<{ profiles: Array<AssistantProfile & { model?: string }>; activeProfileId: string | null; initialModel?: string }>(
           'assistant_profiles_list', { legacyActiveProfileId: legacyActiveProfileId() },
         )
         state.profiles = result.profiles.map(profile => ({ ...profile, modelId: profile.modelId || profile.model || '' }))
         state.activeProfileId = result.activeProfileId ?? undefined
+        state.initialModel = result.initialModel ?? ''
       }
     })().catch(cause => { state.profilesError = messageFor(cause) }).then(() => state.profiles).finally(() => {
       state.profilesLoading = false
@@ -371,75 +380,116 @@ export function createAssistantStore() {
   }
 
   async function activateProfile(profile: AssistantProfile) {
-    const secret = await getProfileSecret(profile.id)
-    await configureProfile(profile, secret ?? undefined)
+    try {
+      const secret = await getProfileSecret(profile.id)
+      await readSettings(jsonPost(profileInput(profile, secret ?? '')))
+      if (!state.model?.configured) throw new Error(t('assistant.providerKeyRequired'))
+      await reconcileProvider()
+      state.providerRestoreError = ''
+    } catch (cause) {
+      state.providerRestoreError = messageFor(cause)
+    }
+  }
+
+  function syncRunningProfile(profile: AssistantProfile) {
+    if (!endpoint) return
+    state.profileSyncing = true
+    const sync = Promise.resolve(profileSync ?? connection).then(async () => {
+      if (endpoint && profileSync === sync) await activateProfile(profile)
+    }).finally(() => {
+      if (profileSync === sync) {
+        profileSync = undefined
+        state.profileSyncing = false
+      }
+    })
+    profileSync = sync
+  }
+
+  function sameEndpoint(saved: AssistantProfile | undefined, config: AssistantConnection) {
+    return saved?.provider === config.provider && saved.baseUrl === config.baseUrl
   }
 
   async function credentialForDraft(config: AssistantConnection, secret?: string) {
-    const existing = state.profiles.find(item => item.id === config.id)
-    const sameEndpoint = existing?.provider === config.provider && existing.baseUrl === config.baseUrl
-    return {
-      requestKey: secret ?? (sameEndpoint ? (await getProfileSecret(existing.id)) ?? undefined : undefined),
-      storedKey: secret ?? (existing && !sameEndpoint ? '' : undefined),
-    }
+    const saved = state.profiles.find(item => item.id === config.id)
+    if (secret !== undefined || !saved || !sameEndpoint(saved, config)) return secret
+    return (await getProfileSecret(saved.id)) ?? undefined
   }
 
   async function listModels(config: AssistantConnection, secret: string | undefined, signal: AbortSignal) {
-    const { requestKey } = await credentialForDraft(config, secret)
+    const apiKey = await credentialForDraft(config, secret)
     signal.throwIfAborted()
-    const response = await assistantFetch('/api/assistant/models', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: config.provider, baseUrl: config.baseUrl, api: config.api, apiKey: requestKey, profileId: config.id }),
-      signal,
-    }).catch((error: unknown) => {
-      if (error instanceof AssistantRequestError && error.status === 404) {
-        throw new Error(t('assistant.noModelEndpoint'), { cause: error })
-      }
-      throw error
-    })
-    const body = await response.json() as { models?: AssistantCatalogModel[] }
-    if (!Array.isArray(body.models)) throw new Error(t('assistant.missingModelList'))
-    return body.models
+    try {
+      const { models } = await invoke<{ models: AssistantCatalogModel[] }>('assistant_provider_request', {
+        kind: 'models', request: { provider: config.provider, baseUrl: config.baseUrl, api: config.api, apiKey, profileId: config.id },
+      })
+      signal.throwIfAborted()
+      if (!Array.isArray(models)) throw new Error(t('assistant.missingModelList'))
+      return models
+    } catch (cause) {
+      throw new Error(messageFor(cause), { cause })
+    }
   }
 
   async function testProfile(profile: AssistantProfile, secret?: string) {
-    const { requestKey } = await credentialForDraft(profile, secret)
-    await assistantFetch('/api/assistant/test', profileRequest(profile, requestKey))
+    try {
+      const apiKey = await credentialForDraft(profile, secret)
+      await invoke('assistant_provider_request', { kind: 'test', request: profileInput(profile, apiKey) })
+    } catch (cause) {
+      throw new Error(messageFor(cause), { cause })
+    }
   }
 
-  async function saveAndActivateProfile(profile: AssistantProfile, secret?: string) {
-    const { requestKey, storedKey } = await credentialForDraft(profile, secret)
-    if (state.busy || state.connecting) throw new Error(t('assistant.waitBeforeSwitching'))
-    await configureProfile(profile, requestKey)
-    let saved: AssistantProfile
+  async function saveModelProfile(profile: AssistantProfile, secret?: string) {
+    if (state.busy || state.profilesSaving) throw new Error(t('assistant.waitBeforeSwitching'))
+    state.profilesSaving = true
     try {
-      saved = await saveProfile(profile, storedKey)
+      await profileLoad
+      const existing = state.profiles.find(item => item.id === profile.id)
+      const storedKey = secret ?? (existing && !sameEndpoint(existing, profile) ? '' : undefined)
+      const saved = await saveProfile(profile, storedKey)
+      if (!desktop) localStorage.setItem(activeProfileStorageKey, saved.id)
+      state.activeProfileId = saved.id
+      state.providerRestoreError = ''
+      syncRunningProfile(saved)
+      return saved
     } catch (error) {
       throw new Error(t('assistant.providerSaveFailed', { error: messageFor(error) }), { cause: error })
+    } finally {
+      state.profilesSaving = false
     }
-    if (!desktop) localStorage.setItem(activeProfileStorageKey, saved.id)
-    state.activeProfileId = saved.id
-    state.providerRestoreError = ''
-    return saved
   }
 
-  async function syncTavilyKey(secret?: string) {
+  async function loadTavilySettings(secret?: string) {
     state.tavilyError = ''
     try {
-      const key = await invoke<string | null>('assistant_tavily_key', { secret })
+      const { key, configured } = await invoke<TavilySettings>('assistant_tavily_key', { secret })
       state.tavilyKeySaved = !!key
-      const response = await assistantFetch('/api/assistant/tavily', jsonPost({ apiKey: key ?? '' }))
-      state.tavilyConfigured = (await response.json()).configured === true
+      state.tavilyConfigured = configured
+      if (secret !== undefined) tavilyVersion++
     } catch (cause) {
       state.tavilyError = messageFor(cause)
     }
   }
 
+  async function applyTavilyKey() {
+    const version = tavilyVersion
+    try {
+      const { key } = await invoke<TavilySettings>('assistant_tavily_key')
+      await assistantFetch('/api/assistant/tavily', jsonPost({ apiKey: key ?? '' }))
+      activeTavilyVersion = version
+    } catch {
+      // Retry applying the locally saved key on the next runtime request.
+    }
+  }
+
   async function connect(force = false) {
     if (!desktop) return
+    if (profileSync) await profileSync
     if (connection) return connection
-    if (!force && endpoint && state.model) return
+    if (!force && endpoint && state.model) {
+      if (activeTavilyVersion !== tavilyVersion) await applyTavilyKey()
+      return
+    }
     state.connecting = true
     state.connectionError = ''
     state.providerRestoreError = ''
@@ -453,16 +503,13 @@ export function createAssistantStore() {
           localUrl.username || localUrl.password) throw new Error(t('assistant.invalidServiceAddress'))
         endpoint = { url: localUrl.origin, token: address.token }
         await readSettings()
-        await syncTavilyKey()
+        activeTavilyVersion = undefined
+        await applyTavilyKey()
         await Promise.all([conversationReady, profilesReady])
         state.providerRestoreError = state.profilesError
         const profile = state.savedProfile
-        if (!state.providerRestoreError && profile && (!state.model?.configured || state.model.profileId !== profile.id)) {
-          try {
-            await activateProfile(profile)
-          } catch (cause) {
-            state.providerRestoreError = messageFor(cause)
-          }
+        if (!state.providerRestoreError && profile) {
+          await activateProfile(profile)
         } else if (state.model?.configured) {
           await reconcileProvider()
         }
@@ -478,38 +525,28 @@ export function createAssistantStore() {
     return connection
   }
 
-  function profileRequest(profile: AssistantProfile, apiKey?: string): RequestInit {
+  function profileInput(profile: AssistantProfile, apiKey?: string) {
     return {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        provider: profile.provider,
-        model: profile.modelId,
-        baseUrl: profile.baseUrl,
-        api: profile.api,
-        apiKey,
-        profileId: profile.id,
-        profileName: profile.name,
-        reasoningEffort: profile.reasoningEffort,
-        temperature: profile.temperature,
-        maxOutputTokens: profile.maxOutputTokens,
-        topP: profile.topP,
-        topK: profile.topK,
-        presencePenalty: profile.presencePenalty,
-        frequencyPenalty: profile.frequencyPenalty,
-        stopSequences: profile.stopSequences,
-        seed: profile.seed,
-        timeoutMs: profile.timeoutMs,
-        maxSteps: profile.maxSteps,
-        maxRetries: profile.maxRetries,
-      }),
+      provider: profile.provider,
+      model: profile.modelId,
+      baseUrl: profile.baseUrl,
+      api: profile.api,
+      apiKey,
+      profileId: profile.id,
+      profileName: profile.name,
+      reasoningEffort: profile.reasoningEffort,
+      temperature: profile.temperature,
+      maxOutputTokens: profile.maxOutputTokens,
+      topP: profile.topP,
+      topK: profile.topK,
+      presencePenalty: profile.presencePenalty,
+      frequencyPenalty: profile.frequencyPenalty,
+      stopSequences: profile.stopSequences,
+      seed: profile.seed,
+      timeoutMs: profile.timeoutMs,
+      maxSteps: profile.maxSteps,
+      maxRetries: profile.maxRetries,
     }
-  }
-
-  async function configureProfile(profile: AssistantProfile, apiKey?: string) {
-    await readSettings(profileRequest(profile, apiKey))
-    if (!state.model?.configured) throw new Error(t('assistant.providerKeyRequired'))
-    await reconcileProvider()
   }
 
   function connectionKey(settings: AssistantProfile | AssistantModelSettings | undefined = state.selectedSettings): string {
@@ -562,8 +599,20 @@ export function createAssistantStore() {
   }
 
   async function listConversationModels(signal: AbortSignal) {
-    if (!state.model?.provider) return []
-    return listModels({ provider: state.model.provider, baseUrl: state.model.baseUrl, api: state.model.api, id: state.model.profileId }, undefined, signal)
+    const model = state.model
+    if (!model?.provider) return []
+    const response = await assistantFetch('/api/assistant/models', {
+      ...jsonPost({ provider: model.provider, baseUrl: model.baseUrl, api: model.api, profileId: model.profileId }),
+      signal,
+    }).catch((error: unknown) => {
+      if (error instanceof AssistantRequestError && error.status === 404) {
+        throw new Error(t('assistant.noModelEndpoint'), { cause: error })
+      }
+      throw error
+    })
+    const body = await response.json() as { models?: AssistantCatalogModel[] }
+    if (!Array.isArray(body.models)) throw new Error(t('assistant.missingModelList'))
+    return body.models
   }
 
   function resolvePending(plan: Result): Result | undefined {
@@ -924,7 +973,7 @@ export function createAssistantStore() {
   }
 
   async function retry() {
-    if (state.busy || state.modelChange || !conversation.current.pending) return
+    if (state.busy || state.profilesSaving || state.profileSyncing || state.modelChange || !conversation.current.pending) return
     await runTurn(true)
   }
 
@@ -1063,7 +1112,7 @@ export function createAssistantStore() {
 
   return Object.assign(state, {
     connect, loadConversation, send, retry, stop, reset, submit, cancel, localAction, attach, removeAttachment, preview, editFailedMessage,
-    syncTavilyKey, selectModel, selectEffort, selectPermission, listConversationModels, loadProfiles, saveAndActivateProfile,
+    loadTavilySettings, selectModel, selectEffort, selectPermission, listConversationModels, loadProfiles, saveModelProfile,
     testProfile, listModels, dispose,
   })
 }

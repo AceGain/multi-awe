@@ -24,7 +24,7 @@ function SettingsRoute({ assistant = false }: { assistant?: boolean }) {
   const navigate = useNavigate()
   useEffect(() => {
     getSettingsDialogStore().show(assistant ? 'agent' : 'general')
-    void navigate(assistant ? '/assistant' : '/instances', { replace: true })
+    void navigate('/instances', { replace: true })
   }, [assistant, navigate])
   return null
 }
