@@ -1,12 +1,12 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertDialog } from '@astryxdesign/core/AlertDialog'
-import { Banner } from '@astryxdesign/core/Banner'
-import { Button } from '@astryxdesign/core/Button'
-import { Collapsible } from '@astryxdesign/core/Collapsible'
-import { EmptyState } from '@astryxdesign/core/EmptyState'
-import { IconButton } from '@astryxdesign/core/IconButton'
-import { ArrowDown, Plus, Settings2, Sparkles } from 'lucide-react'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { ArrowDown, ChevronRight, Plus, Settings2, Sparkles } from 'lucide-react'
 import AssistantActionCard from '@/components/assistant/AssistantActionCard'
 import AssistantApprovalPrompt from '@/components/assistant/AssistantApprovalPrompt'
 import AssistantAttachmentChip from '@/components/assistant/AssistantAttachmentChip'
@@ -54,29 +54,54 @@ function firstApproval(cards: AssistantStore['cards']): Approval | undefined {
 }
 
 function ErrorBanner({ title, message, children }: { title: string; message: string; children?: ReactNode }) {
-  return <Banner collapsible={false} status="error" role="alert" title={title} description={<span className="break-words">{message}</span>}>
-    {children && <div className="mt-2 flex flex-wrap gap-2">{children}</div>}
-  </Banner>
+  return <Alert variant="destructive"><AlertTitle>{title}</AlertTitle>
+    <AlertDescription><p className="break-words">{message}</p>
+      {children && <div className="flex flex-wrap gap-2">{children}</div>}
+    </AlertDescription>
+  </Alert>
+}
+
+function EmptyState({ icon, title, description, actions }: { icon: ReactNode; title: string; description: string; actions?: ReactNode }) {
+  return <Empty className="m-auto"><EmptyHeader>
+    <EmptyMedia variant="icon">{icon}</EmptyMedia><EmptyTitle>{title}</EmptyTitle><EmptyDescription>{description}</EmptyDescription>
+  </EmptyHeader>{actions}</Empty>
+}
+
+function ConfirmDialog({ title, description, cancelLabel, actionLabel, onAction, onOpenChange }: {
+  title: string; description: string; cancelLabel: string; actionLabel: string; onAction: () => void; onOpenChange: (open: boolean) => void
+}) {
+  const opener = useRef<HTMLElement | null>(null)
+  return <AlertDialog open onOpenChange={onOpenChange}><AlertDialogContent className="assistant-theme"
+    onOpenAutoFocus={() => { opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }}
+    onCloseAutoFocus={event => {
+      event.preventDefault()
+      const target = opener.current
+      if (target?.isConnected && target !== document.body && !target.matches(':disabled')) target.focus()
+      else document.querySelector<HTMLTextAreaElement>('.assistant-theme textarea')?.focus({ preventScroll: true })
+    }}>
+    <AlertDialogHeader><AlertDialogTitle>{title}</AlertDialogTitle><AlertDialogDescription>{description}</AlertDialogDescription></AlertDialogHeader>
+    <AlertDialogFooter><AlertDialogCancel>{cancelLabel}</AlertDialogCancel><AlertDialogAction onClick={onAction}>{actionLabel}</AlertDialogAction></AlertDialogFooter>
+  </AlertDialogContent></AlertDialog>
 }
 
 function ConversationStatus({ canRecover }: { canRecover: boolean }) {
   const t = useTranslate()
   const assistant = useAssistantStore()
   const settings = useSettingsDialogStore()
-  if (!desktop) return <EmptyState className="m-auto" icon={<Sparkles />} title={t('assistant.openInDesktop')} description={t('assistant.desktopHelp')} />
+  if (!desktop) return <EmptyState icon={<Sparkles />} title={t('assistant.openInDesktop')} description={t('assistant.desktopHelp')} />
   if (assistant.sessionLoadError) return <ErrorBanner title={t('assistant.localConversationFailed')} message={assistant.sessionLoadError}>
-    <Button size="sm" label={t('settings.reload')} onClick={() => assistant.connect(true)} />
+    <Button size="sm" onClick={() => assistant.connect(true)} type="button" variant="outline">{t('settings.reload')}</Button>
   </ErrorBanner>
   if (assistant.providerRestoreError || (assistant.connectionError && !assistant.pending))
     return <ErrorBanner title={assistant.providerRestoreError ? t('assistantSettings.restoreProviderFailed') : t('assistantSettings.connectionFailed')} message={assistant.providerRestoreError || assistant.connectionError}>
-      <Button size="sm" label={assistant.providerRestoreError ? t('settings.reload') : t('assistantSettings.reconnect')} onClick={() => assistant.connect(true)} />
-      {assistant.providerRestoreError && <Button size="sm" label={t('assistant.editProvider')} aria-haspopup="dialog" onClick={() => settings.showProvider()} />}
+      <Button size="sm" onClick={() => assistant.connect(true)} type="button" variant="outline">{assistant.providerRestoreError ? t('settings.reload') : t('assistantSettings.reconnect')}</Button>
+      {assistant.providerRestoreError && <Button size="sm" aria-haspopup="dialog" onClick={() => settings.showProvider()} type="button" variant="outline">{t('assistant.editProvider')}</Button>}
     </ErrorBanner>
   if (!assistant.connecting && !assistant.savedProfile && assistant.model?.configured === false)
-    return <EmptyState className="m-auto" icon={<Settings2 />} title={t('assistant.noProvider')} description={t('assistant.startHelp')}
-      actions={<Button size="sm" label={t('assistant.configureProvider')} aria-haspopup="dialog" onClick={() => settings.showProvider()} />} />
+    return <EmptyState icon={<Settings2 />} title={t('assistant.noProvider')} description={t('assistant.startHelp')}
+      actions={<Button size="sm" aria-haspopup="dialog" onClick={() => settings.showProvider()} type="button">{t('assistant.configureProvider')}</Button>} />
   if (assistant.sessionReady && !assistant.messages.length && !assistant.localIds.length && !canRecover)
-    return <EmptyState className="m-auto" icon={<Sparkles />} title={t('assistant.emptyTitle')} description={t('assistant.emptyHelp')} />
+    return <EmptyState icon={<Sparkles />} title={t('assistant.emptyTitle')} description={t('assistant.emptyHelp')} />
   return null
 }
 
@@ -89,15 +114,15 @@ function MessageTurn({ messages, assistant, approvalId, timeFormat }: {
   const time = isUser ? createdAt : messages.at(-1)!.endedAt
   const duration = !isUser && time != null ? replyDuration(createdAt, time) : undefined
   return <article data-role={role} className={'message-turn group/turn relative flex min-w-0 flex-col ' +
-    (isUser ? 'max-w-[85%] self-end gap-2 rounded-lg bg-muted px-3.5 py-2' : 'assistant-turn self-stretch')}>
+    (isUser ? 'max-w-[85%] self-end gap-2 rounded-[0.5rem] bg-muted px-3.5 py-2' : 'assistant-turn self-stretch')}>
     <span className="sr-only">{isUser ? t('assistant.you') : t('assistant.title')}</span>
     {messages.map(message => <Fragment key={message.id}>{message.parts.map((part, index) => {
       if (part.type === 'text') return isUser ? <p key={index} className="break-words whitespace-pre-wrap text-sm leading-relaxed">{part.text}</p> :
         part.text.trim() && <div key={index} data-part="text"><AssistantResponse text={part.text}
           streaming={assistant.generating && assistant.pending?.responseId === message.id && index === message.parts.length - 1} /></div>
-      if (part.type === 'reasoning-summary' && part.text.trim()) return <Collapsible key={index} data-part="activity" defaultIsOpen={false}
-        trigger={part.kind === 'thinking' ? t('assistant.thinking') : t('assistant.thinkingSummary')}>
-        <p className="my-1 ms-2 border-s ps-4 text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{part.text}</p>
+      if (part.type === 'reasoning-summary' && part.text.trim()) return <Collapsible key={index} data-part="activity" className="flex min-w-0 flex-col">
+        <CollapsibleTrigger className="assistant-disclosure group">{part.kind === 'thinking' ? t('assistant.thinking') : t('assistant.thinkingSummary')}<ChevronRight className="size-3.5 group-data-[state=open]:rotate-90" /></CollapsibleTrigger>
+        <CollapsibleContent className="my-1 ms-2 border-s ps-4 text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{part.text}</CollapsibleContent>
       </Collapsible>
       if (part.type === 'attachment') return <AssistantAttachmentChip key={index} file={part.file} data-part="attachment" />
       if (part.type !== 'tool' || part.toolCallId === approvalId) return null
@@ -162,12 +187,14 @@ export default function AssistantView() {
     if (pinned.current) scrollToLatest()
   }
 
-  return <section aria-label={t('assistant.conversation')} className="flex min-h-0 min-w-0 flex-1 flex-col">
+  return <section aria-label={t('assistant.conversation')} className="assistant-theme flex min-h-0 min-w-0 flex-1 flex-col">
     {toolbar && createPortal(<>
-      <Button label={t('settings.providers')} aria-label={t('settings.providers')} aria-haspopup="dialog" tooltip={t('settings.providers')} icon={<Settings2 size={16} />} size="sm" variant="ghost"
-        className="workspace-action" onClick={() => settings.showProvider()}><span className="action-label">{t('settings.providers')}</span></Button>
-      <Button label={t('assistant.newChat')} aria-label={t('assistant.newChat')} tooltip={t('assistant.newChat')} icon={<Plus size={16} />} size="sm" variant="ghost" className="workspace-action"
-        isDisabled={!assistant.sessionReady || assistant.busy || !hasContent} onClick={() => setNewChatOpen(true)}><span className="action-label">{t('assistant.newChat')}</span></Button>
+      <Button aria-label={t('settings.providers')} aria-haspopup="dialog" size="sm" variant="ghost"
+        className="assistant-theme workspace-action" onClick={() => settings.showProvider()} type="button"
+        title={t('settings.providers')}><Settings2 size={16} /><span className="action-label">{t('settings.providers')}</span></Button>
+      <Button aria-label={t('assistant.newChat')} size="sm" variant="ghost" className="assistant-theme workspace-action"
+        onClick={() => setNewChatOpen(true)} type="button" title={t('assistant.newChat')}
+        disabled={!assistant.sessionReady || assistant.busy || !hasContent}><Plus size={16} /><span className="action-label">{t('assistant.newChat')}</span></Button>
     </>, toolbar)}
     <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [--composer-gap:48px] [scrollbar-gutter:stable_both-edges]"
       style={{ scrollPaddingBottom: 'calc(' + composerHeight + 'px + var(--composer-gap))' }} onScroll={e => {
@@ -178,8 +205,10 @@ export default function AssistantView() {
       <div ref={content} className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 sm:px-5">
         <div className={'flex min-w-0 flex-1 flex-col gap-4 pt-5 sm:pt-8 ' + (groups.length ? 'pb-(--composer-gap)' : 'pb-6')}>
           {canRecover && <ErrorBanner title={t('settings.configFailed')} message={manager.error}>
-            <Button size="sm" label={t('settings.reload')} isDisabled={assistant.busy || manager.loading} onClick={() => assistant.localAction('refresh')} />
-            {manager.backupAvailable && <Button size="sm" label={t('settings.restoreShort')} isDisabled={assistant.busy || manager.loading} onClick={() => assistant.localAction('restoreConfig')} />}
+            <Button size="sm" onClick={() => assistant.localAction('refresh')} type="button" variant="outline"
+              disabled={assistant.busy || manager.loading}>{t('settings.reload')}</Button>
+            {manager.backupAvailable && <Button size="sm" onClick={() => assistant.localAction('restoreConfig')} type="button" variant="outline"
+              disabled={assistant.busy || manager.loading}>{t('settings.restoreShort')}</Button>}
           </ErrorBanner>}
           <ConversationStatus canRecover={canRecover} />
           {groups.length > 0 && <div className="mt-auto flex flex-col gap-5.5 select-text" role="log" aria-label={t('assistant.history')} aria-busy={assistant.generating}>
@@ -190,23 +219,25 @@ export default function AssistantView() {
           {assistant.waitingForRuntime && <p role="status" className="text-sm text-muted-foreground">{t('assistant.startingService')}</p>}
           {assistant.error && <ErrorBanner title={t('assistant.failedTitle')} message={assistant.error.message}>
             {assistant.pending && <>
-              <Button size="sm" label={t('assistant.retryResponse')} isDisabled={assistant.busy || !!assistant.modelChange} onClick={() => assistant.retry()} />
-              {assistant.pending.input.type === 'message' && <Button size="sm" variant="ghost" label={t('assistant.editAgain')} isDisabled={assistant.busy} onClick={() => assistant.editFailedMessage()} />}
+              <Button size="sm" onClick={() => assistant.retry()} type="button" variant="outline"
+                disabled={assistant.busy || !!assistant.modelChange}>{t('assistant.retryResponse')}</Button>
+              {assistant.pending.input.type === 'message' && <Button size="sm" variant="ghost" onClick={() => assistant.editFailedMessage()} type="button" disabled={assistant.busy}>{t('assistant.editAgain')}</Button>}
             </>}
           </ErrorBanner>}
         </div>
         {desktop && <div ref={composer} className="pointer-events-none sticky bottom-0 shrink-0 bg-linear-to-b from-transparent to-background to-85% pb-3 sm:pb-4">
           {!atEnd && <div className="pointer-events-auto absolute bottom-full left-1/2 mb-2 -translate-x-1/2">
-            <IconButton label={t('assistant.jumpToLatest')} tooltip={t('assistant.jumpToLatest')} size="sm" icon={<ArrowDown size={16} />} onClick={scrollToLatest} />
+            <Button size="icon-sm" className="rounded-full bg-background shadow-sm dark:bg-background" onClick={scrollToLatest} type="button" variant="outline" aria-label={t('assistant.jumpToLatest')}
+              title={t('assistant.jumpToLatest')}><ArrowDown size={16} /></Button>
           </div>}
           <div className="pointer-events-auto">{approval ? <AssistantApprovalPrompt key={approval.id} requestId={approval.id} {...approval}
             onAllow={assistant.submit} onDeny={assistant.cancel} /> : <AssistantComposer onSend={send} />}</div>
         </div>}
       </div>
     </div>
-    {newChatOpen && <AlertDialog isOpen onOpenChange={setNewChatOpen} title={t('assistant.newChatConfirm')} description={t('assistant.newChatDescription')}
+    {newChatOpen && <ConfirmDialog onOpenChange={setNewChatOpen} title={t('assistant.newChatConfirm')} description={t('assistant.newChatDescription')}
       cancelLabel={t('common.cancel')} actionLabel={t('assistant.startNewChat')} onAction={() => { setNewChatOpen(false); void assistant.reset() }} />}
-    {!settings.open && assistant.modelChange && <AlertDialog isOpen title={t('assistant.modelChanged')} onOpenChange={open => { if (!open) assistant.modelChange = undefined }}
+    {!settings.open && assistant.modelChange && <ConfirmDialog title={t('assistant.modelChanged')} onOpenChange={open => { if (!open) assistant.modelChange = undefined }}
       description={t('assistant.modelChangedDescription', { from: assistant.modelChange.previousModel, to: assistant.modelChange.model })}
       cancelLabel={t('assistant.continueChat')} actionLabel={t('assistant.startNewChatAfterSwitch')} onAction={() => assistant.reset(true)} />}
   </section>

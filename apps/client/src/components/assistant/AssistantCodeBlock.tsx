@@ -1,7 +1,7 @@
+import { Button } from '@/components/ui/button'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { GrammarState } from 'shiki/core'
-import { Card } from '@astryxdesign/core/Card'
-import { IconButton } from '@astryxdesign/core/IconButton'
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from '@/components/ui/code-block'
 import { Check, Copy } from 'lucide-react'
 import { loadHighlighter, type Highlighter, type HighlightedToken } from './highlighter'
 import { useTranslate } from '@/i18n'
@@ -59,23 +59,21 @@ export default function AssistantCodeBlock({ source, language = '' }: { source: 
   const highlighter = loaded?.language === language ? loaded.highlighter : null
   const tokenize = useMemo(() => createTokenizer(highlighter), [highlighter])
   const lines = useMemo(() => tokenize(source), [tokenize, source])
-  return <Card padding={0} className="min-w-0 overflow-hidden">
-    <div className="flex items-center justify-between gap-2 px-3 pt-1">
-      <span className="text-xs text-muted-foreground">{language || t('assistant.plainText')}</span>
-      <IconButton label={copied ? t('assistant.copied') : t('assistant.copySource')} tooltip={t('assistant.copySource')} size="sm" variant="ghost"
-        icon={copied ? <Check size={14} /> : <Copy size={14} />} onClick={async () => {
+  return <CodeBlock size="sm">
+    <CodeBlockHeader>
+      <CodeBlockTitle>{language || t('assistant.plainText')}</CodeBlockTitle>
+      <CodeBlockActions><Button size="icon-xs" variant="ghost"
+        onClick={async () => {
           if (!await copySource(source) || !mounted.current) return
           clearTimeout(timer.current)
           setCopied(true)
           timer.current = setTimeout(() => setCopied(false), 2000)
-        }} />
+        }} type="button" aria-label={copied ? t('assistant.copied') : t('assistant.copySource')}
+        title={t('assistant.copySource')}>{copied ? <Check size={14} /> : <Copy size={14} />}</Button></CodeBlockActions>
       <span className="sr-only" aria-live="polite">{copied ? t('assistant.copied') : ''}</span>
-    </div>
-    <pre dir="ltr" tabIndex={0} className="min-w-0 overflow-auto px-3 pb-3 font-mono text-xs leading-relaxed select-text">
-      <code data-slot="code-block-code">{lines.map((line, index) => <span key={index}>
-        {line.map((token, i) => <span key={i} style={token.htmlStyle} className="text-(--shiki-light) dark:text-(--shiki-dark)">{token.content}</span>)}
-        {index < lines.length - 1 ? '\n' : null}
-      </span>)}</code>
-    </pre>
-  </Card>
+    </CodeBlockHeader>
+    <CodeBlockContent className="select-text">{lines.map((line, index) => <CodeBlockLine key={index}>
+      {line.map((token, i) => <span key={i} style={token.htmlStyle} className="text-(--shiki-light) dark:text-(--shiki-dark)">{token.content}</span>)}
+    </CodeBlockLine>)}</CodeBlockContent>
+  </CodeBlock>
 }
