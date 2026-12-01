@@ -1,6 +1,7 @@
 //! Password-protected instance migration, including legacy MAWEB01 login snapshots.
 mod archive;
 mod encrypted;
+mod identity;
 mod update;
 mod windows;
 use crate::{
