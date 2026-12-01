@@ -33,8 +33,10 @@ const badgeVariants: Record<State, BadgeVariant> = {
   running: 'success', starting: 'info', stopping: 'warning', stopped: 'neutral', error: 'error', unknown: 'warning',
 }
 
-export function InstanceStatusBadge({ state, label }: ReturnType<typeof instanceStatus>) {
-  return <Badge variant={badgeVariants[state]} label={label} data-runtime-state={state} />
+export function InstanceStatusBadge({ state, label, dot = false }: ReturnType<typeof instanceStatus> & { dot?: boolean }) {
+  return <Badge variant={badgeVariants[state]} data-runtime-state={state} label={dot ? null : label}
+    role={dot ? 'img' : undefined} aria-label={dot ? label : undefined}
+    style={dot ? { width: 8, height: 8, padding: 0, borderRadius: '50%' } : undefined} />
 }
 
 export type InstanceActionProps = {
