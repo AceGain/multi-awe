@@ -90,11 +90,42 @@ test('Ctrl+K 通过备注打开实例，Ctrl+B 折叠状态跨刷新保留', asy
   await page.getByRole('heading', { name: '测试', exact: true }).first().waitFor()
   await page.keyboard.press('Control+b')
   assert.ok((await page.context().cookies()).some(cookie => cookie.name === 'sidebar_state' && cookie.value === 'true'))
-  await page.getByRole('button', { name: '切换侧栏宽度' }).click()
+  const nav = page.getByRole('navigation', { name: '工作空间导航' })
+  assert.equal(await nav.getByRole('link', { name: 'MultiAWE' }).count(), 0)
+  assert.equal(await nav.getByRole('button', { name: '折叠侧边栏' }).count(), 0)
+  await page.getByRole('button', { name: '展开或折叠侧栏' }).click()
   assert.ok((await page.context().cookies()).some(cookie => cookie.name === 'sidebar_state' && cookie.value === 'false'))
   await page.getByRole('link', { name: '跳至内容' }).focus()
   await page.keyboard.press('Enter')
   assert.equal(new URL(page.url()).hash, '#/instances/' + id)
+})
+
+test('侧栏支持拖动调宽，折叠后仍可通过应用分组操作实例', async t => {
+  const page = await openWorkspace(t)
+  const nav = page.getByRole('navigation', { name: '工作空间导航' })
+  const handle = page.getByRole('separator', { name: '调整侧边栏尺寸' })
+  const bounds = await handle.boundingBox()
+  assert.equal((await nav.boundingBox()).width, 300)
+  const x = bounds.x + bounds.width / 2
+  const y = bounds.y + bounds.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 65, y, { steps: 5 })
+  await page.mouse.up()
+  assert.ok((await nav.boundingBox()).width > 350)
+
+  await nav.getByRole('button', { name: 'ChatGPT' }).click()
+  await nav.getByRole('link', { name: '测试 A' }).waitFor({ state: 'hidden' })
+  await page.keyboard.press('Control+b')
+  const group = nav.getByRole('button', { name: 'ChatGPT' })
+  await group.press('Enter')
+  const flyout = page.getByRole('dialog')
+  const instance = flyout.getByRole('link', { name: '测试 A' })
+  await instance.focus()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await page.getByRole('menuitem', { name: '打开资料目录' }).click()
+  await page.waitForFunction(() => window.testRequests.some(r => r.action === 'openFolder'))
 })
 
 test('窄窗口抽屉可导航，实例右键菜单保留资料目录操作', async t => {

@@ -1,0 +1,140 @@
+import { useMemo, useState } from 'react'
+import { Badge } from '@astryxdesign/core/Badge'
+import { CommandPalette } from '@astryxdesign/core/CommandPalette'
+import { ContextMenu } from '@astryxdesign/core/ContextMenu'
+import { Divider } from '@astryxdesign/core/Divider'
+import { MoreMenu } from '@astryxdesign/core/MoreMenu'
+import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Stack, VStack } from '@astryxdesign/core/Stack'
+import { StatusDot, type StatusDotVariant } from '@astryxdesign/core/StatusDot'
+import { useContainerReveal } from '@astryxdesign/core/hooks'
+import { matchPath, useLocation, useMatch, useNavigate } from 'react-router'
+import { appLabels, ProfileAppSchema, type Profile, type ProfileRuntime } from '@multi-awe/shared'
+import { Bot, Boxes, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
+import CommandSearchInput from '@/components/CommandSearchInput'
+import InstanceMark, { AppMark } from '@/components/InstanceMark'
+import { instanceStatus } from '@/components/InstanceControls'
+import { useTranslate } from '@/i18n'
+import { createCommandSource } from '@/lib/command-search'
+import { desktop } from '@/services/native'
+import { useManagerStore } from '@/stores/manager'
+import { getSettingsDialogStore } from '@/stores/settings-dialog'
+
+const links = [
+  { id: '/assistant', label: 'assistant.title', icon: Bot },
+  { id: '/instances', label: 'instances.title', icon: Boxes },
+] as const
+
+export function SearchCommands({ close }: { close: () => void }) {
+  const t = useTranslate()
+  const manager = useManagerStore()
+  const navigate = useNavigate()
+  const source = useMemo(() => createCommandSource([
+    ...[...links, { id: '/settings', label: 'settings.title' } as const].map(item => ({
+      id: item.id, label: t(item.label), auxiliaryData: { group: t('sidebar.navigation'), keywords: [item.id] } })),
+    ...manager.profiles.map(p => ({ id: '/instances/' + encodeURIComponent(p.id), label: p.name,
+      auxiliaryData: { group: appLabels[p.app], keywords: [appLabels[p.app], p.note, p.id] } })),
+  ], { keywords: item => item.auxiliaryData.keywords }), [manager, manager.config?.profiles, manager.pendingOrder, t])
+  return <CommandPalette isOpen label={t('sidebar.search')} aria-description={t('sidebar.searchHelp')} searchSource={source}
+    input={<CommandSearchInput placeholder={t('sidebar.searchPlaceholder')} label={t('sidebar.search')} />}
+    emptySearchText={t('sidebar.noResults')} onOpenChange={open => { if (!open) close() }}
+    onValueChange={id => {
+      close()
+      if (id === '/settings') getSettingsDialogStore().show()
+      else void navigate(id)
+    }} />
+}
+
+const dotVariants: Record<ProfileRuntime['state'], StatusDotVariant> = {
+  running: 'success', starting: 'accent', stopping: 'warning', stopped: 'neutral', error: 'error', unknown: 'warning',
+}
+
+type SidebarProps = {
+  collapsed: boolean
+  setCollapsed: (value: boolean) => void
+  closeDrawer: () => void
+  commandOpen: boolean
+  createOpen: boolean
+  settingsOpen: boolean
+  search: () => void
+  edit: (id?: string) => void
+}
+
+function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
+  profile: Profile; manager: ReturnType<typeof useManagerStore>; selected: boolean
+} & Pick<SidebarProps, 'closeDrawer' | 'edit'>) {
+  const t = useTranslate()
+  const navigate = useNavigate()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { getContainerProps, getContentRevealProps } = useContainerReveal()
+  const { id, name } = profile
+  const status = instanceStatus(manager, id, t)
+  const path = '/instances/' + encodeURIComponent(id)
+  const focus = manager.canFocus(id)
+  const canStart = ['stopped', 'error'].includes(manager.runtime(id)?.state ?? '')
+  const menuLabel = t('sidebar.actions', { name })
+  const items = [
+    { label: focus ? t('sidebar.focusWindow') : t('sidebar.startInstance'), icon: focus ? <Crosshair size={16} /> : <Play size={16} />,
+      isDisabled: (!focus && !canStart) || !!manager.busy[id] || !!manager.monitorError,
+      onClick: () => void manager.action(id, focus ? 'focus' : 'start') },
+    { label: t('sidebar.details'), icon: <Info size={16} />, onClick: () => { closeDrawer(); void navigate(path) } },
+    { type: 'divider' as const },
+    { label: t('sidebar.edit'), icon: <Pencil size={16} />, isDisabled: !!(manager.busy[id] || manager.busy.saveProfile), onClick: () => edit(id) },
+    { label: t('sidebar.openData'), icon: <FolderOpen size={16} />, isDisabled: !!manager.busy.folder, onClick: () => void manager.openFolder('profile', id) },
+  ]
+  return <ContextMenu label={menuLabel} items={items}>
+    <Stack {...getContainerProps({ forceState: menuOpen ? 'active' : undefined })}>
+      <SideNavItem label={name} aria-label={name} aria-description={status.label} href={'#' + path}
+        isSelected={selected} onClick={closeDrawer} icon={<InstanceMark profile={profile} className="size-4" />}
+        endContent={<StatusDot variant={dotVariants[status.state]} label={status.label} tooltip={status.label} />}
+        actions={<span {...getContentRevealProps()} onClick={event => event.stopPropagation()}>
+          <MoreMenu size="sm" label={menuLabel} items={items} onOpenChange={setMenuOpen} />
+        </span>} />
+    </Stack>
+  </ContextMenu>
+}
+
+export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, commandOpen, createOpen, settingsOpen, search, edit }: SidebarProps) {
+  const t = useTranslate()
+  const manager = useManagerStore()
+  const { pathname } = useLocation()
+  const detail = useMatch('/instances/:id')
+  return <SideNav aria-label={t('sidebar.workspaceNavigation')}
+    collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
+    resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 420 }}
+    footer={<SideNavSection title={t('settings.title')} isHeaderHidden>
+      <SideNavItem label={t('settings.title')} aria-haspopup="dialog" aria-expanded={settingsOpen}
+        isSelected={settingsOpen} icon={<Settings size={17} />} onClick={() => {
+          closeDrawer(); getSettingsDialogStore().show()
+        }} />
+    </SideNavSection>}>
+    <SideNavSection title={t('sidebar.navigation')} isHeaderHidden>
+      <SideNavItem label={t('sidebar.addInstance')} aria-haspopup="dialog" aria-expanded={createOpen}
+        icon={<Plus size={17} />} isDisabled={!desktop || !manager.config} onClick={() => edit()} />
+      <SideNavItem label={t('sidebar.search')} aria-label={t('sidebar.search')} aria-haspopup="dialog" aria-expanded={commandOpen}
+        icon={<Search size={17} />} endContent={<kbd>Ctrl K</kbd>} onClick={search} />
+      {links.map(({ id, label, icon: Icon }) => <SideNavItem key={id} label={t(label)} aria-label={t(label)} href={'#' + id}
+        isSelected={!!matchPath(id, pathname)} icon={<Icon size={17} />} onClick={closeDrawer}
+        aria-description={id === '/instances' ? t('sidebar.instanceCount', { count: manager.profiles.length }) : undefined}
+        endContent={id === '/instances' ? <Badge variant="neutral" label={String(manager.profiles.length)} /> : undefined} />)}
+    </SideNavSection>
+    {(manager.loading || manager.profiles.length > 0) && <Divider />}
+    {manager.loading && !manager.config && <div role="status" className="grid gap-2 px-3 py-2">
+      <span className="sr-only">{t('sidebar.readingInstances')}</span>
+      <Skeleton width="80%" height={16} /><Skeleton width="65%" height={16} />
+    </div>}
+    {manager.profiles.length > 0 && <SideNavSection title={t('instances.title')} isHeaderHidden>
+      {ProfileAppSchema.options.map(app => {
+        const profiles = manager.profiles.filter(profile => profile.app === app)
+        if (!profiles.length) return null
+        return <SideNavItem key={app} label={appLabels[app]} aria-label={appLabels[app]} icon={<AppMark app={app} />} collapsible>
+          <VStack gap={0.5}>
+            {profiles.map(profile => <InstanceNavItem key={profile.id} profile={profile} manager={manager}
+              selected={detail?.params.id === profile.id} closeDrawer={closeDrawer} edit={edit} />)}
+          </VStack>
+        </SideNavItem>
+      })}
+    </SideNavSection>}
+  </SideNav>
+}
