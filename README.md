@@ -8,7 +8,9 @@ MultiAWE 采用 [MIT 许可证](LICENSE) 开源。欢迎在 [GitHub](https://git
 
 ## Windows 安装
 
-运行发布方提供的 Windows x64 EXE，点击「安装」。完成后 MultiAWE 会自动打开。只需安装你要管理的官方桌面应用。已有用户可以运行新版 EXE 原地升级。使用带正式发布配置的版本时，在「设置 → 常规 → 版本与更新」检查更新。[打包、签名和发布](docs/windows-release.md)
+从 [GitHub Releases](https://github.com/AceGain/multi-awe/releases/latest) 下载 Windows x64 的 `MultiAWE_<版本>_x64-setup.exe`，运行后点击「安装」或「升级」。只需另行安装你要管理的官方桌面应用。若旧版提示未配置更新地址，请先手动覆盖安装一次 1.10.0 或更高版本。
+
+MultiAWE 在启动后和持续运行期间每 24 小时检查一次 GitHub 正式版。也可以在「设置 → 常规 → 版本与更新」手动检查。选择「更新并重启」后，应用会下载对应版本的安装包，验证文件和版本签名，再启动安装器。1.10.0 未使用 Windows 代码签名证书，首次安装时系统可能显示“未知发布者”。可用 `Get-FileHash .\MultiAWE_1.10.0_x64-setup.exe` 核对发布页上的 SHA-256。[打包、签名和发布](docs/windows-release.md)
 
 已接入实例配置、启动停止、独立代理、窗口标识、桌面快捷方式、进程监控和托盘。功能范围见 [业务设计](docs/business-design-v1.md)，当前架构与迁移说明见 [Rust 重构说明](docs/rust-refactor.md)。
 
@@ -43,7 +45,7 @@ tests/                客户端共享模型测试
 
 - Node.js 22.13 或更高版本
 - pnpm 12.16.1
-- 构建桌面应用需要 Rust、Windows MSVC C++ 构建工具和 WebView2
+- 构建桌面应用需要 Rust、Windows MSVC C++ 构建工具和 WebView2。打包时请使用与目标架构一致、在 `node.exe` 同目录包含 `LICENSE` 的 Node.js 发行包，例如官方 Windows x64 ZIP。
 
 ## 常用命令
 

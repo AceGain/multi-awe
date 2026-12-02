@@ -6,17 +6,21 @@ Windows x64 使用一个 NSIS EXE 安装和更新。全新安装默认使用当�
 
 ## 构建和签名
 
-本机可运行 **pnpm desktop:build**，在 Tauri 构建目录取得 EXE。正式发布使用 **pnpm desktop:release** 生成带发布地址和更新公钥的安装包。GitHub Releases 是 MultiAWE 的正式更新源。
+普通构建使用 `pnpm desktop:build`，无需私钥。默认配置中的[更新清单](https://github.com/AceGain/multi-awe/releases/latest/download/latest.json)和验签公钥位于 [tauri.conf.json](../apps/desktop/src-tauri/tauri.conf.json)。自行分发分支版本时，请先改用自己的仓库和公钥，以免收到官方版本的更新。打包需要 x64 Node.js，且 `node.exe` 同目录要有配套的 `LICENSE`。
 
-- 将 Windows 签名命令配置在 MULTIAWE_WINDOWS_SIGN_COMMAND 中。按 Tauri signCommand 约定使用 %1 接收要签名的文件路径。签名服务的凭据由构建环境提供，签名命令为 Windows 文件加时间戳。
-- 将更新签名私钥和可选密码分别注入 TAURI_SIGNING_PRIVATE_KEY、TAURI_SIGNING_PRIVATE_KEY_PASSWORD，并备份私钥。发布脚本读取对应的公钥文件。使用已经发给用户的更新公钥对应的私钥签后续版本。
+正式发布使用 `pnpm desktop:release`。Tauri 更新签名是必需的，后续版本要沿用已安装客户端信任的私钥。发布脚本只在签名步骤向 Tauri CLI 提供私钥。可选用以下任一来源。
+
+- 本机签名目录内存放加密的 `updater.key` 和 `password.dpapi`。后者由签名账户在 Windows 上将密码作为 SecureString 经 `ConvertFrom-SecureString` 保存，不带换行。DPAPI 文件绑定 Windows 用户和机器，换机前请将私钥和可恢复的密码分别安全备份。不要将签名目录放入仓库。
+- 环境变量 `TAURI_SIGNING_PRIVATE_KEY` 和可选的 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。隔离测试源可用 `-UpdaterPublicKey` 指定测试公钥文件。
+
+Windows Authenticode 另行验证发布者身份。默认需要 `MULTIAWE_WINDOWS_SIGN_COMMAND`，命令使用 `%1` 接收文件路径，并为签名加时间戳。没有证书时可显式传入 `-SkipAuthenticode`，并在发布页说明 Windows 可能显示“未知发布者”。以下示例在本机签名，保留 Tauri 文件与版本校验。
 
 ~~~powershell
 pnpm install --frozen-lockfile
-pnpm desktop:release -GitHubRepository AceGain/multi-awe -UpdaterPublicKey C:\signing\multiawe.pub -NotesFile C:\release\notes.txt
+pnpm desktop:release -GitHubRepository AceGain/multi-awe -LocalSigningDirectory "$HOME\.tauri\MultiAWE" -SkipAuthenticode -NotesFile C:\release\notes.txt
 ~~~
 
-脚本检查版本号和 Windows 签名，输出 `dist/publish/<版本>/windows/x64`。其中的 `latest.json` 指向 `v<版本>` Release 的安装包，安装包内嵌 `releases/latest/download/latest.json` 作为更新检查地址。隔离验证也可以使用 `-BaseUrl` 指定独立的 HTTPS 测试目录。
+脚本检查版本号、生成安装包并签名，输出到 `dist/publish/<版本>/windows/x64`。其中的 `latest.json` 指向 `v<版本>` Release 的安装包。桌面更新插件会验证清单、安装包和签名，测试也会确认篡改版本或文件后验签失败。请只在脚本成功结束后发布。隔离验证可用 `-BaseUrl` 指定独立的 HTTPS 测试目录。
 
 ## GitHub Releases 发布
 
@@ -25,16 +29,25 @@ pnpm desktop:release -GitHubRepository AceGain/multi-awe -UpdaterPublicKey C:\si
 3. 核对清单中的 EXE 地址与草稿附件一致，再发布为 **Latest**。发布后用未登录 GitHub 的客户端确认清单和 EXE 都能下载。
 4. 第一次发布时，已有用户需要覆盖安装一次带更新配置的 EXE。此后应用会自动检查更新，用户确认后开始下载安装。某版本出现问题时可以将上一个正常的正式版标记为 Latest，再用更高版本交付修复。
 
-### GitHub Actions 签名配置
+发布后运行以下测试。它以旧版身份从公开更新源下载并验签，随后确认当前版本不会重复收到更新。测试不会启动安装器。
+
+~~~powershell
+cargo test --locked --release --target x86_64-pc-windows-msvc -p multi-awe --test updater verify_published_release -- --ignored --exact
+~~~
+
+### 可选的 GitHub Actions 签名配置
+
+本机签名和手动上传无需配置任何 Actions 机密。仅在另行启用云端签名时配置以下内容。
 
 - Actions 变量 `MULTIAWE_UPDATER_PUBLIC_KEY` 保存 Tauri `.pub` 文件的内容。
 - Actions 密钥 `TAURI_SIGNING_PRIVATE_KEY` 保存对应的 Tauri 私钥内容。私钥有密码时，同时设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
 - Actions 密钥 `MULTIAWE_WINDOWS_PFX_BASE64` 保存可信 Windows 代码签名 PFX 的 Base64 内容。证书有密码时，同时设置 `MULTIAWE_WINDOWS_PFX_PASSWORD`。使用云签名或硬件密钥时，可以从已配置签名工具的本机运行发布脚本。
 
-工作流文件进入默认分支和目标标签后，使用标签触发工作流。下面以 `v1.8.10` 为例，构建成功后到 Releases 核对草稿并发布。
+工作流文件进入默认分支和目标标签后，可手动指定标签触发工作流。构建成功后到 Releases 核对草稿并发布。
 
 ~~~powershell
-gh workflow run release-windows.yml --ref v1.8.10
+$version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+gh workflow run release-windows.yml --ref "v$version"
 ~~~
 
 ## Windows 验证
