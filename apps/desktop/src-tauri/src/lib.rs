@@ -3,6 +3,8 @@ mod assistant_state;
 mod assistant_store;
 mod commands;
 mod lifecycle;
+#[cfg(windows)]
+mod title_bar;
 mod tray;
 mod tray_chats;
 mod updates;
@@ -40,6 +42,10 @@ pub fn run() {
             let _ = app.emit("launch-request", args);
         }))
         .invoke_handler(tauri::generate_handler![
+            #[cfg(windows)]
+            title_bar::set_titlebar_bounds,
+            #[cfg(windows)]
+            title_bar::show_window_system_menu,
             commands::engine_request,
             commands::startup_arguments,
             commands::exit_manager,
