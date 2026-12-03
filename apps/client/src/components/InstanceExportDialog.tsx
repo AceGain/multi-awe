@@ -83,14 +83,18 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
         <form id="instance-export-form" className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-5"
           onSubmit={event => { event.preventDefault(); event.stopPropagation(); void form.handleSubmit() }}>
           <form.Field name="scope">{field => (
-            <Field label={t('migration.exportContents')} isGroupLabel inputID="export-scope" description={field.state.value === 'instance'
-              ? t('migration.fullExportHelp')
-              : t('migration.signInExportHelp')}>
-              <SegmentedControl id="export-scope" label={t('migration.exportContents')} value={field.state.value} isDisabled={busy}
-                onChange={value => { if (value === 'instance' || value === 'login') field.handleChange(value) }}>
-                <SegmentedControlItem value="login" label={t('migration.credentialsOnly')} />
-                <SegmentedControlItem value="instance" label={t('migration.fullExport')} />
-              </SegmentedControl>
+            <Field label={t('migration.exportContents')} isGroupLabel inputID="export-scope">
+              <div className="flex flex-col items-start gap-2">
+                <SegmentedControl id="export-scope" label={t('migration.exportContents')}
+                  aria-describedby="export-scope-help" value={field.state.value} isDisabled={busy}
+                  onChange={value => { if (value === 'instance' || value === 'login') field.handleChange(value) }}>
+                  <SegmentedControlItem value="login" label={t('migration.credentialsOnly')} />
+                  <SegmentedControlItem value="instance" label={t('migration.fullExport')} />
+                </SegmentedControl>
+                <p id="export-scope-help" aria-live="polite" className="text-xs text-(--color-text-secondary)">
+                  {t(field.state.value === 'instance' ? 'migration.fullExportHelp' : 'migration.signInExportHelp')}
+                </p>
+              </div>
             </Field>
           )}</form.Field>
           <form.Field name="path" validators={{ onChange: validatePath, onSubmit: validatePath }}>{field => (
