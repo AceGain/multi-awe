@@ -23,6 +23,39 @@ test('桌面标题栏随系统状态切换还原按钮，工作区保持在可�
   assert.ok(dialog.y >= titleBar.y + titleBar.height)
 })
 
+test('桌面标题栏的透明效果遵循窗口焦点和系统偏好', async t => {
+  const page = await openWorkspace(t, { theme: 'light', titlebarAcrylic: true })
+  const cdp = await page.context().newCDPSession(page)
+  const emulateTransparency = value => cdp.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-transparency', value }],
+  })
+  await emulateTransparency('no-preference')
+  const titleBar = page.locator('.window-titlebar[data-acrylic="true"]')
+  await titleBar.waitFor()
+  const backgroundAlpha = () => titleBar.evaluate(element => {
+    const context = document.createElement('canvas').getContext('2d')
+    context.fillStyle = getComputedStyle(element).backgroundColor
+    context.fillRect(0, 0, 1, 1)
+    return context.getImageData(0, 0, 1, 1).data[3]
+  })
+
+  assert.ok(await backgroundAlpha() < 255)
+  assert.equal(await titleBar.evaluate(element => getComputedStyle(element.parentElement).backgroundColor), 'rgba(0, 0, 0, 0)')
+
+  await page.evaluate(() => window.emitDesktopEvent('tauri://blur'))
+  await titleBar.and(page.locator('[data-focused="false"]')).waitFor()
+  assert.equal(await backgroundAlpha(), 255)
+
+  await page.evaluate(() => window.emitDesktopEvent('tauri://focus'))
+  await titleBar.and(page.locator('[data-focused="true"]')).waitFor()
+  await emulateTransparency('reduce')
+  assert.equal(await backgroundAlpha(), 255)
+
+  await emulateTransparency('no-preference')
+  await page.emulateMedia({ forcedColors: 'active' })
+  assert.equal(await backgroundAlpha(), 255)
+})
+
 test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async t => {
   const page = await openWorkspace(t, { runtimes: [{ id: '11111111-1111-4111-8111-111111111111', state: 'running', visible: true }] })
   const nav = page.getByRole('navigation', { name: '工作空间导航' })

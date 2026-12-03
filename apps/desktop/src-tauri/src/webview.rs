@@ -11,6 +11,32 @@ use webview2_com::{
     },
 };
 use windows_core::Interface;
+#[cfg(windows)]
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmSetWindowAttribute,
+};
+
+#[cfg(windows)]
+#[tauri::command]
+pub(crate) fn enable_titlebar_acrylic(window: WebviewWindow) -> bool {
+    if window.label() != "main" {
+        return false;
+    }
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+
+    // DWM supplies the backdrop. The webview reveals it only in the title bar.
+    let backdrop = DWMSBT_TRANSIENTWINDOW;
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd.0,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            (&raw const backdrop).cast(),
+            std::mem::size_of_val(&backdrop) as u32,
+        ) >= 0
+    }
+}
 
 pub(crate) fn configure(window: &WebviewWindow) -> tauri::Result<()> {
     window.with_webview(|webview| {

@@ -43,6 +43,8 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             #[cfg(windows)]
+            webview::enable_titlebar_acrylic,
+            #[cfg(windows)]
             title_bar::set_titlebar_bounds,
             #[cfg(windows)]
             title_bar::show_window_system_menu,
