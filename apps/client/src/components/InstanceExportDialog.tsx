@@ -88,7 +88,7 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
               : t('migration.signInExportHelp')}>
               <SegmentedControl id="export-scope" label={t('migration.exportContents')} value={field.state.value} isDisabled={busy}
                 onChange={value => { if (value === 'instance' || value === 'login') field.handleChange(value) }}>
-                <SegmentedControlItem value="login" label={t('migration.signInOnly')} />
+                <SegmentedControlItem value="login" label={t('migration.credentialsOnly')} />
                 <SegmentedControlItem value="instance" label={t('migration.fullExport')} />
               </SegmentedControl>
             </Field>

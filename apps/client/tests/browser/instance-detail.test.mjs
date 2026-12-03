@@ -27,7 +27,7 @@ test('配置移除实例后，旧采样不再显示该实例的外观修复操�
 
 test('关闭再打开快捷方式弹窗会保留正在创建的状态', async t => {
   const page = await openWorkspace(t, { path })
-  const trigger = page.getByRole('button', { name: '桌面快捷方式', exact: true })
+  const trigger = page.getByRole('button', { name: '快捷方式', exact: true })
   await trigger.click()
   await page.evaluate(() => {
     const ipc = window.__TAURI_INTERNALS__
@@ -95,7 +95,7 @@ test('进程树默认展示两级，可逐级展开，折叠和刷新后仍汇�
 
 test('同名快捷方式须明确替换，改名或取消不会覆盖', async t => {
   const page = await openWorkspace(t, { path, shortcutExists: true })
-  const trigger = page.getByRole('button', { name: '桌面快捷方式', exact: true })
+  const trigger = page.getByRole('button', { name: '快捷方式', exact: true })
   const dialog = page.getByRole('dialog', { name: '创建桌面快捷方式' })
   const field = dialog.getByRole('textbox', { name: '快捷方式名称' })
   const create = dialog.getByRole('button', { name: '创建快捷方式', exact: true })
@@ -122,7 +122,7 @@ test('同名快捷方式须明确替换，改名或取消不会覆盖', async t 
 
 test('快捷方式创建失败时在弹窗内给出原因并允许改名', async t => {
   const page = await openWorkspace(t, { path, shortcutError: '名称无效' })
-  await page.getByRole('button', { name: '桌面快捷方式', exact: true }).click()
+  await page.getByRole('button', { name: '快捷方式', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '创建桌面快捷方式' })
   await dialog.getByRole('button', { name: '创建快捷方式' }).click()
   assert.match(await dialog.getByRole('alert', { name: '快捷方式错误' }).innerText(), /名称无效/)
@@ -134,7 +134,7 @@ test('快捷方式创建失败时在弹窗内给出原因并允许改名', async
 
 test('只在确认后移除该实例，并返回列表', async t => {
   const page = await openWorkspace(t, { path })
-  const trigger = page.getByRole('button', { name: '移除管理记录' })
+  const trigger = page.getByRole('button', { name: '移除', exact: true })
   const dialog = page.getByRole('alertdialog', { name: '移除 测试 A 的管理记录？' })
   await trigger.click()
   await dialog.getByRole('button', { name: '取消' }).click()
@@ -148,13 +148,13 @@ test('只在确认后移除该实例，并返回列表', async t => {
 
 test('导出会验证路径和两次密码，再向桌面端提交所选范围', async t => {
   const page = await openWorkspace(t, { path })
-  await page.getByRole('button', { name: '导出实例', exact: true }).click()
+  await page.getByRole('button', { name: '导出', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '导出实例' })
   const submit = dialog.getByRole('button', { name: '加密导出' })
   const password = dialog.locator('#export-password')
   const confirmation = dialog.locator('#export-confirm')
-  assert.equal(await dialog.getByRole('radio', { name: '仅登录状态' }).getAttribute('aria-checked'), 'true')
-  await dialog.getByRole('radio', { name: '登录状态和实例' }).click()
+  assert.equal(await dialog.getByRole('radio', { name: '仅凭证', exact: true }).getAttribute('aria-checked'), 'true')
+  await dialog.getByRole('radio', { name: '凭证和数据', exact: true }).click()
   await submit.click()
   assert.equal(await dialog.locator('#export-path').getAttribute('aria-invalid'), 'true')
   await dialog.getByRole('button', { name: '选择保存位置' }).click()
@@ -175,7 +175,7 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
 
 test('导出时禁止重复提交和关闭，失败后清空密码并允许重试', async t => {
   const page = await openWorkspace(t, { path, viewport: { width: 720, height: 520 }, exportError: '保存迁移包失败', exportDelay: 750 })
-  const open = page.getByRole('button', { name: '导出实例', exact: true })
+  const open = page.getByRole('button', { name: '导出', exact: true })
   await open.click()
   const dialog = page.getByRole('dialog', { name: '导出实例' })
   await dialog.locator('#export-path').fill('C:/fixture/example.mawemig')
@@ -198,7 +198,7 @@ test('导出时禁止重复提交和关闭，失败后清空密码并允许重�
 
 test('停用的 ChatGPT 实例可以原地更新登录状态，失败时可重试', async t => {
   const page = await openWorkspace(t, { path, holdLoginUpdateOnce: true, loginUpdateErrorOnce: true })
-  const entry = page.getByRole('button', { name: '更新登录状态', exact: true })
+  const entry = page.getByRole('button', { name: '更新凭证', exact: true })
   await entry.click()
   const dialog = page.getByRole('dialog', { name: '更新登录状态', exact: true })
   await dialog.getByText(/测试 A 的登录状态/).waitFor()
