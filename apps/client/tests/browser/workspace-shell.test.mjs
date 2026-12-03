@@ -2,6 +2,27 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openWorkspace } from './workspace.mjs'
 
+test('桌面标题栏随系统状态切换还原按钮，工作区保持在可视范围内', async t => {
+  const page = await openWorkspace(t, { viewport: { width: 720, height: 520 } })
+  const maximize = page.getByRole('button', { name: '最大化窗口' })
+  const restore = page.getByRole('button', { name: '还原窗口' })
+  await maximize.press('Enter')
+  await restore.waitFor()
+  await page.evaluate(() => window.testWindowResize(false))
+  await maximize.waitFor()
+
+  const titleBar = await page.locator('.window-titlebar').boundingBox()
+  const footer = await page.locator('.workspace-content footer').boundingBox()
+  assert.equal(titleBar.y, 0)
+  assert.ok(footer.y + footer.height <= 520)
+
+  await page.keyboard.press('Control+,')
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  await settings.waitFor()
+  const dialog = await settings.boundingBox()
+  assert.ok(dialog.y >= titleBar.y + titleBar.height)
+})
+
 test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async t => {
   const page = await openWorkspace(t, { runtimes: [{ id: '11111111-1111-4111-8111-111111111111', state: 'running', visible: true }] })
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
