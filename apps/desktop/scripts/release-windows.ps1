@@ -14,6 +14,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
+# pnpm can pass a PowerShell 7 module path to Windows PowerShell 5.1.
+# Load this host's DPAPI and Authenticode cmdlets before starting a long build.
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1')
 
 $useGitHub = $PSCmdlet.ParameterSetName -eq 'GitHub'
 if ($useGitHub) {
