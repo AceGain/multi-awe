@@ -89,10 +89,6 @@ pub fn save(
             "此应用的系统默认实例已经接入。",
         )?;
         input.root.clear();
-        input.proxy = ProxyConfig {
-            mode: "system".into(),
-            url: String::new(),
-        };
     }
     let mut profile = Profile {
         id,
@@ -315,32 +311,46 @@ pub(crate) fn start_stopped(engine: &Engine, config: &Config, profile: &Profile)
         Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。")
             .with_message_key("native.desktopAppMissing")
     })?;
-    let proxy = if profile.source != "default" {
+    if profile.source != "default" {
         icon::for_shell(&engine.storage.data, profile)
             .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
-        crate::proxy::resolve_for_app(&profile.proxy, &profile.app)?
+    }
+    launch_stopped(&engine.storage, &engine.executable, &installation, profile)
+}
+
+fn launch_stopped(
+    store: &storage::Storage,
+    executable: &Path,
+    installation: &Installation,
+    profile: &Profile,
+) -> Result<()> {
+    let resolved = crate::proxy::resolve_for_app(&profile.proxy, &profile.app);
+    let proxy = if profile.source == "default" && profile.proxy.mode == "system" {
+        // Native activation also supports Windows automatic proxy configurations.
+        resolved.unwrap_or_default()
     } else {
-        None
+        resolved?
     };
     let mut record = RuntimeRecord {
         phase: "starting".into(),
         requested_at: now(),
         proxy,
-        applied_proxy: (profile.source != "default").then(|| profile.proxy.clone()),
+        applied_proxy: Some(profile.proxy.clone()),
         appearance_owned: profile.source != "default",
         ..Default::default()
     };
-    engine.storage.write_runtime(&profile.id, &record)?;
+    store.write_runtime(&profile.id, &record)?;
     let started = launcher::start(
-        &installation,
-        &engine.executable,
-        &engine.storage.data,
+        installation,
+        executable,
+        &store.data,
         profile,
+        record.proxy.as_deref(),
     );
     if let Err(error) = started {
         record.phase = "error".into();
         record.error = Some(error.message.clone());
-        engine.storage.write_runtime(&profile.id, &record)?;
+        store.write_runtime(&profile.id, &record)?;
         return Err(error);
     }
     Ok(())

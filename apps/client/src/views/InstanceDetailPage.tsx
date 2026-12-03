@@ -128,7 +128,13 @@ export default function InstanceDetailPage(props: DetailProps) {
   )
   const uptime = formatUptime(runtime?.startedAt, sampledAt, locale)
   const appliedProxy = runtime?.appliedProxy
-  const proxyPending = appliedProxy && (appliedProxy.mode !== profile.proxy.mode || appliedProxy.url !== profile.proxy.url)
+  const sourceInstance = profile.source === 'default'
+  const proxyPending = appliedProxy
+    ? appliedProxy.mode !== profile.proxy.mode || (profile.proxy.mode === 'manual' && appliedProxy.url !== profile.proxy.url)
+    : sourceInstance && runtime?.state === 'running' && profile.proxy.mode !== 'system'
+  const launchProxy = appliedProxy
+    ? runtime?.proxy || t(sourceInstance && appliedProxy.mode === 'system' ? 'proxy.system' : 'proxy.direct')
+    : t('instances.launchProxyUnknown')
   return (
     <section aria-label={t('instances.detail')} className="flex min-w-0 flex-col gap-3 text-sm">
       <section aria-labelledby="profile-config-heading" className="min-w-0 rounded-md border">
@@ -142,15 +148,15 @@ export default function InstanceDetailPage(props: DetailProps) {
           <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 [&>dt]:text-(--color-text-secondary)">
             <dt>{t('instances.appType')}</dt><dd>{appLabels[profile.app]}</dd>
             {profile.note && <><dt>{t('instances.note')}</dt><dd className="break-all select-text">{profile.note}</dd></>}
-            <dt>{t('instances.dataLocation')}</dt><dd className={profile.source === 'default' ? '' : 'break-all select-text'}>
-              {profile.source === 'default' ? t('instances.sourceManagesData', { app: appLabels[profile.app] }) : profile.root}
+            <dt>{t('instances.dataLocation')}</dt><dd className={sourceInstance ? '' : 'break-all select-text'}>
+              {sourceInstance ? t('instances.sourceManagesData', { app: appLabels[profile.app] }) : profile.root}
             </dd>
             <dt>{t('instances.proxyConfiguration')}</dt><dd>
-              {t(profile.source === 'default' ? 'instances.appManaged' : `proxy.${profile.proxy.mode}`)}
+              {t(`proxy.${profile.proxy.mode}`)}
               {profile.proxy.mode === 'manual' && <span className="break-all select-text"> · {profile.proxy.url}</span>}
               {proxyPending && <Badge className="ml-2" label={t('instances.restartPending')} />}
             </dd>
-            <dt>{t('instances.launchProxy')}</dt><dd className={runtime?.proxy ? 'break-all select-text' : ''}>{appliedProxy ? runtime?.proxy || t('proxy.direct') : t('instances.launchProxyUnknown')}</dd>
+            <dt>{t('instances.launchProxy')}</dt><dd className={runtime?.proxy ? 'break-all select-text' : ''}>{launchProxy}</dd>
             <dt>{t('instances.startedAt')}</dt><dd>{runtime?.startedAt ? new Date(runtime.startedAt).toLocaleString(locale) : '—'}</dd>
             <dt>{t('instances.id')}</dt><dd className="break-all text-xs select-text">{profile.id}</dd>
           </dl>

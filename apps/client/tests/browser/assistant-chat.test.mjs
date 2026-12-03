@@ -29,7 +29,7 @@ function installAssistant({ approval, failConnection, actionForm } = {}) {
     if (url.pathname.endsWith('/turn')) {
       window.testTurn = JSON.parse(init.body)
       if (actionForm) return new Response([
-        JSON.stringify({ type: 'tool', toolCallId: 'choose-folder', input: { action: 'openFolder' } }),
+        ...(window.testTurn.input.type === 'message' ? [JSON.stringify({ type: 'tool', toolCallId: 'desktop-action', input: actionForm })] : []),
         JSON.stringify({ type: 'done' }),
       ].join('\n'))
       const encoder = new TextEncoder()
@@ -161,7 +161,8 @@ test('restores pending local approval with its original path and range before en
 })
 
 test('connection recovery is actionable immediately and required visible options support keyboard selection', async t => {
-  const page = await openWorkspace(t, { path: '/assistant', initialize: installAssistant, fixture: { failConnection: true, actionForm: true } })
+  const page = await openWorkspace(t, { path: '/assistant', initialize: installAssistant,
+    fixture: { failConnection: true, actionForm: { action: 'openFolder' } } })
   const chat = page.getByRole('region', { name: 'MultiAWE 助手对话' })
   await chat.getByText('无法连接助手服务').waitFor()
   await chat.getByRole('button', { name: '重新连接' }).click()
@@ -183,4 +184,25 @@ test('connection recovery is actionable immediately and required visible options
   assert.equal(await instance.getByRole('button').nth(1).getAttribute('aria-pressed'), 'true')
   assert.equal(await instance.getAttribute('aria-invalid'), null)
   assert.equal(await page.evaluate(() => window.testRequests.some(request => request.action === 'openFolder')), false)
+})
+
+test('the assistant can edit and save an existing source instance proxy', async t => {
+  const profile = {
+    id: '11111111-1111-4111-8111-111111111111', name: 'Claude A', app: 'claude', note: '',
+    color: '#be185d', source: 'default', root: '', proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01T00:00:00Z',
+  }
+  const page = await openWorkspace(t, { path: '/assistant', initialize: installAssistant, profiles: [profile],
+    fixture: { actionForm: { action: 'editInstance', target: profile.id } } })
+  const chat = page.getByRole('region', { name: 'MultiAWE 助手对话' })
+  await chat.getByRole('button', { name: '发送', exact: true }).click()
+  const mode = chat.getByRole('group', { name: '代理模式' })
+  assert.equal(await mode.getByRole('button', { name: '跟随系统' }).getAttribute('aria-pressed'), 'true')
+  await mode.getByRole('button', { name: '手动指定' }).click()
+  const address = 'http://127.0.0.1:7890'
+  await chat.getByRole('textbox', { name: 'HTTP 代理地址' }).fill(address)
+  await chat.getByRole('button', { name: '保存', exact: true }).click()
+  await chat.getByText('已保存 Claude A。', { exact: true }).waitFor()
+  const save = await page.evaluate(() => window.testRequests.find(request => request.action === 'saveProfile'))
+  assert.equal(save.id, profile.id)
+  assert.deepEqual(save.profile.proxy, { mode: 'manual', url: address })
 })

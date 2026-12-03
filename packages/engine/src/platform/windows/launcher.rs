@@ -117,14 +117,21 @@ pub(crate) fn start(
     exe: &Path,
     data: &Path,
     profile: &Profile,
+    proxy: Option<&str>,
 ) -> Result<()> {
-    if profile.app == CHATGPT {
-        return start_chatgpt(installation, exe, data, profile);
-    }
     if profile.source == "default" {
-        return start_source(installation, &profile.app);
+        if profile.proxy.mode == "system" && proxy.is_none() {
+            return start_source(installation, &profile.app);
+        }
+        if !installation.family.is_empty() {
+            return launch_packaged(installation, exe, data, &profile.id, &profile.app, true);
+        }
     }
-    if profile.app == CLAUDE {
+    if profile.app == CHATGPT {
+        return packaged(installation, exe, data, &profile.id)
+            .map_err(|e| Error::new(format!("无法启动 ChatGPT 独立实例：{e}")));
+    }
+    if profile.app == CLAUDE && profile.source != "default" {
         check_claude_isolation(installation)?;
     }
     hidden(exe)
@@ -140,14 +147,48 @@ pub(crate) fn start_source(installation: &Installation, app: &str) -> Result<()>
         return default_app(installation);
     }
     let image = Path::new(&installation.path);
-    let mut command = electron_command(image, image)?;
-    if app == ANTIGRAVITY {
-        let home =
-            super::paths::windows_user_home().ok_or_else(|| Error::new("用户资料路径不可用。"))?;
-        command.env("USERPROFILE", &home).env("HOME", &home);
-    }
-    command.spawn()?;
+    source_electron_command(image, image, app)?.spawn()?;
     Ok(())
+}
+
+pub(crate) fn source_command(
+    program: &Path,
+    image: &Path,
+    app: &str,
+    proxy: Option<&str>,
+) -> Result<Command> {
+    let mut command = source_electron_command(program, image, app)?;
+    if app == CHATGPT {
+        command.arg("--do-not-de-elevate");
+    }
+    configure_proxy(&mut command, proxy);
+    Ok(command)
+}
+
+fn source_electron_command(program: &Path, image: &Path, app: &str) -> Result<Command> {
+    use super::paths;
+
+    let mut command = electron_command(program, image)?;
+    let home = paths::windows_user_home().ok_or_else(|| Error::new("用户资料路径不可用。"))?;
+    command.env("USERPROFILE", &home);
+    if app == ANTIGRAVITY {
+        command.env("HOME", &home);
+    } else {
+        let data_overrides: &[&str] = match app {
+            CHATGPT => &["CODEX_HOME", "CODEX_ELECTRON_USER_DATA_PATH"],
+            CLAUDE => &["CLAUDE_CONFIG_DIR", "CLAUDE_USER_DATA_DIR"],
+            _ => &[],
+        };
+        for key in std::iter::once("HOME").chain(data_overrides.iter().copied()) {
+            // Match the shell's source settings if the manager inherited private overrides.
+            if let Some(value) = paths::shell_env_path(key) {
+                command.env(key, value);
+            } else {
+                command.env_remove(key);
+            }
+        }
+    }
+    Ok(command)
 }
 
 fn electron_command(program: &Path, image: &Path) -> Result<Command> {
@@ -207,40 +248,39 @@ impl Drop for Module {
         }
     }
 }
-pub(crate) fn start_chatgpt(
+pub fn packaged(installation: &Installation, exe: &Path, data: &Path, id: &str) -> Result<()> {
+    launch_packaged(installation, exe, data, id, CHATGPT, false)
+}
+
+fn launch_packaged(
     installation: &Installation,
     exe: &Path,
     data: &Path,
-    profile: &Profile,
+    id: &str,
+    app: &str,
+    source: bool,
 ) -> Result<()> {
-    if profile.source == "default" {
-        return default_app(installation);
-    }
-    packaged(installation, exe, data, &profile.id)
-        .map_err(|e| Error::new(format!("无法启动 ChatGPT 独立实例：{e}")))
-}
-
-pub fn packaged(installation: &Installation, exe: &Path, data: &Path, id: &str) -> Result<()> {
     let mut helper = hidden(exe);
     helper
         .args(["--package-launch", "--data-dir"])
         .arg(data)
         .args(["--profile", id]);
-    if super::installation::chatgpt_alias()?.is_some() {
+    if app == CHATGPT && super::installation::chatgpt_alias()?.is_some() {
         helper.arg("--chatgpt-use-alias").spawn()?;
+        return Ok(());
+    }
+    if app == CLAUDE && super::installation::claude_alias()?.is_some() {
+        helper.arg("--claude-use-alias").spawn()?;
         return Ok(());
     }
 
     // Older installs and elevated starts cannot use the per-user alias.
-    let activation = packaged_helper(
-        installation,
-        exe,
-        &format!(
-            "--package-launch --data-dir \"{}\" --profile {id}",
-            data.display()
-        ),
-    );
+    let activation = launch_in_package(installation, exe, data, id);
     if let Err(error) = activation {
+        // A source launch needs the registered package's original data context.
+        if source {
+            return Err(error);
+        }
         let _ = crate::logging::write(
             data,
             Some(id),
@@ -254,6 +294,22 @@ pub fn packaged(installation: &Installation, exe: &Path, data: &Path, id: &str) 
         })?;
     }
     Ok(())
+}
+
+pub(crate) fn launch_in_package(
+    installation: &Installation,
+    exe: &Path,
+    data: &Path,
+    id: &str,
+) -> Result<()> {
+    packaged_helper(
+        installation,
+        exe,
+        &format!(
+            "--package-launch --data-dir \"{}\" --profile {id}",
+            data.display()
+        ),
+    )
 }
 
 pub(crate) fn reopen(
@@ -361,11 +417,11 @@ fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> 
             u32,
             *mut Handle,
         ) -> i32 = activator.method(4);
-        let aumid = wide(format!("{}!App", installation.family));
+        let aumid = wide(package_aumid(installation));
         let program = wide(exe);
         let args = wide(arguments);
         let mut process = std::ptr::null_mut();
-        // Include ChatGPT in the helper's MSIX context so its updater can query the publisher.
+        // Keep the app in its registered MSIX context for its data and updater.
         const DAXAO_NONPACKAGED_EXE_PROCESS_TREE: u32 = 4;
         const DAXAO_NO_ERROR_UI: u32 = 8;
         const DAXAO_CHECK_FOR_APPINSTALLER_UPDATES: u32 = 16;
@@ -386,17 +442,18 @@ fn packaged_helper(installation: &Installation, exe: &Path, arguments: &str) -> 
         hr(status).map_err(|e| Error::new(format!("激活 MSIX 启动助手失败：{e}")))
     }
 }
-pub fn default_app(installation: &Installation) -> Result<()> {
+fn package_aumid(installation: &Installation) -> String {
     let app_id = if installation.family == super::installation::CLAUDE_FAMILY {
         "Claude"
     } else {
         "App"
     };
+    format!("{}!{app_id}", installation.family)
+}
+
+pub fn default_app(installation: &Installation) -> Result<()> {
     Command::new("explorer.exe")
-        .arg(format!(
-            "shell:AppsFolder\\{}!{app_id}",
-            installation.family
-        ))
+        .arg(format!("shell:AppsFolder\\{}", package_aumid(installation)))
         .spawn()?;
     Ok(())
 }
@@ -419,6 +476,47 @@ pub fn appearance(exe: &Path, data: &Path, id: &str, pid: u32, created: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_commands_set_proxy_without_isolating_app_data() {
+        use std::ffi::OsStr;
+
+        let proxy = "http://127.0.0.1:7890";
+        for (app, executable) in [
+            (CHATGPT, r"C:\Apps\ChatGPT.exe"),
+            (CLAUDE, r"C:\Apps\Claude.exe"),
+            (ANTIGRAVITY, r"C:\Apps\Antigravity.exe"),
+        ] {
+            let executable = Path::new(executable);
+            for address in [Some(proxy), None] {
+                let command = source_command(executable, executable, app, address).unwrap();
+                let args: Vec<_> = command.get_args().collect();
+                assert!(
+                    !args
+                        .iter()
+                        .any(|arg| arg.to_string_lossy().starts_with("--user-data-dir"))
+                );
+                assert!(args.contains(&OsStr::new(if address.is_some() {
+                    "--proxy-server=http://127.0.0.1:7890"
+                } else {
+                    "--no-proxy-server"
+                })));
+                let env: std::collections::HashMap<_, _> = command.get_envs().collect();
+                for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+                    let value = env
+                        .iter()
+                        .find_map(|(name, value)| name.eq_ignore_ascii_case(key).then_some(*value));
+                    assert_eq!(value, Some(address.map(OsStr::new)));
+                }
+                assert_eq!(
+                    env[OsStr::new("USERPROFILE")],
+                    super::super::paths::windows_user_home()
+                        .as_deref()
+                        .map(Path::as_os_str)
+                );
+            }
+        }
+    }
 
     #[test]
     fn claude_separates_desktop_and_code_data_for_alias_and_image() {
