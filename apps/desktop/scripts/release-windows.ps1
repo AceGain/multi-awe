@@ -1,16 +1,28 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Static')]
 param(
-    [Parameter(Mandatory = $true)][uri] $BaseUrl,
-    [Parameter(Mandatory = $true)][string] $UpdaterPublicKey,
-    [string] $WindowsSignCommand = $env:MULTIAWE_WINDOWS_SIGN_COMMAND,
-    [string] $NotesFile
+    [Parameter(Mandatory = $true, ParameterSetName = 'Static', Position = 0)][uri] $BaseUrl,
+    [Parameter(Mandatory = $true, Position = 1)][string] $UpdaterPublicKey,
+    [Parameter(Position = 2)][string] $WindowsSignCommand = $env:MULTIAWE_WINDOWS_SIGN_COMMAND,
+    [Parameter(Position = 3)][string] $NotesFile,
+    [Parameter(Mandatory = $true, ParameterSetName = 'GitHub')]
+    [ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9-]*/(?!\.{1,2}\z)[A-Za-z0-9_.-]+\z')]
+    [string] $GitHubRepository,
+    [Parameter(ParameterSetName = 'GitHub')][string] $Tag
 )
 
 $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 
-if (!$BaseUrl.IsAbsoluteUri -or $BaseUrl.Scheme -ne 'https' -or $BaseUrl.UserInfo -or $BaseUrl.Query -or $BaseUrl.Fragment) {
-    throw 'BaseUrl must be an HTTPS directory without credentials, a query, or a fragment.'
+$useGitHub = $PSCmdlet.ParameterSetName -eq 'GitHub'
+if ($useGitHub) {
+    $downloads = [uri] "https://github.com/$GitHubRepository/releases/"
+    $endpoint = [uri]::new($downloads, 'latest/download/latest.json')
+} else {
+    if (!$BaseUrl.IsAbsoluteUri -or $BaseUrl.Scheme -ne 'https' -or $BaseUrl.UserInfo -or $BaseUrl.Query -or $BaseUrl.Fragment) {
+        throw 'BaseUrl must be an HTTPS directory without credentials, a query, or a fragment.'
+    }
+    $downloads = [uri] ($BaseUrl.AbsoluteUri.TrimEnd('/') + '/windows/x64/')
+    $endpoint = [uri]::new($downloads, 'latest.json')
 }
 if ([string]::IsNullOrWhiteSpace($WindowsSignCommand)) {
     throw 'Set MULTIAWE_WINDOWS_SIGN_COMMAND or pass -WindowsSignCommand to sign the Windows files.'
@@ -21,7 +33,6 @@ if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
     throw 'Provide the Tauri update signing key through TAURI_SIGNING_PRIVATE_KEY.'
 }
 
-$website = [uri] ($BaseUrl.AbsoluteUri.TrimEnd('/') + '/windows/x64/')
 $publicKey = (Get-Content -LiteralPath $UpdaterPublicKey -Raw).Trim()
 if (!$publicKey) { throw 'The Tauri public key file is empty.' }
 $notes = if ($NotesFile) { Get-Content -LiteralPath $NotesFile -Encoding UTF8 -Raw } else { '' }
@@ -31,6 +42,10 @@ $overlay = Join-Path ([IO.Path]::GetTempPath()) ("multiawe-release-" + [guid]::N
 try {
     $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Expected a stable release version, found $version." }
+    $expectedTag = "v$version"
+    if ($PSBoundParameters.ContainsKey('Tag') -and $Tag -cne $expectedTag) {
+        throw "The GitHub release tag must be $expectedTag, found $Tag."
+    }
     foreach ($file in @('apps/client/package.json', 'apps/agent/package.json', 'apps/desktop/package.json',
             'packages/shared/package.json', 'apps/desktop/src-tauri/tauri.conf.json')) {
         if ((Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).version -ne $version) {
@@ -52,7 +67,7 @@ try {
         }
         plugins = @{
             updater = @{
-                endpoints = @([uri]::new($website, 'latest.json').AbsoluteUri)
+                endpoints = @($endpoint.AbsoluteUri)
                 pubkey = $publicKey
                 requireSignedVersion = $true
                 windows = @{ installMode = 'passive' }
@@ -78,13 +93,14 @@ try {
     $assets = Join-Path $output $version
     $null = [IO.Directory]::CreateDirectory($assets)
     Copy-Item -LiteralPath $installer, "$installer.sig" -Destination $assets
+    $assetPath = if ($useGitHub) { "download/$expectedTag/$name" } else { "$version/$name" }
     $manifest = @{
         version = $version
         pub_date = [DateTime]::UtcNow.ToString('o')
         notes = $notes
         platforms = @{
             'windows-x86_64' = @{
-                url = [uri]::new($website, "$version/$name").AbsoluteUri
+                url = [uri]::new($downloads, $assetPath).AbsoluteUri
                 signature = $signature
             }
         }
