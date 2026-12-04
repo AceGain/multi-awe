@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router'
 import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { desktop } from '@/services/native'
 import { useAssistantStore } from '@/stores/assistant'
-import { useSettingsDialogStore } from '@/stores/settings-dialog'
 import SettingsRow from '../SettingsRow'
 import AssistantModelForm from './AssistantModelForm'
 import AssistantWorkspaceSettings from './AssistantWorkspaceSettings'
@@ -46,21 +46,25 @@ function WebSearchSettings() {
 
 export default function AssistantSettings() {
   const t = useTranslate()
-  const assistant = useAssistantStore()
-  const settings = useSettingsDialogStore()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [providerInput, setProviderInput] = useState<HTMLInputElement | null>(null)
+  const focusProvider = new URLSearchParams(location.search).get('focus') === 'provider'
 
-  function focusProvider(input: HTMLInputElement | null) {
-    if (input && settings.providerEditorRequested) {
-      input.focus()
-      settings.providerEditorRequested = false
-    }
-  }
+  useEffect(() => {
+    if (!focusProvider || (desktop && !providerInput)) return
+    providerInput?.focus()
+    const { pathname, search, hash, state } = location
+    const query = new URLSearchParams(search)
+    query.delete('focus')
+    void navigate({ pathname, search: query.toString(), hash }, { replace: true, state })
+  }, [focusProvider, location, navigate, providerInput])
 
   if (!desktop) return <p>{t('assistantSettings.desktopRequired')}</p>
   return (
     <div className="grid min-w-0 gap-4">
       <AssistantWorkspaceSettings />
-      <AssistantModelForm providerInputRef={settings.providerEditorRequested && !assistant.busy ? focusProvider : undefined} />
+      <AssistantModelForm providerInputRef={focusProvider ? setProviderInput : undefined} />
       <WebSearchSettings />
     </div>
   )

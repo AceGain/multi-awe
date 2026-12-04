@@ -3,10 +3,10 @@ import { Button } from '@astryxdesign/core/Button'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { useToast } from '@astryxdesign/core/Toast'
 import { CircleCheck, CircleAlert, Info, TriangleAlert } from 'lucide-react'
+import { useOpenSettings } from '@/lib/settings-navigation'
 import { desktop } from '@/services/native'
 import { listenForNotices, notify } from '@/services/notifications'
 import { useManagerStore } from '@/stores/manager'
-import { getSettingsDialogStore } from '@/stores/settings-dialog'
 import { useUpdateStore } from '@/stores/updates'
 import { useTranslate } from '@/i18n'
 
@@ -15,10 +15,13 @@ const icons = { success: CircleCheck, warning: TriangleAlert, error: CircleAlert
 export default function AppNotifications({ inlineRecovery }: { inlineRecovery: boolean }) {
   const t = useTranslate()
   const manager = useManagerStore()
+  const openSettings = useOpenSettings()
+  const latestOpenSettings = useRef(openSettings)
   const { status: update } = useUpdateStore()
   const notifiedVersion = useRef<string | null>(null)
   const toast = useToast()
   const active = useRef(new Map<string, () => void>())
+  useLayoutEffect(() => { latestOpenSettings.current = openSettings }, [openSettings])
   useLayoutEffect(() => listenForNotices(event => {
     if (event.kind === 'dismiss') {
       active.current.get(event.id)?.()
@@ -45,7 +48,7 @@ export default function AppNotifications({ inlineRecovery }: { inlineRecovery: b
     notify.info(t('updates.phase.available', { version: update.version }), {
       id: 'desktop-update',
       duration: 10000,
-      action: { label: t('updates.title'), onClick: () => getSettingsDialogStore().show('general') },
+      action: { label: t('updates.title'), onClick: () => latestOpenSettings.current('general') },
     })
   }, [t, update])
 

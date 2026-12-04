@@ -195,7 +195,7 @@ export default function AssistantModelForm({ providerInputRef }: Props) {
   return <form className="grid min-w-0 gap-4" onSubmit={submit}>
     <SettingsRow title={t('settings.provider')}>
       {assistant.busy && <p role="status" className="text-sm">{t('assistantSettings.finishChatFirst')}</p>}
-      <TextInput ref={providerInputRef} width="100%" label={t('model.providerName')} value={draft.provider} placeholder={t('model.providerPlaceholder')} {...{ maxLength: 128 }}
+      <TextInput ref={disabled ? undefined : providerInputRef} width="100%" label={t('model.providerName')} value={draft.provider} placeholder={t('model.providerPlaceholder')} {...{ maxLength: 128 }}
         isDisabled={disabled} onChange={changeProvider}
         status={submitted && providerError ? { type: 'error', message: providerError } : undefined} />
       <TextInput width="100%" label={t('model.apiEndpoint')} type="url" value={draft.baseUrl} {...{ maxLength: 2048 }}

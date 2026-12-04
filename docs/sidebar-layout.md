@@ -2,7 +2,7 @@
 
 实例页使用响应式卡片显示运行状态、CPU、内存和代理。拖动卡片的排序把手，或聚焦把手后按方向键，可调整卡片顺序。排序保存到本机实例配置，同步到侧栏可折叠的应用分组和命令搜索。
 
-React 工作区通过 React Router 切换页面，设置与操作弹窗使用 Astryx Dialog 或 AlertDialog，操作结果与监控异常使用 Astryx Toast。
+React 工作区通过 React Router 切换实例列表、实例详情、助手和设置页面。操作弹窗使用 Astryx Dialog 或 AlertDialog，操作结果与监控异常使用 Astryx Toast。
 
 ## 2026-11-14 布局记录
 

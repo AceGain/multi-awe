@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { appLabels, ProfileAppSchema } from '@multi-awe/shared'
 import { useManagerStore } from '@/stores/manager'
-import { useSettingsDialogStore } from '@/stores/settings-dialog'
+import { useOpenSettings } from '@/lib/settings-navigation'
 import { usePreferencesStore } from '@/stores/preferences'
 import { desktop } from '@/services/native'
 import { notify } from '@/services/notifications'
@@ -15,7 +15,7 @@ export default function InstancesView() {
   const t = useTranslate()
   const { locale } = usePreferencesStore()
   const manager = useManagerStore()
-  const settings = useSettingsDialogStore()
+  const openSettings = useOpenSettings()
   const navigate = useNavigate()
   const [editor, setEditor] = useState<EditorOptions>()
   const noneInstalled = !Object.values(manager.installations).some(Boolean)
@@ -26,9 +26,9 @@ export default function InstancesView() {
     if (!missing) return
     notify.warning(t('instances.appNotFound', { app: missing }), { id: 'installation-missing',
       description: t('instances.findAppHelp'), duration: 8000,
-      action: { label: t('instances.openSettings'), onClick: () => settings.show('general') } })
+      action: { label: t('instances.openSettings'), onClick: () => openSettings('general') } })
     return () => notify.dismiss('installation-missing')
-  }, [missing, settings, t])
+  }, [missing, openSettings, t])
 
   const roots = new Set(manager.profiles.map(profile => profile.root.toLowerCase()))
   const rows = manager.profiles.map(profile => ({ profile, href: '#/instances/' + encodeURIComponent(profile.id),

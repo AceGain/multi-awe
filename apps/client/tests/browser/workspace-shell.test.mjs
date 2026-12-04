@@ -17,10 +17,12 @@ test('桌面标题栏随系统状态切换还原按钮，工作区保持在可�
   assert.ok(footer.y + footer.height <= 520)
 
   await page.keyboard.press('Control+,')
-  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  await page.waitForURL('**/#/settings')
+  const settings = page.locator('#main-content').getByRole('region', { name: '设置', exact: true })
   await settings.waitFor()
-  const dialog = await settings.boundingBox()
-  assert.ok(dialog.y >= titleBar.y + titleBar.height)
+  const content = await settings.boundingBox()
+  assert.ok(content.y >= titleBar.y + titleBar.height)
+  assert.equal(await page.getByRole('dialog', { name: '设置', exact: true }).count(), 0)
 })
 
 test('桌面标题栏的透明效果遵循窗口焦点和系统偏好', async t => {
@@ -62,7 +64,7 @@ test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async
   await nav.getByRole('link', { name: '测试 A' }).waitFor()
   for (const [role, name, combo] of [
     ['button', '新增实例', 'Ctrl+N'], ['button', '搜索', 'Ctrl+K'],
-    ['link', '助手', 'Ctrl+A'], ['link', '实例', 'Ctrl+I'], ['button', '设置', 'Ctrl+,'],
+    ['link', '助手', 'Ctrl+A'], ['link', '实例', 'Ctrl+I'], ['link', '设置', 'Ctrl+,'],
   ]) {
     const item = nav.getByRole(role, { name, exact: true })
     const hint = item.getByText(combo, { exact: true })
@@ -134,27 +136,33 @@ for (const theme of ['light', 'dark']) {
 test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复默认', async t => {
   const page = await openWorkspace(t)
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
-  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  const settings = page.getByRole('region', { name: '设置', exact: true })
+  const categories = settings.getByRole('navigation', { name: '设置分类' })
+  const shortcuts = settings.getByRole('region', { name: '快捷键', exact: true })
   await page.getByRole('region', { name: '实例列表' }).waitFor()
   await page.keyboard.press('Control+a')
   await page.waitForURL('**/#/assistant')
   await page.keyboard.press('Control+i')
   await page.waitForURL('**/#/instances')
   await page.keyboard.press('Control+,')
-  await settings.getByRole('button', { name: '快捷键', exact: true }).click()
-  const search = settings.getByRole('textbox', { name: '搜索', exact: true })
+  await categories.getByRole('button', { name: '快捷键', exact: true }).click()
+  await page.waitForURL('**/#/settings/shortcuts')
+  const search = shortcuts.getByRole('textbox', { name: '搜索', exact: true })
   await search.press('Control+b')
-  await settings.getByRole('alert').waitFor()
+  await shortcuts.getByRole('alert').waitFor()
   assert.equal(await search.inputValue(), 'Ctrl+K')
   await search.press('Control+n')
   assert.equal(await search.inputValue(), 'Ctrl+K')
   const bindings = [['新增实例', 'n'], ['搜索', 'k'], ['助手', 'j'], ['实例', 'l'], ['设置', 's']]
   for (const [name, key] of bindings) {
-    const input = settings.getByRole('textbox', { name, exact: true })
+    const input = shortcuts.getByRole('textbox', { name, exact: true })
     await input.press('Alt+Shift+' + key)
     assert.equal(await input.inputValue(), 'Alt+Shift+' + key.toUpperCase())
   }
   await page.reload()
+  await search.waitFor()
+  assert.equal(await search.inputValue(), 'Alt+Shift+K')
+  await nav.getByRole('link', { name: '实例', exact: true }).click()
   await page.getByRole('region', { name: '实例列表' }).waitFor()
   await page.keyboard.press('Control+k')
   assert.equal(await page.getByRole('dialog').count(), 0)
@@ -171,10 +179,11 @@ test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复�
   await nav.getByRole('button', { name: '搜索', exact: true }).hover()
   await nav.getByText('Alt+Shift+K', { exact: true }).waitFor()
   await page.keyboard.press('Alt+Shift+s')
-  await settings.getByRole('button', { name: '快捷键', exact: true }).click()
-  await settings.getByRole('button', { name: '恢复默认快捷键' }).click()
+  await page.waitForURL('**/#/settings')
+  await categories.getByRole('button', { name: '快捷键', exact: true }).click()
+  await shortcuts.getByRole('button', { name: '恢复默认快捷键' }).click()
   assert.equal(await search.inputValue(), 'Ctrl+K')
-  await settings.getByRole('button', { name: '关闭设置' }).click()
+  await nav.getByRole('link', { name: '实例', exact: true }).click()
   await page.keyboard.press('Control+k')
   await page.getByRole('dialog', { name: '搜索', exact: true }).waitFor()
 })
@@ -188,7 +197,7 @@ test('旧版快捷键配置保留自定义组合并补上设置入口', async t 
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   for (const [role, name, keys] of [
     ['button', '新增实例', 'Control+I'], ['button', '搜索', 'Alt+K'], ['link', '助手', 'Control+A'],
-    ['link', '实例', 'Control+2'], ['button', '设置', 'Control+,'],
+    ['link', '实例', 'Control+2'], ['link', '设置', 'Control+,'],
   ]) assert.equal(await nav.getByRole(role, { name, exact: true }).getAttribute('aria-keyshortcuts'), keys)
 })
 
@@ -234,8 +243,12 @@ test('neutral follows the existing theme setting through navigation and reload',
   const list = page.getByRole('region', { name: '实例列表' })
   await list.waitFor()
   assert.equal(await list.getByRole('button', { name: '新建实例' }).isDisabled(), true)
-  await page.getByRole('button', { name: '设置', exact: true }).click()
-  const settings = page.getByRole('dialog')
+  const settingsLink = page.getByRole('link', { name: '设置', exact: true })
+  await settingsLink.click()
+  await page.waitForURL('**/#/settings')
+  await page.getByRole('heading', { name: '设置', level: 1, exact: true }).waitFor()
+  assert.equal(await settingsLink.getAttribute('aria-current'), 'page')
+  const settings = page.locator('#main-content').getByRole('region', { name: '设置', exact: true })
   await settings.getByText('深色', { exact: true }).click()
   const themes = settings.getByRole('radiogroup', { name: '界面主题' })
   const dark = themes.getByRole('radio', { name: '深色' })
@@ -248,7 +261,9 @@ test('neutral follows the existing theme setting through navigation and reload',
   await dark.press('Tab')
   assert.equal(await themes.evaluate(group => group.contains(document.activeElement)), false)
   await page.waitForSelector('html.dark[data-astryx-theme="neutral"][data-theme="dark"]')
-  await settings.getByRole('button', { name: '关闭设置' }).click()
+  await page.goBack()
+  await page.waitForURL('**/#/instances')
+  await list.waitFor()
   await page.getByRole('link', { name: '助手', exact: true }).click()
   await page.getByRole('region', { name: 'MultiAWE 助手对话' }).waitFor()
   assert.equal(await page.locator('#page-actions').getByRole('button', { name: '新增' }).count(), 0)

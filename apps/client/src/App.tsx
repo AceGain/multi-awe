@@ -8,7 +8,7 @@ import { PanelLeft } from 'lucide-react'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
 import { navigationActions, shortcutFromEvent } from '@/lib/navigation-shortcuts'
-import { getSettingsDialogStore, useSettingsDialogStore } from '@/stores/settings-dialog'
+import { useOpenSettings } from '@/lib/settings-navigation'
 import { desktop } from '@/services/native'
 import { useDesktopSession } from '@/services/useDesktopSession'
 import AppSidebar, { SearchCommands } from '@/app/shell-side-nav/page'
@@ -21,25 +21,17 @@ import { useTranslate } from '@/i18n'
 const InstancesView = lazy(() => import('./views/InstancesView'))
 const InstanceDetailView = lazy(() => import('./views/InstanceDetailView'))
 const AssistantView = lazy(() => import('./views/AssistantView'))
-const SettingsDialog = lazy(() => import('./app/settings-dialog/page'))
+const SettingsPage = lazy(() => import('./app/settings/page'))
 
-function SettingsRoute({ assistant = false }: { assistant?: boolean }) {
-  const navigate = useNavigate()
-  useEffect(() => {
-    getSettingsDialogStore().show(assistant ? 'agent' : 'general')
-    void navigate('/instances', { replace: true })
-  }, [assistant, navigate])
-  return null
-}
-
-function WorkspaceContent({ collapsed, setCollapsed, version, assistant }: {
-  collapsed: boolean; setCollapsed: (value: boolean) => void; version: string; assistant: boolean
+function WorkspaceContent({ collapsed, setCollapsed, version, assistant, settings }: {
+  collapsed: boolean; setCollapsed: (value: boolean) => void; version: string; assistant: boolean; settings: boolean
 }) {
   const t = useTranslate()
   const manager = useManagerStore()
   const match = useMatch('/instances/:id')
   const profile = match && manager.profiles.find(p => p.id === match.params.id)
-  const title = assistant ? t('assistant.title') : match ? profile?.name ?? t('instances.detail') : t('instances.title')
+  const title = assistant ? t('assistant.title') : settings ? t('settings.title')
+    : match ? profile?.name ?? t('instances.detail') : t('instances.title')
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const { isMobile, toggleMobileNav } = useAppShellMobile()
   const toggle = useCallback(() => {
@@ -74,8 +66,7 @@ function WorkspaceContent({ collapsed, setCollapsed, version, assistant }: {
           <Route path="/instances" element={showInstances ? <InstancesView /> : unavailable} />
           <Route path="/instances/:id" element={showInstances ? <InstanceDetailView /> : unavailable} />
           <Route path="/assistant" element={<AssistantView />} />
-          <Route path="/settings" element={<SettingsRoute />} />
-          <Route path="/settings/assistant" element={<SettingsRoute assistant />} />
+          <Route path="/settings/*" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/instances" replace />} />
         </Routes></Suspense>}
       </div>
@@ -94,9 +85,10 @@ function WorkspaceContent({ collapsed, setCollapsed, version, assistant }: {
 
 export default function App() {
   const manager = useManagerStore()
-  const settings = useSettingsDialogStore()
   const { shortcuts } = usePreferencesStore()
   const assistant = !!useMatch('/assistant')
+  const settings = !!useMatch('/settings/*')
+  const openSettings = useOpenSettings()
   const navigate = useNavigate()
   const version = useDesktopSession()
   const [collapsed, setCollapsedState] = useState(() => document.cookie.split('; ').includes('sidebar_state=false'))
@@ -114,7 +106,7 @@ export default function App() {
   const search = useCallback(() => { setDrawer(false); setCommand(open => !open) }, [])
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.repeat || settings.open || editor) return
+      if (event.defaultPrevented || event.repeat || editor) return
       const combo = shortcutFromEvent(event)
       if ((combo === 'Control+A' || combo === 'Meta+A') && event.target instanceof HTMLElement &&
         (event.target.matches('input, textarea, select') || event.target.isContentEditable)) return
@@ -126,12 +118,12 @@ export default function App() {
       setDrawer(false)
       if (action === 'create') setEditor({})
       else if (action === 'search') search()
-      else if (action === 'settings') settings.show()
+      else if (action === 'settings') openSettings()
       else void navigate('/' + action)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [shortcuts, settings, editor, drawer, command, manager, navigate, search])
+  }, [shortcuts, openSettings, editor, drawer, command, manager, navigate, search])
   const trayProfiles = manager.config && JSON.stringify({
     locale: manager.config.settings.locale,
     profiles: manager.config.profiles.map(p => [p.id, p.name]),
@@ -145,14 +137,13 @@ export default function App() {
       if (event.target instanceof Element && event.target.closest('a[href="#astryx-app-shell-main"]')) event.preventDefault()
     }} mobileNav={{ isOpen: drawer, onOpenChange: setDrawer, hasToggle: false, breakpoint: 'md' }}
       sideNav={<AppSidebar collapsed={!drawer && collapsed} setCollapsed={setCollapsed} closeDrawer={() => setDrawer(false)}
-        commandOpen={command} createOpen={!!editor && !editor.id} settingsOpen={settings.open}
+        commandOpen={command} createOpen={!!editor && !editor.id}
         search={search} edit={id => { setDrawer(false); setEditor({ id }) }} />}>
-      <WorkspaceContent collapsed={collapsed} setCollapsed={setCollapsed} version={version} assistant={assistant} />
+      <WorkspaceContent collapsed={collapsed} setCollapsed={setCollapsed} version={version} assistant={assistant} settings={settings} />
     </AppShell>
     {command && <SearchCommands close={() => setCommand(false)} />}
     {editor && (!editor.id || editingProfile) && <ProfileEditor key={editor.id ?? 'new'} profile={editingProfile}
       close={() => setEditor(undefined)} imported={id => void navigate('/instances/' + encodeURIComponent(id))} />}
-    {settings.open && <Suspense fallback={null}><SettingsDialog /></Suspense>}
-    <AppNotifications inlineRecovery={assistant || settings.open} />
+    <AppNotifications inlineRecovery={assistant || settings} />
   </>
 }

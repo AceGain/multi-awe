@@ -12,13 +12,13 @@ import AssistantApprovalPrompt from '@/components/assistant/AssistantApprovalPro
 import AssistantAttachmentChip from '@/components/assistant/AssistantAttachmentChip'
 import AssistantComposer from '@/components/assistant/AssistantComposer'
 import AssistantResponse from '@/components/assistant/AssistantResponse'
+import { useOpenSettings } from '@/lib/settings-navigation'
 import type { Message } from '@/services/assistant-conversation'
 import type { AssistantPlan } from '@/services/assistant-actions'
 import { desktop } from '@/services/native'
 import { useAssistantStore } from '@/stores/assistant'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
-import { useSettingsDialogStore } from '@/stores/settings-dialog'
 import './AssistantView.css'
 import { useTranslate } from '@/i18n'
 
@@ -87,7 +87,7 @@ function ConfirmDialog({ title, description, cancelLabel, actionLabel, onAction,
 function ConversationStatus({ canRecover }: { canRecover: boolean }) {
   const t = useTranslate()
   const assistant = useAssistantStore()
-  const settings = useSettingsDialogStore()
+  const openSettings = useOpenSettings()
   if (!desktop) return <EmptyState icon={<Sparkles />} title={t('assistant.openInDesktop')} description={t('assistant.desktopHelp')} />
   if (assistant.sessionLoadError) return <ErrorBanner title={t('assistant.localConversationFailed')} message={assistant.sessionLoadError}>
     <Button size="sm" onClick={() => assistant.connect(true)} type="button" variant="outline">{t('settings.reload')}</Button>
@@ -95,11 +95,11 @@ function ConversationStatus({ canRecover }: { canRecover: boolean }) {
   if (assistant.providerRestoreError || (assistant.connectionError && !assistant.pending))
     return <ErrorBanner title={assistant.providerRestoreError ? t('assistantSettings.restoreProviderFailed') : t('assistantSettings.connectionFailed')} message={assistant.providerRestoreError || assistant.connectionError}>
       <Button size="sm" onClick={() => assistant.connect(true)} type="button" variant="outline">{assistant.providerRestoreError ? t('settings.reload') : t('assistantSettings.reconnect')}</Button>
-      {assistant.providerRestoreError && <Button size="sm" aria-haspopup="dialog" onClick={() => settings.showProvider()} type="button" variant="outline">{t('assistant.editProvider')}</Button>}
+      {assistant.providerRestoreError && <Button size="sm" onClick={() => openSettings('agent', true)} type="button" variant="outline">{t('assistant.editProvider')}</Button>}
     </ErrorBanner>
   if (!assistant.connecting && !assistant.savedProfile && assistant.model?.configured === false)
     return <EmptyState icon={<Settings2 />} title={t('assistant.noProvider')} description={t('assistant.startHelp')}
-      actions={<Button size="sm" aria-haspopup="dialog" onClick={() => settings.showProvider()} type="button">{t('assistant.configureProvider')}</Button>} />
+      actions={<Button size="sm" onClick={() => openSettings('agent', true)} type="button">{t('assistant.configureProvider')}</Button>} />
   if (assistant.sessionReady && !assistant.messages.length && !assistant.localIds.length && !canRecover)
     return <EmptyState icon={<Sparkles />} title={t('assistant.emptyTitle')} description={t('assistant.emptyHelp')} />
   return null
@@ -149,7 +149,7 @@ export default function AssistantView() {
   }), [locale])
   const assistant = useAssistantStore()
   const manager = useManagerStore()
-  const settings = useSettingsDialogStore()
+  const openSettings = useOpenSettings()
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLDivElement>(null)
@@ -189,8 +189,8 @@ export default function AssistantView() {
 
   return <section aria-label={t('assistant.conversation')} className="assistant-theme flex min-h-0 min-w-0 flex-1 flex-col">
     {toolbar && createPortal(<>
-      <Button aria-label={t('settings.providers')} aria-haspopup="dialog" size="sm" variant="ghost"
-        className="assistant-theme workspace-action" onClick={() => settings.showProvider()} type="button"
+      <Button aria-label={t('settings.providers')} size="sm" variant="ghost"
+        className="assistant-theme workspace-action" onClick={() => openSettings('agent', true)} type="button"
         title={t('settings.providers')}><Settings2 size={16} /><span className="action-label">{t('settings.providers')}</span></Button>
       <Button aria-label={t('assistant.newChat')} size="sm" variant="ghost" className="assistant-theme workspace-action"
         onClick={() => setNewChatOpen(true)} type="button" title={t('assistant.newChat')}
@@ -237,7 +237,7 @@ export default function AssistantView() {
     </div>
     {newChatOpen && <ConfirmDialog onOpenChange={setNewChatOpen} title={t('assistant.newChatConfirm')} description={t('assistant.newChatDescription')}
       cancelLabel={t('common.cancel')} actionLabel={t('assistant.startNewChat')} onAction={() => { setNewChatOpen(false); void assistant.reset() }} />}
-    {!settings.open && assistant.modelChange && <ConfirmDialog title={t('assistant.modelChanged')} onOpenChange={open => { if (!open) assistant.modelChange = undefined }}
+    {assistant.modelChange && <ConfirmDialog title={t('assistant.modelChanged')} onOpenChange={open => { if (!open) assistant.modelChange = undefined }}
       description={t('assistant.modelChangedDescription', { from: assistant.modelChange.previousModel, to: assistant.modelChange.model })}
       cancelLabel={t('assistant.continueChat')} actionLabel={t('assistant.startNewChatAfterSwitch')} onAction={() => assistant.reset(true)} />}
   </section>

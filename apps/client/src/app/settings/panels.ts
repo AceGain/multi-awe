@@ -1,5 +1,5 @@
 import { ClockIcon, Cog6ToothIcon, CommandLineIcon, PaintBrushIcon, SparklesIcon } from '@heroicons/react/24/outline'
-import type { SettingsSection } from '@/stores/settings-dialog'
+import type { SettingsSection } from '@/lib/settings-navigation'
 import type { MessageKey } from '@/i18n'
 
 export const panels = {
