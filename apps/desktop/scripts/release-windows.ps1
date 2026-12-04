@@ -51,7 +51,7 @@ if (!$publicKey) { throw 'The Tauri public key file is empty.' }
 if ($endpoint.AbsoluteUri -ceq $updater.endpoints[0] -and $publicKey -cne $updater.pubkey) {
     throw 'The release key must match the public key installed in existing clients.'
 }
-$notes = if ($NotesFile) { Get-Content -LiteralPath $NotesFile -Encoding UTF8 -Raw } else { '' }
+if ($NotesFile) { $NotesFile = (Resolve-Path -LiteralPath $NotesFile).Path }
 
 # Only the signer needs the private key. Keep it out of the frontend, Cargo and test processes.
 $privateKey = $env:TAURI_SIGNING_PRIVATE_KEY
@@ -118,39 +118,18 @@ try {
         $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $null
         $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $null
     }
-    $signature = (Get-Content -LiteralPath "$installer.sig" -Raw).Trim()
-    if (!$signature) { throw 'The build did not produce a Tauri signature.' }
-
     $output = Join-Path $repository "dist/publish/$version/windows/x64"
     $assets = Join-Path $output $version
     $null = [IO.Directory]::CreateDirectory($assets)
     Copy-Item -LiteralPath $installer, "$installer.sig" -Destination $assets
     $assetPath = if ($useGitHub) { "download/$expectedTag/$name" } else { "$version/$name" }
-    $manifest = @{
-        version = $version
-        pub_date = [DateTime]::UtcNow.ToString('o')
-        notes = $notes
-        platforms = @{
-            'windows-x86_64' = @{
-                url = [uri]::new($downloads, $assetPath).AbsoluteUri
-                signature = $signature
-            }
-        }
-    }
-    $manifestPath = Join-Path $output 'latest.json'
-    [IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 6))
-    $env:MULTIAWE_RELEASE_DIR = $output
-    $env:MULTIAWE_RELEASE_CONFIG = $overlay
-    & cargo test --locked --release --target x86_64-pc-windows-msvc -p multi-awe --test updater verify_release -- --ignored --exact
-    if ($LASTEXITCODE -ne 0) { throw 'The desktop updater rejected the release.' }
+    & (Join-Path $PSScriptRoot 'write-update-manifest.ps1') -Version $version -OutputDirectory $output `
+        -DownloadUrl ([uri]::new($downloads, $assetPath)) -NotesFile $NotesFile -Config $overlay
     Write-Output "Versioned assets: $assets"
-    Write-Output "Update manifest: $manifestPath"
 } finally {
     $env:TAURI_SIGNING_PRIVATE_KEY = $privateKey
     $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $password
     $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $keyPath
-    $env:MULTIAWE_RELEASE_DIR = $null
-    $env:MULTIAWE_RELEASE_CONFIG = $null
     if (Test-Path -LiteralPath $overlay) { Remove-Item -LiteralPath $overlay }
     Pop-Location
 }
