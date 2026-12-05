@@ -402,14 +402,12 @@ impl Engine {
         // Do not start a second credential owner or export a cache while the
         // official client is refreshing it. Other instances remain available.
         match request {
-            Request::Start { id }
-            | Request::Restart { id }
-            | Request::ExportInstance { id, .. }
+            Request::Start { id } | Request::Restart { id }
                 if profiles::get(&config, id)?.app == CHATGPT =>
             {
                 session_maintenance::require_available(&self.storage, id)?;
             }
-            Request::RemoveProfile { id } => {
+            Request::RemoveProfile { id } | Request::ExportInstance { id, .. } => {
                 profiles::get(&config, id)?;
                 session_maintenance::require_available(&self.storage, id)?;
             }
@@ -450,13 +448,12 @@ impl Engine {
                 scope,
             } => {
                 let profile = profiles::get(&config, id)?;
-                error::require(profile.app == CHATGPT, "此入口仅适用于 ChatGPT 实例。")?;
-                if *scope == migration::ExportScope::Instance {
+                if *scope == migration::ExportScope::Instance || profile.app != CHATGPT {
                     profiles::require_stopped_for_migration(
                         self,
                         &config,
                         id,
-                        Error::new("请先停止实例，再导出登录状态和实例资料。"),
+                        Error::new("请先停止实例，再导出实例资料。"),
                     )?;
                 }
                 migration::export(profile, Path::new(path), password, *scope)

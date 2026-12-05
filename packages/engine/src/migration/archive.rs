@@ -1,4 +1,4 @@
-//! Data records inside the encrypted instance bundle. Paths are relative to the two app roots.
+//! Data records inside encrypted instance bundles.
 use super::{ExportDirectory, ImportedRoot, MAX_SIZE, StoredLogin, windows};
 use crate::{
     error::{Error, Result, require},
@@ -15,7 +15,6 @@ use zeroize::Zeroizing;
 
 const MAX_PATH_BYTES: usize = 128 * 1024;
 const DIR: u64 = u64::MAX;
-const ROOTS: &[&str] = &["codex-home", "desktop-data"];
 pub(super) const CONFIG_PATH: &str = "codex-home/config.toml";
 pub(super) const LOGIN_PATH: &str = "codex-home/secrets/codex_auth.age";
 pub(super) const FILE_AUTH_PATH: &str = "codex-home/auth.json";
@@ -24,6 +23,39 @@ pub(super) const FILE_AUTH_PATH: &str = "codex-home/auth.json";
 pub(super) struct Metadata {
     pub note: String,
     pub color: String,
+}
+
+impl Metadata {
+    pub(super) fn from_profile(profile: &Profile) -> Self {
+        Self {
+            note: profile.note.clone(),
+            color: profile.color.clone(),
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct DataHeader {
+    pub app: String,
+    pub metadata: Metadata,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<super::ExportScope>,
+}
+
+pub(super) fn write_data_header(mut output: impl Write, profile: &Profile) -> Result<()> {
+    let bytes = serde_json::to_vec(&DataHeader {
+        app: profile.app.clone(),
+        metadata: Metadata::from_profile(profile),
+        scope: None,
+    })?;
+    output.write_all(&(bytes.len() as u32).to_le_bytes())?;
+    output.write_all(&bytes)?;
+    Ok(())
+}
+
+pub(super) fn read_data_header(mut input: impl Read) -> Result<DataHeader> {
+    serde_json::from_slice(&read_field(&mut input, 4096)?)
+        .map_err(|_| Error::new("实例包配置无效。"))
 }
 
 pub(super) struct Header {
@@ -76,12 +108,12 @@ pub(super) fn read_header(mut input: impl Read) -> Result<Header> {
     })
 }
 
-fn parse_path(path: &str) -> Result<PathBuf> {
+fn parse_path(path: &str, roots: &[&str]) -> Result<PathBuf> {
     let mut parts = path.split('/');
     let mut relative = PathBuf::from(
         parts
             .next()
-            .filter(|part| ROOTS.contains(part))
+            .filter(|part| roots.contains(part))
             .ok_or_else(|| Error::new("实例包资料路径无效。"))?,
     );
     for part in parts {
@@ -99,14 +131,24 @@ fn is_special(path: &str) -> bool {
     path.eq_ignore_ascii_case(CONFIG_PATH) || path.eq_ignore_ascii_case(LOGIN_PATH)
 }
 
+pub(super) fn write_directory(mut output: impl Write, path: &str, roots: &[&str]) -> Result<()> {
+    parse_path(path, roots)?;
+    output.write_all(&(path.len() as u32).to_le_bytes())?;
+    output.write_all(&DIR.to_le_bytes())?;
+    output.write_all(path.as_bytes())?;
+    Ok(())
+}
+
 pub(super) fn write_entries(
     mut output: impl Write,
-    home: &ExportDirectory,
-    desktop: Option<&ExportDirectory>,
+    directories: &[(&str, &ExportDirectory)],
+    roots: &[&str],
 ) -> Result<()> {
-    for (root_name, root) in [("codex-home", Some(home)), ("desktop-data", desktop)] {
-        let Some(root) = root else { continue };
+    for &(root_name, root) in directories {
         windows::no_links(&root.path)?;
+        if root_name.contains('/') {
+            write_directory(&mut output, root_name, roots)?;
+        }
         let mut dirs = vec![(root_name.to_string(), fs::read_dir(&root.path)?)];
         while let Some((relative, children)) = dirs.last_mut() {
             let Some(child) = children.next() else {
@@ -127,7 +169,7 @@ pub(super) fn write_entries(
                 continue;
             }
             require(path.len() <= MAX_PATH_BYTES, "实例资料路径过长。")?;
-            let relative_path = parse_path(&path)?;
+            let relative_path = parse_path(&path, roots)?;
             output.write_all(&(path.len() as u32).to_le_bytes())?;
             let child_path = child.path();
             if metadata.is_dir() {
@@ -155,6 +197,7 @@ pub(super) fn write_entries(
 pub(super) fn restore_entries(
     mut input: impl Read,
     transaction: &mut ImportedRoot,
+    roots: &[&str],
     file_login: bool,
 ) -> Result<()> {
     loop {
@@ -171,7 +214,7 @@ pub(super) fn restore_entries(
         input.read_exact(&mut bytes)?;
         let path =
             std::str::from_utf8(&bytes).map_err(|_| Error::new("实例包资料路径编码无效。"))?;
-        let relative = parse_path(path)?;
+        let relative = parse_path(path, roots)?;
         require(
             !file_login || !path.eq_ignore_ascii_case(FILE_AUTH_PATH),
             "实例包包含重复的登录文件。",
@@ -195,6 +238,7 @@ mod tests {
 
     #[test]
     fn restricts_archive_paths_to_safe_windows_children() {
+        let roots = ["codex-home", "desktop-data"];
         for path in [
             "",
             "../desktop-data/test",
@@ -213,10 +257,13 @@ mod tests {
             "codex-home/Secrets/codex_auth.age",
             "desktop-data/\0",
         ] {
-            assert!(parse_path(path).is_err(), "unexpectedly accepted {path:?}");
+            assert!(
+                parse_path(path, &roots).is_err(),
+                "unexpectedly accepted {path:?}"
+            );
         }
         assert_eq!(
-            parse_path("codex-home/sessions/资料.jsonl").unwrap(),
+            parse_path("codex-home/sessions/资料.jsonl", &roots).unwrap(),
             Path::new("codex-home/sessions/资料.jsonl")
         );
     }

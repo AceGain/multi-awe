@@ -21,6 +21,12 @@ pub(crate) fn update_login(
     path: &Path,
     password: &Password,
 ) -> Result<()> {
+    {
+        let config = engine.storage.read()?;
+        if profiles::get(&config, id)?.app != CHATGPT {
+            return super::desktop_login::update_login(engine, id, path, password);
+        }
+    }
     let (incoming, _) = read_package(path, password, ImportScope::Login)?;
     let file_login = matches!(incoming, StoredLogin::File(..));
     let incoming_account = incoming.chatgpt_user_id().ok_or_else(|| {

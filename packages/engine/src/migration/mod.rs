@@ -1,5 +1,7 @@
 //! Password-protected instance migration, including legacy MAWEB01 login snapshots.
 mod archive;
+mod desktop_data;
+mod desktop_login;
 mod encrypted;
 mod identity;
 mod update;
@@ -12,6 +14,7 @@ use crate::{
     storage,
 };
 use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
+pub(crate) use desktop_login::prepare_antigravity_launch;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::{
@@ -55,6 +58,8 @@ pub enum ImportScope {
 pub struct ImportDestination {
     pub root: String,
     pub name: String,
+    #[ts(optional, type = "ProfileInput['app']")]
+    pub app: Option<String>,
     #[ts(optional)]
     pub note: Option<String>,
     #[ts(optional)]
@@ -477,10 +482,12 @@ pub fn export(
     password: &Password,
     scope: ExportScope,
 ) -> Result<serde_json::Value> {
-    require(
-        profile.app == crate::models::CHATGPT,
-        "此入口仅适用于 ChatGPT 实例。",
-    )?;
+    if profile.app != CHATGPT {
+        if scope == ExportScope::Login {
+            return desktop_login::export(profile, file, password);
+        }
+        return desktop_data::export(profile, file, password);
+    }
     let (home, desktop) = if profile.source == "default" {
         (paths::source_codex_home()?, paths::source_chatgpt_desktop())
     } else {
@@ -490,27 +497,19 @@ pub fn export(
     export_from(profile, file, password, scope, home, desktop)
 }
 
-fn export_from(
+fn validate_export_destination(
     profile: &Profile,
     file: &Path,
-    password: &Password,
-    scope: ExportScope,
-    home: PathBuf,
-    desktop: Option<PathBuf>,
-) -> Result<serde_json::Value> {
+    directories: &[(&str, &ExportDirectory)],
+    full: bool,
+) -> Result<()> {
     require(
         file.is_absolute() && !file.exists(),
         "请选择尚不存在的迁移包文件。",
     )?;
-    let home = ExportDirectory::new(home)?;
-    let desktop = desktop
-        .filter(|path| scope == ExportScope::Instance || path.is_dir())
-        .map(ExportDirectory::new)
-        .transpose()?;
-    if profile.source == "default" && scope == ExportScope::Instance {
-        paths::validate_source_archive_root(&home.canonical)?;
-        if let Some(desktop) = &desktop {
-            paths::validate_source_archive_root(&desktop.canonical)?;
+    if profile.source == "default" && full {
+        for (_, root) in directories {
+            paths::validate_source_archive_root(&root.canonical)?;
         }
     }
     windows::no_links(file)?;
@@ -526,23 +525,43 @@ fn export_from(
         .then(|| fs::canonicalize(&profile.root))
         .transpose()?;
     require(
-        [
-            Some(&home.canonical),
-            desktop.as_ref().map(|dir| &dir.canonical),
-            managed_root.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .all(|root| !paths::overlap(&destination, root)),
+        directories
+            .iter()
+            .map(|(_, root)| &root.canonical)
+            .chain(managed_root.as_ref())
+            .all(|root| !paths::overlap(&destination, root)),
         "迁移包须保存在实例资料目录之外。",
     )?;
-    if let Some(desktop) = &desktop {
+    for (index, (_, root)) in directories.iter().enumerate() {
         require(
-            !paths::overlap(&home.canonical, &desktop.canonical),
-            "Codex 和桌面资料目录不能重合或嵌套。",
+            directories[..index]
+                .iter()
+                .all(|(_, other)| !paths::overlap(&root.canonical, &other.canonical)),
+            "后端资料和桌面资料目录不能重合或嵌套。",
         )?;
     }
+    Ok(())
+}
 
+fn export_from(
+    profile: &Profile,
+    file: &Path,
+    password: &Password,
+    scope: ExportScope,
+    home: PathBuf,
+    desktop: Option<PathBuf>,
+) -> Result<serde_json::Value> {
+    let full = scope == ExportScope::Instance;
+    let home = ExportDirectory::new(home)?;
+    let desktop = desktop
+        .filter(|path| full || path.is_dir())
+        .map(ExportDirectory::new)
+        .transpose()?;
+    let mut directories = vec![("codex-home", &home)];
+    if let Some(desktop) = &desktop {
+        directories.push(("desktop-data", desktop));
+    }
+    validate_export_destination(profile, file, &directories, full)?;
     let config_bytes = read_login_config(&home)?;
     let config = parse_auth_config(&config_bytes)?;
     let file_login = config
@@ -553,8 +572,7 @@ fn export_from(
     let exported = now();
     let (login, credential_written) = read_login(&home, file_login, scope, &exported)?;
     password.bytes()?;
-    let mut output = windows::create_package(file)?;
-    let result = (|| -> Result<()> {
+    write_package(file, |output| {
         match (&login, scope) {
             (StoredLogin::Keyring(payload), ExportScope::Login) => {
                 let package = seal(&encode(payload), password)?;
@@ -566,8 +584,7 @@ fn export_from(
                 output.write_all(&package)?;
             }
             _ => {
-                let mut encrypted = encrypted::Writer::new(&mut output, password)?;
-                let full = scope == ExportScope::Instance;
+                let mut encrypted = encrypted::Writer::new(output, password, encrypted::MAGIC)?;
                 let config = if full && !config_bytes.is_empty() {
                     config_bytes.as_slice()
                 } else {
@@ -575,7 +592,11 @@ fn export_from(
                 };
                 archive::write_header(&mut encrypted, full.then_some(profile), &login, config)?;
                 if full {
-                    archive::write_entries(&mut encrypted, &home, desktop.as_ref())?;
+                    archive::write_entries(
+                        &mut encrypted,
+                        &directories,
+                        &storage::profile_subdirectories(CHATGPT),
+                    )?;
                 } else {
                     encrypted.write_all(&0u32.to_le_bytes())?;
                 }
@@ -589,19 +610,23 @@ fn export_from(
                 && read_login_config(&home)? == config_bytes,
             "导出期间登录资料发生变化，请重试。",
         )?;
-        output.sync_all()?;
         Ok(())
-    })();
-    if let Err(error) = result {
-        drop(output);
-        let _ = fs::remove_file(file);
-        return Err(error);
-    }
+    })?;
     let message = match scope {
         ExportScope::Login => "登录状态已加密导出。请单独保管迁移密码。",
         ExportScope::Instance => "登录状态和实例资料已加密导出。请单独保管迁移密码。",
     };
     Ok(serde_json::json!({"path":file,"message":message}))
+}
+
+fn write_package(file: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+    let mut output = windows::create_package(file)?;
+    let result = write(&mut output).and_then(|()| Ok(output.sync_all()?));
+    if result.is_err() {
+        drop(output);
+        let _ = fs::remove_file(file);
+    }
+    result
 }
 
 type InstanceArchive = (
@@ -610,11 +635,7 @@ type InstanceArchive = (
     Zeroizing<Vec<u8>>,
 );
 
-fn read_package(
-    file: &Path,
-    password: &Password,
-    scope: ImportScope,
-) -> Result<(StoredLogin, Option<InstanceArchive>)> {
+fn open_package(file: &Path) -> Result<(File, [u8; 8])> {
     // Deny concurrent writers while authenticating and replaying the same package handle.
     let mut file = OpenOptions::new()
         .read(true)
@@ -623,12 +644,30 @@ fn read_package(
         .map_err(|error| Error::new(format!("无法打开迁移包 {}：{error}", file.display())))?;
     let mut magic = [0; 8];
     file.read_exact(&mut magic)?;
+    Ok((file, magic))
+}
+
+fn verify_archive(encrypted: &mut encrypted::Reader<File>) -> Result<()> {
+    // Verify every block before creating a destination or touching the credential store.
+    let mut buffer = Zeroizing::new(vec![0; 64 * 1024]);
+    while encrypted.read(&mut buffer)? != 0 {}
+    Ok(())
+}
+
+fn read_package(
+    file: &Path,
+    password: &Password,
+    scope: ImportScope,
+) -> Result<(StoredLogin, Option<InstanceArchive>)> {
+    let (file, magic) = open_package(file)?;
+    require(
+        magic != encrypted::DATA_MAGIC,
+        "迁移包所属应用与所选应用不匹配。",
+    )?;
     if magic == encrypted::MAGIC {
         let mut encrypted = encrypted::Reader::new(file, password)?;
         let header = archive::read_header(&mut encrypted)?;
-        // Verify every block before creating the destination or touching the credential store.
-        let mut buffer = Zeroizing::new(vec![0; 64 * 1024]);
-        while encrypted.read(&mut buffer)? != 0 {}
+        verify_archive(&mut encrypted)?;
         let archive::Header {
             login,
             metadata,
@@ -662,17 +701,45 @@ pub fn import(
     password: &Password,
     scope: ImportScope,
 ) -> Result<serde_json::Value> {
-    let (login, instance) = read_package(file, password, scope)?;
+    let app = destination.app.as_deref().unwrap_or(CHATGPT);
+    require(PROFILE_APPS.contains(&app), "不支持的实例应用。")?;
+    let content = if app == CHATGPT {
+        let (login, instance) = read_package(file, password, scope)?;
+        ImportContent::ChatGpt(login, instance)
+    } else {
+        if desktop_login::is_login_package(file)? {
+            let bundle = desktop_login::read_bundle(file, password, app, scope)?;
+            ImportContent::DesktopLogin(bundle)
+        } else {
+            require(
+                scope == ImportScope::Package,
+                "此旧版资料包需要完整导入，请重新导出仅凭证包。",
+            )?;
+            let (encrypted, metadata) = desktop_data::read_package(file, password, app)?;
+            ImportContent::Data(encrypted, metadata)
+        }
+    };
     let id = uuid::Uuid::new_v4().to_string();
-    let (note, color) = instance
-        .as_ref()
-        .map(|(_, metadata, _)| (metadata.note.clone(), metadata.color.clone()))
-        .unwrap_or_else(|| (String::new(), "#be185d".into()));
+    let metadata = match &content {
+        ImportContent::ChatGpt(_, Some((_, metadata, _))) | ImportContent::Data(_, metadata) => {
+            Some(metadata)
+        }
+        ImportContent::ChatGpt(_, None) => None,
+        ImportContent::DesktopLogin(bundle) => {
+            bundle.archive.as_ref().map(|(_, metadata)| metadata)
+        }
+    };
     let input = ProfileInput {
-        app: "chatgpt".into(),
+        app: app.into(),
         name: destination.name.trim().into(),
-        note: destination.note.clone().unwrap_or(note),
-        color: destination.color.clone().unwrap_or(color),
+        note: destination.note.clone().unwrap_or_else(|| {
+            metadata
+                .map(|metadata| metadata.note.clone())
+                .unwrap_or_default()
+        }),
+        color: destination.color.clone().unwrap_or_else(|| {
+            metadata.map_or_else(|| "#be185d".into(), |metadata| metadata.color.clone())
+        }),
         source: "managed".into(),
         root: if destination.root.trim().is_empty() {
             Path::new(&config.settings.default_root)
@@ -713,69 +780,51 @@ pub fn import(
         root: resolved.clone(),
         entries: Vec::new(),
         target: None,
-        blob: match &login {
-            StoredLogin::Keyring(payload) => payload.blob.clone(),
-            StoredLogin::File(..) => Zeroizing::new(Vec::new()),
-        },
+        blob: Zeroizing::new(Vec::new()),
         committed: false,
     };
     let result = (|| -> Result<serde_json::Value> {
-        let home = resolved.join("codex-home");
-        transaction.create_dir(Path::new("codex-home"))?;
-        transaction.create_dir(Path::new("desktop-data"))?;
-        let target = if let StoredLogin::Keyring(payload) = &login {
-            let target = target_for_home(&home)?;
-            require(
-                target != payload.target,
-                "目标资料路径与来源相同，请选择其他新路径。",
-            )?;
-            require(
-                windows::read(&target)?.is_none(),
-                "目标路径已有凭据，请选择其他新目录。",
-            )?;
-            Some(target)
-        } else {
-            None
-        };
-        let message = if let Some((encrypted, _, config_bytes)) = instance {
-            transaction
-                .create_file(Path::new(archive::CONFIG_PATH))?
-                .write_all(&config_bytes)?;
-            archive::restore_entries(
-                encrypted,
-                &mut transaction,
-                matches!(login, StoredLogin::File(..)),
-            )?;
-            "登录状态和实例资料已导入，已创建新实例。"
-        } else {
-            if target.is_some() {
-                transaction.create_dir(Path::new("codex-home/secrets"))?;
-            }
-            transaction
-                .create_file(Path::new(archive::CONFIG_PATH))?
-                .write_all(login.minimal_config())?;
-            "登录状态已导入，已创建新实例。"
-        };
-        match login {
-            StoredLogin::Keyring(payload) => {
-                transaction
-                    .create_file(Path::new(archive::LOGIN_PATH))?
-                    .write_all(&payload.age)?;
-                let target = target.expect("keyring migration requires a credential target");
-                windows::write_new(&target, &payload.blob)?;
-                transaction.target = Some(target.clone());
-                require(
-                    windows::read(&target)?.is_some_and(|stored| stored.blob == payload.blob),
-                    "新实例凭据校验失败。",
-                )?;
-            }
-            StoredLogin::File(auth, _) => transaction
-                .create_file(Path::new(archive::FILE_AUTH_PATH))?
-                .write_all(&auth)?,
+        let roots = storage::profile_subdirectories(app);
+        for root in roots {
+            transaction.create_dir(Path::new(root))?;
         }
+        let mut login_files = None;
+        let message = match content {
+            ImportContent::ChatGpt(login, instance) => {
+                restore_chatgpt(&mut transaction, login, instance, &roots)?
+            }
+            ImportContent::Data(encrypted, _) => {
+                archive::restore_entries(encrypted, &mut transaction, &roots, false)?;
+                "实例资料已导入，已创建新实例。打开实例后可能需要重新登录。"
+            }
+            ImportContent::DesktopLogin(bundle) => {
+                let full = bundle.archive.is_some();
+                if let Some((encrypted, _)) = bundle.archive {
+                    archive::restore_entries(encrypted, &mut transaction, &roots, false)?;
+                }
+                login_files = Some(desktop_login::restore_import(
+                    &bundle.login,
+                    &resolved.join(roots[0]),
+                    &resolved.join(roots[1]),
+                )?);
+                if full {
+                    "登录状态和实例资料已导入，已创建新实例。"
+                } else {
+                    "登录状态已导入，已创建新实例。"
+                }
+            }
+        };
         let mut next = config.clone();
         next.profiles.push(profile.clone());
-        engine.storage.save(&mut next)?;
+        if let Err(error) = engine.storage.save(&mut next) {
+            if let Some(files) = login_files.as_mut() {
+                files.rollback()?;
+            }
+            return Err(error);
+        }
+        if let Some(files) = login_files.as_mut() {
+            files.commit();
+        }
         transaction.committed = true;
         *config = next;
         Ok(serde_json::json!({"config":config,"profile":profile,"message":message}))
@@ -785,6 +834,74 @@ pub fn import(
     }
     result
 }
+
+enum ImportContent {
+    ChatGpt(StoredLogin, Option<InstanceArchive>),
+    Data(encrypted::Reader<File>, archive::Metadata),
+    DesktopLogin(desktop_login::Bundle),
+}
+
+fn restore_chatgpt(
+    transaction: &mut ImportedRoot,
+    login: StoredLogin,
+    instance: Option<InstanceArchive>,
+    roots: &[&str],
+) -> Result<&'static str> {
+    let target = if let StoredLogin::Keyring(payload) = &login {
+        let target = target_for_home(&transaction.root.join("codex-home"))?;
+        require(
+            target != payload.target,
+            "目标资料路径与来源相同，请选择其他新路径。",
+        )?;
+        require(
+            windows::read(&target)?.is_none(),
+            "目标路径已有凭据，请选择其他新目录。",
+        )?;
+        Some(target)
+    } else {
+        None
+    };
+    let message = if let Some((encrypted, _, config_bytes)) = instance {
+        transaction
+            .create_file(Path::new(archive::CONFIG_PATH))?
+            .write_all(&config_bytes)?;
+        archive::restore_entries(
+            encrypted,
+            transaction,
+            roots,
+            matches!(login, StoredLogin::File(..)),
+        )?;
+        "登录状态和实例资料已导入，已创建新实例。"
+    } else {
+        if target.is_some() {
+            transaction.create_dir(Path::new("codex-home/secrets"))?;
+        }
+        transaction
+            .create_file(Path::new(archive::CONFIG_PATH))?
+            .write_all(login.minimal_config())?;
+        "登录状态已导入，已创建新实例。"
+    };
+    match login {
+        StoredLogin::Keyring(payload) => {
+            transaction
+                .create_file(Path::new(archive::LOGIN_PATH))?
+                .write_all(&payload.age)?;
+            let target = target.expect("keyring migration requires a credential target");
+            windows::write_new(&target, &payload.blob)?;
+            transaction.blob = payload.blob;
+            transaction.target = Some(target.clone());
+            require(
+                windows::read(&target)?.is_some_and(|stored| stored.blob == transaction.blob),
+                "新实例凭据校验失败。",
+            )?;
+        }
+        StoredLogin::File(auth, _) => transaction
+            .create_file(Path::new(archive::FILE_AUTH_PATH))?
+            .write_all(&auth)?,
+    }
+    Ok(message)
+}
+
 struct ImportedRoot {
     root: PathBuf,
     entries: Vec<(PathBuf, bool)>,
@@ -887,6 +1004,107 @@ mod tests {
     fn engine(parent: &Path) -> std::sync::Arc<Engine> {
         Engine::new(parent.join("manager"), std::env::current_exe().unwrap()).unwrap()
     }
+
+    #[test]
+    fn desktop_instance_packages_round_trip_only_into_their_own_app() {
+        let temp = tempfile::tempdir().unwrap();
+        let engine = engine(temp.path());
+        let pw = password(TEST_PASSWORD);
+        for (app, other, backend_file) in [
+            (ANTIGRAVITY, CLAUDE, "home/.gemini/会话.json"),
+            (CLAUDE, ANTIGRAVITY, "claude-config/projects/会话.json"),
+        ] {
+            let source = temp.path().join(app);
+            let saved = engine
+                .execute(crate::Request::SaveProfile {
+                    id: None,
+                    profile: ProfileInput {
+                        app: app.into(),
+                        name: format!("{app} source"),
+                        note: "迁移备注".into(),
+                        color: "#123456".into(),
+                        root: source.to_string_lossy().into_owned(),
+                        source: "managed".into(),
+                        proxy: ProxyConfig {
+                            mode: "system".into(),
+                            url: String::new(),
+                        },
+                    },
+                })
+                .unwrap();
+            let profile: Profile = serde_json::from_value(saved["profile"].clone()).unwrap();
+            let backend = source.join(backend_file);
+            fs::create_dir_all(backend.parent().unwrap().join("empty")).unwrap();
+            fs::write(&backend, b"synthetic backend data").unwrap();
+            fs::write(
+                source.join("desktop-data/example.db"),
+                b"synthetic desktop data",
+            )
+            .unwrap();
+            fs::write(source.join("unrelated.txt"), b"outside instance data").unwrap();
+            let package = temp.path().join(format!("{app}.mawemig"));
+            let export = |scope| {
+                engine.execute(crate::Request::ExportInstance {
+                    id: profile.id.clone(),
+                    path: package.to_string_lossy().into_owned(),
+                    password: pw.clone(),
+                    scope,
+                })
+            };
+            assert!(export(ExportScope::Login).is_err());
+            assert!(!package.exists());
+            export(ExportScope::Instance).unwrap();
+            assert!(
+                fs::read(&package)
+                    .unwrap()
+                    .starts_with(encrypted::DATA_MAGIC)
+            );
+
+            let target = temp.path().join(format!("{app}-restored"));
+            let import = |selected: Option<&str>, scope, password: &Password| {
+                engine.execute(crate::Request::ImportInstance {
+                    path: package.to_string_lossy().into_owned(),
+                    destination: ImportDestination {
+                        app: selected.map(str::to_owned),
+                        ..destination_for(&target, &format!("{app} restored"))
+                    },
+                    password: password.clone(),
+                    scope,
+                })
+            };
+            assert!(import(None, ImportScope::Package, &pw).is_err());
+            assert!(import(Some(other), ImportScope::Package, &pw).is_err());
+            assert!(import(Some(app), ImportScope::Login, &pw).is_err());
+            assert!(import(Some(app), ImportScope::Package, &password("wrong-password")).is_err());
+            assert!(!target.exists());
+
+            let imported = import(Some(app), ImportScope::Package, &pw).unwrap();
+            let profile: Profile = serde_json::from_value(imported["profile"].clone()).unwrap();
+            assert_eq!(profile.app, app);
+            assert_eq!(profile.source, "managed");
+            assert_eq!(profile.note, "迁移备注");
+            assert_eq!(profile.color, "#123456");
+            assert_eq!(
+                fs::read(target.join(backend_file)).unwrap(),
+                b"synthetic backend data"
+            );
+            assert!(
+                target
+                    .join(backend_file)
+                    .parent()
+                    .unwrap()
+                    .join("empty")
+                    .is_dir()
+            );
+            assert_eq!(
+                fs::read(target.join("desktop-data/example.db")).unwrap(),
+                b"synthetic desktop data"
+            );
+            assert!(!target.join("unrelated.txt").exists());
+            assert!(import(Some(app), ImportScope::Package, &pw).is_err());
+        }
+    }
+
     struct TestCredential {
         target: String,
         blob: Zeroizing<Vec<u8>>,
@@ -1426,7 +1644,7 @@ mod tests {
                 proxy: config.settings.default_proxy.clone(),
             },
         };
-        let mut output = encrypted::Writer::new(Vec::new(), &pw).unwrap();
+        let mut output = encrypted::Writer::new(Vec::new(), &pw, encrypted::MAGIC).unwrap();
         archive::write_header(
             &mut output,
             Some(&profile),
