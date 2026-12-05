@@ -156,7 +156,7 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
   const password = dialog.locator('#export-password')
   const confirmation = dialog.locator('#export-confirm')
   assert.equal(await dialog.getByRole('radio', { name: '仅凭证', exact: true }).getAttribute('aria-checked'), 'true')
-  await scopeHelp.filter({ hasText: /^可在新的独立实例中恢复 ChatGPT 登录。$/ }).waitFor()
+  await scopeHelp.filter({ hasText: /^可在新的独立实例中恢复登录。$/ }).waitFor()
   await dialog.getByRole('radio', { name: '凭证和数据', exact: true }).click()
   await scopeHelp.filter({ hasText: /^包含登录凭证和本地实例资料。导出前请先停止实例。$/ }).waitFor()
   const [optionsBox, helpBox, pathBox] = await Promise.all([
@@ -181,6 +181,21 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
   const requests = await page.evaluate(() => window.testRequests.filter(request => request.action === 'exportInstance'))
   assert.deepEqual(requests, [{ action: 'exportInstance', id, path: 'C:/fixture/test.mawemig', password: '样例密码🔑🔑', scope: 'instance' }])
   await page.getByText('实例已加密导出', { exact: true }).waitFor()
+})
+
+test('导出完成会显示包中未包含可迁移凭证的说明', async t => {
+  const message = '实例资料已加密导出，包中未包含可迁移的登录凭证。请单独保管迁移密码。'
+  const page = await openWorkspace(t, { path, exportMessage: message })
+  await page.getByRole('button', { name: '导出', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '导出实例' })
+  await dialog.getByRole('radio', { name: '凭证和数据', exact: true }).click()
+  await dialog.locator('#export-path').fill('C:/fixture/data-only.mawemig')
+  await dialog.locator('#export-password').fill('test-password')
+  await dialog.locator('#export-confirm').fill('test-password')
+  await dialog.getByRole('button', { name: '加密导出' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByText('实例已加密导出', { exact: true }).waitFor()
+  await page.getByText(message, { exact: true }).waitFor()
 })
 
 test('导出时禁止重复提交和关闭，失败后清空密码并允许重试', async t => {
@@ -226,7 +241,7 @@ test('停用的 ChatGPT 实例可以原地更新登录状态，失败时可重�
   await page.keyboard.press('Escape')
   await updating.waitFor()
   await page.evaluate(() => window.releaseLoginUpdate())
-  await dialog.getByText('迁移包中的 ChatGPT 账号与原实例不同。', { exact: true }).waitFor()
+  await dialog.getByText('迁移包中的账号与原实例不同。', { exact: true }).waitFor()
   assert.equal(await password.inputValue(), '')
   assert.equal(await dialog.getByLabel('资料包').inputValue(), 'C:/fixture/test.mawemig')
   await password.fill('package-test-password')

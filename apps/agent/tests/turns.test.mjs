@@ -291,6 +291,12 @@ test('desktop inputs are checked against each action instead of its entire group
   assert.equal(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', app: 'other' }), undefined)
   assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'importInstance', scope: 'package', note: '', target: null }),
     { action: 'importInstance', values: { scope: 'package', note: '' } })
+  for (const app of ['antigravity', 'claude']) {
+    assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'importInstance', app, scope: 'package' }),
+      { action: 'importInstance', values: { app, scope: 'package' } })
+    assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'importInstance', app, scope: 'login' }),
+      { action: 'importInstance', values: { app, scope: 'login' } })
+  }
 })
 
 test('a bad action-specific argument reaches the model without review or a desktop operation card', { timeout: 20_000 }, async () => {

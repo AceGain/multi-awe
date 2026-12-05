@@ -123,8 +123,8 @@ function installDesktop(options) {
         case 'retryIoSampling': options.sampling = { state: 'ready', message: null }; return snapshot()
         case 'importInstance': {
           if (options.importError) throw { code: 'IMPORT_FAILED', message: options.importError }
-          const { name, note, color, root, proxy } = request
-          const profile = { ...initialProfiles[0], name, note: note ?? '', color: color ?? '#be185d',
+          const { app = 'chatgpt', name, note, color, root, proxy } = request
+          const profile = { ...initialProfiles[0], app, name, note: note ?? '', color: color ?? '#be185d',
             root, proxy, id: crypto.randomUUID() }
           config.profiles.push(profile)
           config.revision++
@@ -138,7 +138,7 @@ function installDesktop(options) {
         case 'exportInstance':
           if (options.exportDelay) await new Promise(resolve => setTimeout(resolve, options.exportDelay))
           if (options.exportError) throw { code: 'EXPORT_FAILED', message: options.exportError }
-          return { message: '操作完成' }
+          return { message: options.exportMessage ?? '操作完成' }
         case 'updateInstanceLogin':
           if (options.holdLoginUpdateOnce) {
             options.holdLoginUpdateOnce = false

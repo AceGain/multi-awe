@@ -30,7 +30,7 @@ export type DetailProps = {
   canRemove: boolean
   canUpdateLogin: boolean
   openEditor: () => void
-  onExported: (scope: ExportScope) => void
+  onExported: (scope: ExportScope, message?: string) => void
   onLoginUpdated: () => void
   openFolder: (id: string) => void
   createShortcut: (id: string, name: string, replace: boolean) => Promise<{ kind: 'created' } | { kind: 'exists' | 'error'; message: string }>
@@ -166,13 +166,11 @@ export default function InstanceDetailPage(props: DetailProps) {
               icon={<FolderOpen size={16} />} onClick={() => props.openFolder(profile.id)} />
             <Button size="sm" label={t('instances.detailShortcut')} tooltip={t('instances.desktopShortcut')}
               icon={<Link size={16} />} onClick={() => setDialog('shortcut')} />
-            {profile.app === 'chatgpt' && <>
-              <Button size="sm" label={t('instances.detailExport')} tooltip={t('instances.export')}
-                icon={<Download size={16} />} onClick={() => setDialog('export')} />
-              <Button size="sm" label={t('instances.detailUpdateLogin')} icon={<KeyRound size={16} />}
-                isDisabled={!props.canUpdateLogin} tooltip={t(props.canUpdateLogin ? 'migration.updateLogin' : 'migration.stopToUpdateLogin')}
-                onClick={() => setDialog('updateLogin')} />
-            </>}
+            <Button size="sm" label={t('instances.detailExport')} tooltip={t('instances.export')}
+              icon={<Download size={16} />} onClick={() => setDialog('export')} />
+            <Button size="sm" label={t('instances.detailUpdateLogin')} icon={<KeyRound size={16} />}
+              isDisabled={!props.canUpdateLogin} tooltip={t(props.canUpdateLogin ? 'migration.updateLogin' : 'migration.stopToUpdateLogin')}
+              onClick={() => setDialog('updateLogin')} />
             <Button size="sm" variant="ghost" label={t('instances.detailRemove')} tooltip={t('instances.removeManagement')}
               icon={<Trash size={16} />} isDisabled={!props.canRemove} onClick={() => setDialog('remove')} />
           </div>

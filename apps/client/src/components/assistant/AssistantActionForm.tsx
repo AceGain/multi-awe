@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { useListFocus } from '@astryxdesign/core/hooks'
 import { ArrowDown, ArrowUp, FolderOpen } from 'lucide-react'
-import type { AssistantField, AssistantPlan, AssistantValue } from '@/services/assistant-actions'
+import { isAssistantFieldVisible, type AssistantField, type AssistantPlan, type AssistantValue } from '@/services/assistant-actions'
 import { chooseDirectory, native } from '@/services/native'
 import { useTranslate } from '@/i18n'
 
@@ -49,7 +49,7 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
   const [picking, setPicking] = useState(false)
   const pickerActive = useRef(false)
   const [pickerError, setPickerError] = useState('')
-  const visible = plan.fields.filter(field => !field.visibleWhen || field.visibleWhen.values.includes(String(values[field.visibleWhen.name] ?? '')))
+  const visible = plan.fields.filter(field => isAssistantFieldVisible(field, values))
   function setValue(name: string, value: AssistantValue) { setValues(prev => ({ ...prev, [name]: value })) }
   function validation(field: AssistantField) {
     const value = values[field.name]

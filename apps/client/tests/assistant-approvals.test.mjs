@@ -32,6 +32,11 @@ async function invoke(command, { request, secret, legacySnapshot, snapshot, revi
   requests.push(request)
   if (request.action === 'snapshot') return { configRevision: manager.config.revision, profiles: [] }
   if (request.action === 'logs') return []
+  if (request.action === 'importInstance') {
+    const imported = { app: request.app, id: crypto.randomUUID(), source: 'managed', name: request.name,
+      note: request.note ?? '', color: request.color ?? '#be185d', root: request.root, proxy: request.proxy, createdAt: '2026-01-01' }
+    return { config: { ...manager.config, profiles: [...manager.config.profiles, imported] }, profile: imported }
+  }
   if (request.action === 'stop') return { message: '实例已停止。', messageKey: 'native.instanceStopped' }
   if (request.action === 'shortcut' && !request.replace) throw { code: 'SHORTCUT_EXISTS', message: '快捷方式已存在。' }
   return { message: '完成' }
@@ -105,12 +110,44 @@ test('authorized calls still collect missing targets and private form inputs', a
 test('ChatGPT-specific tools reject other desktop applications', async () => {
   for (const app of ['antigravity', 'claude']) {
     manager.config.profiles.push({ ...profile, id: app, name: app, app })
-    for (const action of ['exportInstance', 'listCodexChats', 'openCodexChat', 'newCodexChat']) {
+    for (const action of ['listCodexChats', 'openCodexChat', 'newCodexChat']) {
       const result = await prepare({ action, target: app }, true)
       assert.equal(result.output.status, 'error')
     }
   }
   assert.deepEqual(requests, [])
+})
+
+test('the assistant can export and import Antigravity and Claude credentials and instance data', async () => {
+  manager.config = { version: 1, revision: 1, profiles: [], settings: {
+    defaultRoot: 'C:/profiles', defaultProxy: { mode: 'direct', url: '' }, closeBehavior: 'tray', theme: 'auto', locale: 'zh-CN',
+  } }
+  for (const app of ['antigravity', 'claude']) {
+    const path = `C:/fixtures/${app}.mawemig`
+    const password = 'migration-fixture'
+    const imported = await prepare({ action: 'importInstance', values: { app, path, launchAfter: false } }, true)
+    assert.equal(imported.kind, 'form')
+    assert.equal(imported.values.app, app)
+    const importResult = await submit(imported, { password }, true)
+    assert.equal(importResult.output.status, 'ok')
+    const requested = requests.findLast(request => request.action === 'importInstance')
+    assert.equal(requested.app, app)
+    assert.equal(requested.scope, 'package')
+
+    const id = importResult.output.data.instanceId
+    const exported = await prepare({ action: 'exportInstance', target: id }, true)
+    assert.equal(exported.kind, 'form')
+    assert.ok(exported.fields.some(field => field.name === 'scope'))
+    const exportResult = await submit(exported, { path, password, confirmPassword: password }, true)
+    assert.equal(exportResult.output.status, 'ok')
+    assert.deepEqual(requests.findLast(request => request.action === 'exportInstance'),
+      { action: 'exportInstance', id, path, password, scope: 'login' })
+    await submit(exported, { scope: 'instance', path, password, confirmPassword: password }, true)
+    assert.equal(requests.findLast(request => request.action === 'exportInstance').scope, 'instance')
+    const loginOnly = await prepare({ action: 'importInstance', values: { app, scope: 'login', path, name: `${app} login`, launchAfter: false } }, true)
+    await submit(loginOnly, { password }, true)
+    assert.equal(requests.findLast(request => request.action === 'importInstance').scope, 'login')
+  }
 })
 
 test('desktop execution stops when the approved configuration, authorization or target is stale', async () => {

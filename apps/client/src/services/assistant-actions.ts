@@ -24,7 +24,7 @@ export type AssistantField = {
   kind: 'text' | 'password' | 'textarea' | 'checkbox' | 'options' | 'directory' | 'openFile' | 'saveFile' | 'order' | 'color'
   required?: boolean
   options?: Option[]
-  visibleWhen?: { name: string; values: string[] }
+  visibleWhen?: Record<string, string[]>
 }
 
 export type AssistantToolOutput = {
@@ -73,7 +73,7 @@ const appOptions = Object.entries(appLabels).map(([value, label]) => ({ value, l
 const proxyOptions = { system: 'proxy.system', manual: 'proxy.manual', direct: 'proxy.direct' } as const
 const sourceOptions = {
   managed: 'assistantTool.newIndependent', default: 'instances.defaultInstance',
-  imported: 'instances.attach', migration: 'assistantTool.importChatGpt',
+  imported: 'instances.attach', migration: 'migration.import',
 } as const
 const exportScopes = { login: 'migration.signInOnly', instance: 'assistantTool.exportFull' } as const
 const importScopes = { package: 'assistantTool.packageScope', login: 'migration.signInOnly' } as const
@@ -91,6 +91,10 @@ function form(action: AssistantAction, title: string, formOptions: Partial<Omit<
 
 function options(name: string, label: string, choices: Option[], visibleWhen?: AssistantField['visibleWhen']): AssistantField {
   return { name, label, kind: 'options', options: choices, required: true, visibleWhen }
+}
+
+export function isAssistantFieldVisible(field: AssistantField, values: Values): boolean {
+  return !field.visibleWhen || Object.entries(field.visibleWhen).every(([name, choices]) => choices.includes(String(values[name] ?? '')))
 }
 
 function translatedOptions(choices: Record<string, MessageKey>): Option[] {
@@ -129,7 +133,7 @@ function proxyFields(): AssistantField[] {
   return [
     options('proxyMode', t('assistantTool.proxyMode'), translatedOptions(proxyOptions)),
     { name: 'proxyAddress', label: t('proxy.address'), kind: 'text', required: true,
-      visibleWhen: { name: 'proxyMode', values: ['manual'] } },
+      visibleWhen: { proxyMode: ['manual'] } },
   ]
 }
 
@@ -162,22 +166,22 @@ function migrationPassword(values: Values, confirm = false): string {
 function profileForm(input: AssistantToolInput, config: Config, profile?: Profile): Form {
   const prefill = input.values
   const source = profile?.source ?? (input.action === 'importInstance' ? 'migration' : prefill?.source ?? 'managed')
-  const app = source === 'migration' ? 'chatgpt' : profile?.app ?? prefill?.app ?? 'chatgpt'
-  const choosingSource = !profile && input.action !== 'importInstance'
-  const showRoot = { name: 'source', values: ['managed', 'migration', 'imported'] }
-  const showMigration = { name: 'source', values: ['migration'] }
+  const app = profile?.app ?? prefill?.app ?? 'chatgpt'
+  const showRoot = { source: ['managed', 'migration', 'imported'] }
+  const showMigration = { source: ['migration'] }
   const candidates = getManagerStore().candidates
     .filter(({ root }) => !config.profiles.some(p => p.root.toLowerCase() === root.toLowerCase()))
     .map(({ app, name, root }) => ({ value: root, label: appLabels[app] + ' · ' + name }))
   const fields: AssistantField[] = [
-    ...(choosingSource ? [options('app', t('instances.appType'), appOptions), options('source', t('profile.source'), translatedOptions(sourceOptions))] : []),
+    ...(!profile ? [options('app', t('instances.appType'), appOptions)] : []),
+    ...(!profile && input.action !== 'importInstance' ? [options('source', t('profile.source'), translatedOptions(sourceOptions))] : []),
     { name: 'name', label: t('profile.name'), kind: 'text', required: true },
     { name: 'note', label: t('profile.accountNote'), kind: 'textarea' },
     { name: 'color', label: t('profile.iconColor'), kind: 'color', visibleWhen: showRoot },
     ...(!profile ? [
       ...(candidates.length ? [{
         ...options('candidateRoot', t('assistantTool.detectedData'), [{ value: '', label: t('assistantTool.customFolder') }, ...candidates], {
-          name: 'source', values: ['imported'],
+          source: ['imported'],
         }), required: false,
       }] : []),
       { name: 'root', label: t('profile.root'), kind: 'directory', visibleWhen: showRoot } as const,
@@ -410,7 +414,7 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
       const folder = prefill?.folder ?? (input.target ? 'profile' : undefined)
       if (!folder) return form(action, t('assistantTool.chooseFolder'), {
         fields: [options('folder', t('assistantTool.folder'), translatedOptions(folders)), options('selectedId', t('instances.instance'), instances(config.profiles), {
-          name: 'folder', values: ['profile'],
+          folder: ['profile'],
         })],
         values: { folder: 'logs' }, submitLabel: t('assistantTool.open'),
       })
@@ -425,13 +429,13 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
   }
 
   const codex = action === 'listCodexChats' || action === 'openCodexChat' || action === 'newCodexChat'
-  const availableProfiles = codex || action === 'exportInstance'
-    ? config.profiles.filter(profile => profile.app === 'chatgpt' && (!codex || profile.source !== 'default'))
+  const availableProfiles = codex
+    ? config.profiles.filter(profile => profile.app === 'chatgpt' && profile.source !== 'default')
     : config.profiles
-  if (availableProfiles !== config.profiles) {
+  if (codex) {
     const targets = matchingProfiles(config.profiles, input.target)
     if (!availableProfiles.length || (targets.length && !targets.some(target => availableProfiles.includes(target)))) {
-      return result(codex ? t('assistantTool.isolatedChatGptOnly') : t('assistantTool.chatGptOnly'), undefined, undefined, 'error')
+      return result(t('assistantTool.isolatedChatGptOnly'), undefined, undefined, 'error')
     }
   }
   const profile = targetFor(input, availableProfiles)
@@ -471,7 +475,7 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
         targetId: profile.id,
         submitLabel: t('instances.createShortcut'),
       })
-    case 'exportInstance':
+    case 'exportInstance': {
       return form(action, t('assistantTool.export', { name: profile.name }), {
         description: t('assistantTool.exportHelp'),
         fields: [
@@ -483,6 +487,7 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
         values: { scope: prefill?.scope === 'instance' ? 'instance' : 'login', path: prefill?.path ?? '' },
         targetId: profile.id, submitLabel: t('assistantTool.exportButton'),
       })
+    }
     case 'listCodexChats':
       return form(action, t('assistantTool.getChats', { name: profile.name }), { targetId: profile.id, submitLabel: t('assistantTool.read') })
     case 'openCodexChat': {
@@ -548,7 +553,6 @@ async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction
   const isImport = !current && (plan.action === 'importInstance' || values.source === 'migration')
   const source = current?.source ?? (isImport ? 'managed' : values.source)
   const app = current?.app ?? values.app ?? 'chatgpt'
-  if (isImport && app !== 'chatgpt') throw new Error(t('assistantTool.onlyChatGptImport'))
   if (source === 'imported' && values.candidateRoot && !getManagerStore().candidates.some(
     candidate => candidate.root === values.candidateRoot && candidate.app === app,
   )) throw new Error(t('assistantTool.wrongFolderApp'))
@@ -564,7 +568,7 @@ async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction
     proxy: proxyFrom(values),
   }, getPreferencesStore().locale)
   const request: Request = isImport ? {
-    action: 'importInstance', path: text(values, 'path', t('assistantTool.migrationPath')), password: migrationPassword(values),
+    action: 'importInstance', app: profileInput.app, path: text(values, 'path', t('assistantTool.migrationPath')), password: migrationPassword(values),
     root: profileInput.root, name: profileInput.name, note: profileInput.note || undefined,
     color: profileInput.color === '#be185d' ? undefined : profileInput.color,
     proxy: profileInput.proxy, scope: values.scope === 'login' ? 'login' : 'package',
@@ -593,7 +597,7 @@ async function saveProfile(plan: Form, values: Values, run: ExecuteDesktopAction
 
 function fieldError(plan: Form, values: Values): string | undefined {
   for (const field of plan.fields) {
-    if (field.visibleWhen && !field.visibleWhen.values.includes(String(values[field.visibleWhen.name]))) continue
+    if (!isAssistantFieldVisible(field, values)) continue
     const value = values[field.name]
     if (field.required && (value === undefined || (typeof value === 'string' && !value.trim()))) {
       return t('assistantTool.requiredField', { label: field.label })
