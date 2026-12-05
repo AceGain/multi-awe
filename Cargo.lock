@@ -2860,7 +2860,7 @@ dependencies = [
 
 [[package]]
 name = "multi-awe"
-version = "1.8.10"
+version = "1.8.11"
 dependencies = [
  "ico",
  "log",
