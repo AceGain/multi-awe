@@ -110,13 +110,13 @@ const desktopToolDefinitions = {
   multi_awe_migration: defineDesktopTool(
     '导出或导入 ChatGPT、Antigravity 或 Claude Desktop 实例迁移包，或从本机备份恢复管理器配置。路径可通过本机文件选择器补齐，迁移包密码由本机表单收集。',
     {
-      exportInstance: { target, path, scope: z.enum(['login', 'instance', 'data']).optional() },
+      exportInstance: { target, path, scope: z.enum(['login', 'instance']).optional() },
       importInstance: { ...newProfileFields, app, path, scope: z.enum(['login', 'package']).optional() },
       restoreConfig: {},
     },
     {
-      scope: z.enum(['login', 'instance', 'data', 'package']).optional().describe(
-        'exportInstance 用 instance 导出凭证和资料，Antigravity 和 Claude Desktop 还可显式选择 data（仅实例资料）。importInstance 用 package 按迁移包内容导入。三款应用均支持 login（仅凭证）。',
+      scope: z.enum(['login', 'instance', 'package']).optional().describe(
+        'exportInstance 用 instance 导出凭证和资料，或用 login 仅导出凭证。importInstance 用 package 按迁移包内容导入，或用 login 仅导入凭证。',
       ),
     },
   ),

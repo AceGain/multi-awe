@@ -13,11 +13,10 @@ use std::{fs::File, path::Path};
 const ANTIGRAVITY_SOURCE_DIRECTORY: &str = "home/.gemini";
 const ANTIGRAVITY_SOURCE_ENTRIES: &[&str] = &["antigravity", "config", "AGENTS.md", "GEMINI.md"];
 
-pub(super) fn export(
+pub(super) fn export_full(
     profile: &Profile,
     file: &Path,
     password: &Password,
-    scope: ExportScope,
     config: &Config,
     manager: &Path,
 ) -> Result<serde_json::Value> {
@@ -57,30 +56,15 @@ pub(super) fn export(
     let directories: Vec<_> = directories.iter().map(|(name, dir)| (*name, dir)).collect();
     validate_export_destination(profile, file, &directories, true)?;
     password.bytes()?;
-    let credentials = if scope == ExportScope::Instance {
-        let (desktop, backend) =
-            desktop_login::directories(profile).map_err(full_credentials_unavailable)?;
-        let login = desktop_login::capture(&profile.app, &desktop, &backend)
-            .map_err(full_credentials_unavailable)?;
-        require(
-            login.len() <= desktop_login::MAX_LOGIN,
-            "实例凭证超过迁移大小限制。",
-        )
-        .map_err(full_credentials_unavailable)?;
-        Some((desktop, backend, login))
-    } else {
-        None
-    };
+    let (desktop, backend) = desktop_login::directories(profile)?;
+    let login = desktop_login::capture(&profile.app, &desktop, &backend)?;
+    require(
+        login.len() <= desktop_login::MAX_LOGIN,
+        "实例凭证超过迁移大小限制。",
+    )?;
     write_package(file, |output| {
-        let mut encrypted = if let Some((_, _, login)) = &credentials {
-            let mut writer = desktop_login::writer(output, password)?;
-            desktop_login::write_header(&mut writer, profile, ExportScope::Instance, login)?;
-            writer
-        } else {
-            let mut writer = encrypted::Writer::new(output, password, encrypted::DATA_MAGIC)?;
-            archive::write_data_header(&mut writer, profile)?;
-            writer
-        };
+        let mut encrypted = desktop_login::writer(output, password)?;
+        desktop_login::write_header(&mut encrypted, profile, ExportScope::Instance, &login)?;
         archive::write_entries(
             &mut encrypted,
             &directories,
@@ -88,34 +72,15 @@ pub(super) fn export(
             source_gemini.then_some((ANTIGRAVITY_SOURCE_DIRECTORY, ANTIGRAVITY_SOURCE_ENTRIES)),
         )?;
         encrypted.finish()?;
-        if let Some((desktop, backend, login)) = &credentials {
-            require(
-                desktop_login::capture(&profile.app, desktop, backend)
-                    .map_err(full_credentials_unavailable)?
-                    == *login,
-                "导出期间登录资料发生变化，请重试。",
-            )?;
-        }
-        Ok(())
+        require(
+            desktop_login::capture(&profile.app, &desktop, &backend)? == login,
+            "导出期间登录资料发生变化，请重试。",
+        )
     })?;
-    if credentials.is_some() {
-        Ok(serde_json::json!({
-            "path": file,
-            "message": "登录状态和实例资料已加密导出。请单独保管迁移密码。",
-        }))
-    } else {
-        Ok(serde_json::json!({
-            "path": file,
-            "message": "实例资料已加密导出。打开恢复的实例后可能需要重新登录。请单独保管迁移密码。",
-            "messageKey": "migration.dataOnlyExportedHelp",
-        }))
-    }
-}
-
-fn full_credentials_unavailable(mut error: Error) -> Error {
-    error.code = "DESKTOP_FULL_CREDENTIALS_UNAVAILABLE".into();
-    error.message_key = None;
-    error
+    Ok(serde_json::json!({
+        "path": file,
+        "message": "登录状态和实例资料已加密导出。请单独保管迁移密码。",
+    }))
 }
 
 fn validate_source_roots<'a>(

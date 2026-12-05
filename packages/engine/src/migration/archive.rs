@@ -1,5 +1,5 @@
 //! Data records inside encrypted instance bundles.
-use super::{ExportDirectory, ExportScope, ImportedRoot, MAX_SIZE, StoredLogin, windows};
+use super::{ExportDirectory, ImportedRoot, MAX_SIZE, StoredLogin, windows};
 use crate::{
     error::{Error, Result, require},
     models::Profile,
@@ -43,27 +43,10 @@ pub(super) struct DataHeader {
     pub scope: Option<super::ExportScope>,
 }
 
-pub(super) fn write_data_header(mut output: impl Write, profile: &Profile) -> Result<()> {
-    let bytes = serde_json::to_vec(&DataHeader {
-        app: profile.app.clone(),
-        metadata: Metadata::from_profile(profile),
-        scope: None,
-    })?;
-    output.write_all(&(bytes.len() as u32).to_le_bytes())?;
-    output.write_all(&bytes)?;
-    Ok(())
-}
-
 pub(super) fn read_data_header(mut input: impl Read) -> Result<DataHeader> {
     let header: DataHeader = serde_json::from_slice(&read_field(&mut input, 4096)?)
         .map_err(|_| Error::new("实例包配置无效。"))?;
-    require(
-        matches!(
-            header.scope,
-            Some(ExportScope::Login | ExportScope::Instance)
-        ),
-        "凭证包导出范围无效。",
-    )?;
+    require(header.scope.is_some(), "凭证包导出范围无效。")?;
     Ok(header)
 }
 

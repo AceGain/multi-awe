@@ -3,17 +3,25 @@ use serde_json::json;
 use std::fs;
 
 #[test]
-fn imports_flat_maweb03_headers_exported_by_725e43a() {
-    // The original engine generated these packages from synthetic profiles.
-    let fixtures: [(&str, &[u8], &str); 2] = [
+fn imports_both_maweb03_header_layouts() {
+    // Each named revision generated its package from a synthetic profile.
+    let fixtures: [(&str, &str, &[u8], &str); 3] = [
         (
+            "antigravity-flat",
             ANTIGRAVITY,
             include_bytes!("fixtures/antigravity-data-v3-725e43a.mawemig"),
             "home/.gemini/antigravity/fixture.txt",
         ),
         (
+            "claude-flat",
             CLAUDE,
             include_bytes!("fixtures/claude-data-v3-725e43a.mawemig"),
+            "claude-config/projects/fixture.txt",
+        ),
+        (
+            "claude-nested",
+            CLAUDE,
+            include_bytes!("fixtures/claude-data-v3-7a9c7a9.mawemig"),
             "claude-config/projects/fixture.txt",
         ),
     ];
@@ -24,9 +32,9 @@ fn imports_flat_maweb03_headers_exported_by_725e43a() {
     )
     .unwrap();
 
-    for (app, bytes, backend_file) in fixtures {
-        let package = temp.path().join(format!("{app}.mawemig"));
-        let root = temp.path().join(app);
+    for (fixture, app, bytes, backend_file) in fixtures {
+        let package = temp.path().join(format!("{fixture}.mawemig"));
+        let root = temp.path().join(fixture);
         fs::write(&package, bytes).unwrap();
         let request: Request = serde_json::from_value(json!({
             "action": "importInstance",
@@ -35,7 +43,7 @@ fn imports_flat_maweb03_headers_exported_by_725e43a() {
             "password": "synthetic-maweb03-test-password",
             "scope": "package",
             "root": root,
-            "name": format!("Imported {app}"),
+            "name": format!("Imported {fixture}"),
         }))
         .unwrap();
         let imported = engine.execute(request).unwrap();

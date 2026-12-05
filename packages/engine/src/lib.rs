@@ -101,7 +101,7 @@ pub enum Request {
         path: String,
         #[ts(type = "string")]
         password: migration::Password,
-        #[ts(type = "'login' | 'data' | 'instance'")]
+        #[ts(type = "'login' | 'instance'")]
         scope: migration::ExportScope,
     },
     #[serde(rename = "importInstance")]
