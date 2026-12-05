@@ -128,7 +128,7 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
   }
   return <SideNav aria-label={t('sidebar.workspaceNavigation')}
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
-    resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 420 }}
+    resizable={{ defaultWidth: 256, minWidth: 220, maxWidth: 420 }}
     footer={<SideNavSection title={t('settings.title')} isHeaderHidden>
       <SideNavItem {...shortcutProps('settings')} href={'#' + settingsPaths.appearance}
         isSelected={!!settings} icon={<Settings size={17} />} onClick={event => {

@@ -373,14 +373,15 @@ test('侧栏支持拖动调宽，折叠后仍可通过应用分组操作实例',
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   const handle = page.getByRole('separator', { name: '调整侧边栏尺寸' })
   const bounds = await handle.boundingBox()
-  assert.equal((await nav.boundingBox()).width, 300)
+  const defaultWidth = 256
+  assert.equal((await nav.boundingBox()).width, defaultWidth)
   const x = bounds.x + bounds.width / 2
   const y = bounds.y + bounds.height / 2
   await page.mouse.move(x, y)
   await page.mouse.down()
   await page.mouse.move(x + 65, y, { steps: 5 })
   await page.mouse.up()
-  assert.ok((await nav.boundingBox()).width > 350)
+  assert.ok((await nav.boundingBox()).width > defaultWidth + 50)
 
   await nav.getByRole('button', { name: 'ChatGPT' }).click()
   await nav.getByRole('link', { name: '测试 A' }).waitFor({ state: 'hidden' })
