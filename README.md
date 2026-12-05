@@ -10,7 +10,9 @@ MultiAWE 采用 [MIT 许可证](LICENSE) 开源。欢迎在 [GitHub](https://git
 
 从 [GitHub Releases](https://github.com/AceGain/multi-awe/releases/latest) 下载 Windows x64 的 `MultiAWE_<版本>_x64-setup.exe`，运行后点击「安装」或「升级」。只需另行安装你要管理的官方桌面应用。若旧版提示未配置更新地址，请先手动覆盖安装一次 1.10.0 或更高版本。
 
-MultiAWE 在启动后和持续运行期间每 24 小时检查一次 GitHub 正式版。也可以在「设置 → 常规 → 版本与更新」手动检查。选择「更新并重启」后，应用会下载对应版本的安装包，验证文件和版本签名，再启动安装器。1.10.0 未使用 Windows 代码签名证书，首次安装时系统可能显示“未知发布者”。可用 `Get-FileHash .\MultiAWE_1.10.0_x64-setup.exe` 核对发布页上的 SHA-256。[打包、签名和发布](docs/windows-release.md)
+MultiAWE 在启动后和持续运行期间每 24 小时检查一次 GitHub 正式版。也可以在「设置 → 常规 → 版本与更新」手动检查。选择「更新并重启」后，应用会下载对应版本的安装包，验证文件和版本签名，再启动安装器。已安装 1.10.0 的用户可在应用内更新到 2.0.0，也可以运行 2.0.0 安装包并选择「升级」。当前 Windows 安装包未使用 Authenticode 代码签名，首次手动运行时系统可能显示“未知发布者”。[打包、签名和发布](docs/windows-release.md)
+
+[Code signing policy](docs/code-signing-policy.md) · [隐私政策](docs/privacy-policy.md)
 
 已接入实例配置、启动停止、独立代理、窗口标识、桌面快捷方式、进程监控和托盘。功能范围见 [业务设计](docs/business-design-v1.md)，当前架构与迁移说明见 [Rust 重构说明](docs/rust-refactor.md)。
 

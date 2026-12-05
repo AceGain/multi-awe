@@ -8,6 +8,8 @@ use std::{env, fs, path::PathBuf};
 use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
 use tauri_plugin_updater::UpdaterExt;
 
+const UPGRADE_BASELINE: &str = "1.10.0";
+
 fn config() -> Value {
     let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     config["plugins"]["updater"].clone()
@@ -71,7 +73,7 @@ fn verify_release() {
     let version = env!("CARGO_PKG_VERSION");
     let name = format!("MultiAWE_{version}_x64-setup.exe");
     let assets = output.join(version);
-    let app = app(config.clone(), "0.0.0");
+    let app = app(config.clone(), UPGRADE_BASELINE);
     let updater = app.updater().unwrap();
     let update = updater.restore_update(manifest.clone()).unwrap().unwrap();
     assert_eq!(update.version, version);
@@ -106,7 +108,7 @@ fn verify_release() {
 #[test]
 #[ignore = "checks the public GitHub feed and downloads the latest installer without installing it"]
 fn verify_published_release() {
-    let previous = app(config(), "0.0.0");
+    let previous = app(config(), UPGRADE_BASELINE);
     let current = app(config(), env!("CARGO_PKG_VERSION"));
     tauri::async_runtime::block_on(async {
         let update = find_update(previous.handle()).await.unwrap().unwrap();

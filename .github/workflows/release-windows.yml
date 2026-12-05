@@ -1,12 +1,11 @@
-name: Draft Windows release
+name: Publish Windows release
 
 on: workflow_dispatch
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
-  group: windows-release-${{ github.ref }}
+  group: windows-release
   cancel-in-progress: false
 
 defaults:
@@ -14,12 +13,37 @@ defaults:
     shell: pwsh
 
 jobs:
-  draft:
-    if: github.repository == 'AceGain/multi-awe'
+  publish:
+    if: github.repository == 'AceGain/multi-awe' && github.ref_type == 'tag'
+    environment: release
+    permissions:
+      actions: read
+      contents: write
     runs-on: windows-2025
     timeout-minutes: 45
 
     steps:
+      - name: Verify the repository owner's release approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $response = gh api "repos/$env:GITHUB_REPOSITORY/environments/release"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify the release environment.' }
+          $environment = $response | ConvertFrom-Json
+          $rule = $environment.protection_rules | Where-Object type -eq 'required_reviewers'
+          $reviewers = @($rule.reviewers | Where-Object { $_ })
+          if ($reviewers.Count -ne 1 -or $reviewers[0].type -ne 'User' -or
+              $reviewers[0].reviewer.login -ne $env:GITHUB_REPOSITORY_OWNER) {
+            throw 'Configure the repository owner as the sole required reviewer of the release environment.'
+          }
+          $response = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/approvals"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify the workflow approval.' }
+          $approval = $response | ConvertFrom-Json | Where-Object {
+            $_.state -eq 'approved' -and $_.user.login -eq $env:GITHUB_REPOSITORY_OWNER -and
+              $_.environments.id -contains $environment.id
+          }
+          if (!$approval) { throw 'The repository owner must approve this run in the release environment.' }
+
       - name: Check out the release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,62 +80,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $notes = gh api "repos/$env:GITHUB_REPOSITORY/releases/generate-notes" -f "tag_name=$env:GITHUB_REF_NAME" --jq '.body'
+          $response = gh api "repos/$env:GITHUB_REPOSITORY/releases/generate-notes" -f "tag_name=$env:GITHUB_REF_NAME"
           if ($LASTEXITCODE -ne 0) { throw 'Could not generate GitHub release notes.' }
+          $changes = ($response | ConvertFrom-Json).body
+          $notes = @"
+          安装包使用 Tauri 更新签名。Windows 安装包暂未使用 Authenticode 签名，首次安装时可能显示“未知发布者”。
+
+          [Code signing policy](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_REF_NAME/docs/code-signing-policy.md) · [隐私政策](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_REF_NAME/docs/privacy-policy.md)
+
+          $changes
+          "@
           Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'multiawe-release-notes.md') -Value $notes -Encoding utf8NoBOM
 
-      - name: Load the Windows signing certificate
+      - name: Build the installer and verify the Tauri update signature
         env:
-          MULTIAWE_WINDOWS_PFX_BASE64: ${{ secrets.MULTIAWE_WINDOWS_PFX_BASE64 }}
-          MULTIAWE_WINDOWS_PFX_PASSWORD: ${{ secrets.MULTIAWE_WINDOWS_PFX_PASSWORD }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:MULTIAWE_WINDOWS_PFX_BASE64)) {
-            throw 'Set the MULTIAWE_WINDOWS_PFX_BASE64 secret to the Windows code-signing certificate.'
-          }
-          $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-          $signTool = Get-ChildItem -LiteralPath $sdkBin -Directory |
-            Where-Object Name -Match '^\d+\.\d+\.\d+\.\d+$' |
-            Sort-Object { [version]$_.Name } -Descending |
-            ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } |
-            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
-            Select-Object -First 1
-          if (!$signTool) { throw 'The Windows SDK SignTool was not found.' }
-
-          $pfx = Join-Path $env:RUNNER_TEMP 'multiawe-release-signing.pfx'
-          $import = @{ FilePath = $pfx; CertStoreLocation = 'Cert:\CurrentUser\My' }
-          if ($env:MULTIAWE_WINDOWS_PFX_PASSWORD) {
-            $import.Password = ConvertTo-SecureString -String $env:MULTIAWE_WINDOWS_PFX_PASSWORD -AsPlainText -Force
-          }
-          try {
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MULTIAWE_WINDOWS_PFX_BASE64))
-            $certificates = @(Import-PfxCertificate @import | Where-Object HasPrivateKey)
-            if ($certificates.Count -ne 1) { throw 'The PFX must contain one signing certificate with a private key.' }
-          } finally {
-            if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx }
-          }
-
-          $command = @{
-            cmd = $signTool
-            args = @('sign', '/sha1', $certificates[0].Thumbprint, '/fd', 'SHA256', '/tr', 'http://timestamp.digicert.com', '/td', 'SHA256', '%1')
-          } | ConvertTo-Json -Compress
-          "MULTIAWE_WINDOWS_SIGN_COMMAND=$command" >> $env:GITHUB_ENV
-
-      - name: Build and verify the signed installer
-        env:
-          MULTIAWE_UPDATER_PUBLIC_KEY: ${{ vars.MULTIAWE_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:MULTIAWE_UPDATER_PUBLIC_KEY)) {
-            throw 'Set the MULTIAWE_UPDATER_PUBLIC_KEY variable to the contents of the Tauri .pub file.'
-          }
-          $publicKey = Join-Path $env:RUNNER_TEMP 'multiawe-updater.pub'
-          Set-Content -LiteralPath $publicKey -Value $env:MULTIAWE_UPDATER_PUBLIC_KEY -Encoding utf8NoBOM
           $notes = Join-Path $env:RUNNER_TEMP 'multiawe-release-notes.md'
-          pnpm desktop:release -GitHubRepository $env:GITHUB_REPOSITORY -Tag $env:GITHUB_REF_NAME -UpdaterPublicKey $publicKey -NotesFile $notes
+          pnpm desktop:release -GitHubRepository $env:GITHUB_REPOSITORY -Tag $env:GITHUB_REF_NAME -SkipAuthenticode -NotesFile $notes
           if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
 
-      - name: Create the GitHub release draft
+      - name: Publish the verified installer as the latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -130,5 +120,5 @@ jobs:
           if ($existing) { throw "A GitHub release or draft already exists for $tag. Review it before retrying." }
 
           $notes = Join-Path $env:RUNNER_TEMP 'multiawe-release-notes.md'
-          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "MultiAWE $tag" --notes-file $notes
-          if ($LASTEXITCODE -ne 0) { throw 'Could not create the release draft with all three assets.' }
+          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --verify-tag --latest --title "MultiAWE $tag" --notes-file $notes
+          if ($LASTEXITCODE -ne 0) { throw 'Release creation or asset upload failed. Check Releases before retrying.' }
