@@ -137,7 +137,7 @@ function installDesktop(options) {
         case 'openFolder': return { message: '操作完成' }
         case 'exportInstance':
           if (options.exportDelay) await new Promise(resolve => setTimeout(resolve, options.exportDelay))
-          if (options.exportError) throw { code: 'EXPORT_FAILED', message: options.exportError }
+          if (options.exportError) throw { code: 'EXPORT_FAILED', message: options.exportError, messageKey: options.exportErrorKey }
           return { message: '操作完成' }
         case 'updateInstanceLogin':
           if (options.holdLoginUpdateOnce) {

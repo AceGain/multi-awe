@@ -33,7 +33,6 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
   const [error, setError] = useState('')
   const pending = useRef(false)
   const mounted = useRef(true)
-  const signInExportHelp = profile.app === 'chatgpt' ? 'migration.signInExportHelp' : 'migration.desktopSignInExportHelp'
   const form = useForm({
     defaultValues: { scope: 'login' as ExportScope, path: '', password: '', confirm: '' },
     onSubmit: async ({ value: { path, scope, password }, formApi }) => {
@@ -95,7 +94,7 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
                   <SegmentedControlItem value="instance" label={t('migration.fullExport')} />
                 </SegmentedControl>
                 <p id="export-scope-help" aria-live="polite" className="text-xs text-(--color-text-secondary)">
-                  {t(field.state.value === 'instance' ? 'migration.fullExportHelp' : signInExportHelp)}
+                  {t(field.state.value === 'instance' ? 'migration.fullExportHelp' : 'migration.signInExportHelp')}
                 </p>
               </div>
             </Field>

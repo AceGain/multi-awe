@@ -116,7 +116,7 @@ const desktopToolDefinitions = {
     },
     {
       scope: z.enum(['login', 'instance', 'package']).optional().describe(
-        'exportInstance 用 instance 导出凭证和资料，或用 login 仅导出凭证。importInstance 用 package 按迁移包内容导入，或用 login 仅导入凭证。',
+        'exportInstance 须在实例停止后执行。用 instance 导出凭证和资料，或用 login 仅导出凭证。importInstance 用 package 按迁移包内容导入，或用 login 仅导入凭证。',
       ),
     },
   ),
