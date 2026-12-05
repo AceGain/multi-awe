@@ -101,7 +101,7 @@ pub enum Request {
         path: String,
         #[ts(type = "string")]
         password: migration::Password,
-        #[ts(type = "'login' | 'instance'")]
+        #[ts(type = "'login' | 'data' | 'instance'")]
         scope: migration::ExportScope,
     },
     #[serde(rename = "importInstance")]
@@ -456,7 +456,14 @@ impl Engine {
                         Error::new("请先停止实例，再导出实例资料。"),
                     )?;
                 }
-                migration::export(profile, Path::new(path), password, *scope)
+                migration::export(
+                    profile,
+                    Path::new(path),
+                    password,
+                    *scope,
+                    &config,
+                    &self.storage.data,
+                )
             }
             Request::ImportInstance {
                 path,

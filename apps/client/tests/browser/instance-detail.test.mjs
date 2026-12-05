@@ -156,6 +156,7 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
   const password = dialog.locator('#export-password')
   const confirmation = dialog.locator('#export-confirm')
   assert.equal(await dialog.getByRole('radio', { name: '仅凭证', exact: true }).getAttribute('aria-checked'), 'true')
+  assert.equal(await dialog.getByRole('radio', { name: '仅资料', exact: true }).count(), 0)
   await scopeHelp.filter({ hasText: /^可在新的独立实例中恢复登录。$/ }).waitFor()
   await dialog.getByRole('radio', { name: '凭证和数据', exact: true }).click()
   await scopeHelp.filter({ hasText: /^包含登录凭证和本地实例资料。导出前请先停止实例。$/ }).waitFor()
@@ -183,19 +184,50 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
   await page.getByText('实例已加密导出', { exact: true }).waitFor()
 })
 
-test('导出完成会显示包中未包含可迁移凭证的说明', async t => {
-  const message = '实例资料已加密导出，包中未包含可迁移的登录凭证。请单独保管迁移密码。'
-  const page = await openWorkspace(t, { path, exportMessage: message })
+test('完整导出缺少凭证时显示原始原因，由用户选择是否只导出实例资料', async t => {
+  const reason = '未找到可迁移的 Google 登录凭证。'
+  const message = '本地实例资料已加密导出。导入后应用可能要求重新登录。请单独保管迁移密码。'
+  const savePath = 'C:/fixture/data-only.mawemig'
+  const page = await openWorkspace(t, {
+    path, exportCredentialsError: reason, exportMessageKey: 'migration.dataOnlyExportedHelp',
+    profiles: [{
+      id, app: 'antigravity', name: '测试 A', source: 'managed', root: 'C:/fixture/antigravity',
+      note: '', color: '#be185d', proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01T00:00:00Z',
+    }],
+  })
   await page.getByRole('button', { name: '导出', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '导出实例' })
-  await dialog.getByRole('radio', { name: '凭证和数据', exact: true }).click()
-  await dialog.locator('#export-path').fill('C:/fixture/data-only.mawemig')
-  await dialog.locator('#export-password').fill('test-password')
-  await dialog.locator('#export-confirm').fill('test-password')
-  await dialog.getByRole('button', { name: '加密导出' }).click()
+  const full = dialog.getByRole('radio', { name: '凭证和数据', exact: true })
+  const data = dialog.getByRole('radio', { name: '仅资料', exact: true })
+  const submit = dialog.getByRole('button', { name: '加密导出' })
+  const password = dialog.locator('#export-password')
+  const confirmation = dialog.locator('#export-confirm')
+  const getExportRequests = () => page.evaluate(() => window.testRequests.filter(request => request.action === 'exportInstance'))
+  await full.click()
+  await dialog.locator('#export-path').fill(savePath)
+  await password.fill('test-password')
+  await confirmation.fill('test-password')
+  await submit.click()
+  await dialog.getByRole('alert').filter({ hasText: reason }).waitFor()
+  assert.ok(await full.isChecked())
+  assert.equal(await password.inputValue(), '')
+  assert.equal(await confirmation.inputValue(), '')
+  assert.equal((await getExportRequests()).length, 1)
+  await dialog.getByRole('button', { name: '改选仅资料', exact: true }).click()
+  assert.ok(await data.isChecked())
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'export-password')
+  assert.equal(await dialog.locator('#export-path').inputValue(), savePath)
+  assert.equal((await getExportRequests()).length, 1)
+  await dialog.locator('#export-scope-help').filter({ hasText: '应用可能要求重新登录' }).waitFor()
+  await password.fill('second-password')
+  await confirmation.fill('second-password')
+  await submit.click()
   await dialog.waitFor({ state: 'hidden' })
   await page.getByText('实例已加密导出', { exact: true }).waitFor()
   await page.getByText(message, { exact: true }).waitFor()
+  assert.deepEqual((await getExportRequests()).map(({ scope, path }) => [scope, path]), [
+    ['instance', savePath], ['data', savePath],
+  ])
 })
 
 test('导出时禁止重复提交和关闭，失败后清空密码并允许重试', async t => {
@@ -210,6 +242,7 @@ test('导出时禁止重复提交和关闭，失败后清空密码并允许重�
   assert.equal(await page.getByRole('button', { name: '导出中…' }).isDisabled(), true)
   await page.keyboard.press('Escape')
   await dialog.getByText('保存迁移包失败', { exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('button', { name: '改选仅资料', exact: true }).count(), 0)
   assert.equal(await dialog.locator('#export-password').inputValue(), '')
   assert.equal(await dialog.locator('#export-confirm').inputValue(), '')
   assert.equal(await dialog.locator('#export-path').inputValue(), 'C:/fixture/example.mawemig')

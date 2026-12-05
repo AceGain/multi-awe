@@ -199,6 +199,20 @@ pub fn validate_root(
     new: bool,
 ) -> Result<PathBuf> {
     let root = validate_root_at(profile, config, Some(data))?;
+    if new {
+        for source in [
+            paths::source_claude_desktop_override(),
+            paths::source_claude_config(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            require(
+                !paths::overlap(&root, &paths::configured_location(&source)?),
+                "资料目录与管理器或系统默认资料冲突。",
+            )?;
+        }
+    }
     if new && profile.source == "managed" {
         // A target must be on an accessible drive before we create anything.
         paths::real(&root)?;

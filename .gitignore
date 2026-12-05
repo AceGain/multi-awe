@@ -19,3 +19,5 @@ credentials.json
 *.age
 *.mawemig
 !packages/engine/tests/fixtures/login-v1.mawemig
+!packages/engine/tests/fixtures/antigravity-data-v3-725e43a.mawemig
+!packages/engine/tests/fixtures/claude-data-v3-725e43a.mawemig

@@ -43,6 +43,7 @@ const KEYRING_AUTH: &str = "secrets/codex_auth.age";
 #[serde(rename_all = "lowercase")]
 pub enum ExportScope {
     Login,
+    Data,
     Instance,
 }
 
@@ -481,13 +482,25 @@ pub fn export(
     file: &Path,
     password: &Password,
     scope: ExportScope,
+    config: &Config,
+    manager: &Path,
 ) -> Result<serde_json::Value> {
-    if profile.app != CHATGPT {
-        if scope == ExportScope::Login {
-            return desktop_login::export(profile, file, password);
+    match (profile.app.as_str(), scope) {
+        (CHATGPT, _) => export_chatgpt(profile, file, password, scope),
+        (_, ExportScope::Login) => desktop_login::export(profile, file, password),
+        (_, ExportScope::Data | ExportScope::Instance) => {
+            desktop_data::export(profile, file, password, scope, config, manager)
         }
-        return desktop_data::export(profile, file, password);
     }
+}
+
+fn export_chatgpt(
+    profile: &Profile,
+    file: &Path,
+    password: &Password,
+    scope: ExportScope,
+) -> Result<serde_json::Value> {
+    require(scope != ExportScope::Data, "ChatGPT 不支持仅导出实例资料。")?;
     let (home, desktop) = if profile.source == "default" {
         (paths::source_codex_home()?, paths::source_chatgpt_desktop())
     } else {
@@ -596,6 +609,7 @@ fn export_from(
                         &mut encrypted,
                         &directories,
                         &storage::profile_subdirectories(CHATGPT),
+                        None,
                     )?;
                 } else {
                     encrypted.write_all(&0u32.to_le_bytes())?;
@@ -612,9 +626,10 @@ fn export_from(
         )?;
         Ok(())
     })?;
-    let message = match scope {
-        ExportScope::Login => "登录状态已加密导出。请单独保管迁移密码。",
-        ExportScope::Instance => "登录状态和实例资料已加密导出。请单独保管迁移密码。",
+    let message = if full {
+        "登录状态和实例资料已加密导出。请单独保管迁移密码。"
+    } else {
+        "登录状态已加密导出。请单独保管迁移密码。"
     };
     Ok(serde_json::json!({"path":file,"message":message}))
 }
@@ -1006,7 +1021,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_instance_packages_round_trip_only_into_their_own_app() {
+    fn desktop_data_packages_work_without_portable_credentials_and_match_their_app() {
         let temp = tempfile::tempdir().unwrap();
         let engine = engine(temp.path());
         let pw = password(TEST_PASSWORD);
@@ -1053,7 +1068,23 @@ mod tests {
             };
             assert!(export(ExportScope::Login).is_err());
             assert!(!package.exists());
-            export(ExportScope::Instance).unwrap();
+            let missing = export(ExportScope::Instance).unwrap_err();
+            assert_eq!(missing.code, "DESKTOP_FULL_CREDENTIALS_UNAVAILABLE");
+            assert!(missing.message.contains("登录"));
+            assert!(!package.exists());
+            let config_file = if app == ANTIGRAVITY {
+                "desktop-data/app_storage.json"
+            } else {
+                "desktop-data/config.json"
+            };
+            fs::write(source.join(config_file), b"synthetic unrecognized config").unwrap();
+            let unsupported = export(ExportScope::Instance).unwrap_err();
+            assert_eq!(unsupported.code, "DESKTOP_FULL_CREDENTIALS_UNAVAILABLE");
+            assert!(unsupported.message.contains("配置"));
+            assert!(unsupported.message_key.is_none());
+            assert!(!package.exists());
+            let response = export(ExportScope::Data).unwrap();
+            assert_eq!(response["messageKey"], "migration.dataOnlyExportedHelp");
             assert!(
                 fs::read(&package)
                     .unwrap()
@@ -1099,6 +1130,10 @@ mod tests {
             assert_eq!(
                 fs::read(target.join("desktop-data/example.db")).unwrap(),
                 b"synthetic desktop data"
+            );
+            assert_eq!(
+                fs::read(target.join(config_file)).unwrap(),
+                b"synthetic unrecognized config"
             );
             assert!(!target.join("unrelated.txt").exists());
             assert!(import(Some(app), ImportScope::Package, &pw).is_err());
@@ -1220,7 +1255,7 @@ mod tests {
         assert!(root.join("codex-home/secrets/codex_auth.age").is_file());
         assert_eq!(engine.storage.read().unwrap().profiles[0].id, profile.id);
         let exported = temp.path().join("exported.mawemig");
-        export(&profile, &exported, &pw, ExportScope::Login).unwrap();
+        export_chatgpt(&profile, &exported, &pw, ExportScope::Login).unwrap();
         assert_eq!(
             open(&fs::read(&exported).unwrap(), &pw).unwrap().blob,
             secret.blob
@@ -1229,7 +1264,7 @@ mod tests {
             windows::read(&target).unwrap().unwrap().written,
             secret.written
         );
-        assert!(export(&profile, &exported, &pw, ExportScope::Login).is_err());
+        assert!(export_chatgpt(&profile, &exported, &pw, ExportScope::Login).is_err());
         let logs = serde_json::to_string(&crate::logging::read(&engine.storage.data)).unwrap();
         assert!(!logs.contains(TEST_PASSWORD));
         let mut config = engine.storage.read().unwrap();
@@ -1264,7 +1299,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            export(
+            export_chatgpt(
                 &profile,
                 &temp.path().join("stale.mawemig"),
                 &pw,

@@ -73,7 +73,7 @@ function Detail({ id }: { id: string }) {
         void manager.refreshLogs().catch(manager.report)
       }}
       onExported={(scope, message) => {
-        notify.success(scope === 'instance' ? t('instances.exportComplete') : t('instances.loginExportComplete'), { description: message || t('instances.exportCompleteHelp') })
+        notify.success(scope === 'login' ? t('instances.loginExportComplete') : t('instances.exportComplete'), { description: message || t('instances.exportCompleteHelp') })
         void manager.refreshLogs().catch(() => {})
       }} />
     {editing && profile && <ProfileEditor profile={profile} close={() => setEditing(false)} />}

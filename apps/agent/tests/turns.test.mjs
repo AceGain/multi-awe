@@ -270,6 +270,7 @@ test('desktop inputs are checked against each action instead of its entire group
     ['multi_awe_config', { action: 'retryIoSampling' }],
     ['multi_awe_migration', { action: 'exportInstance', scope: 'package' }],
     ['multi_awe_migration', { action: 'importInstance', scope: 'instance' }],
+    ['multi_awe_migration', { action: 'importInstance', scope: 'data' }],
     ['multi_awe_migration', { action: 'importInstance', password: 'fixture' }],
     ['multi_awe_migration', { action: 'importInstance', password: null }],
     ['multi_awe_migration', { action: 'exportInstance', scope: 'package', root: null }],
@@ -289,6 +290,8 @@ test('desktop inputs are checked against each action instead of its entire group
       { action: 'createInstance', values })
   }
   assert.equal(parseDesktopToolInput('multi_awe_config', { action: 'createInstance', app: 'other' }), undefined)
+  assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'exportInstance', target: 'Claude Test', scope: 'data' }),
+    { action: 'exportInstance', target: 'Claude Test', values: { scope: 'data' } })
   assert.deepEqual(parseDesktopToolInput('multi_awe_migration', { action: 'importInstance', scope: 'package', note: '', target: null }),
     { action: 'importInstance', values: { scope: 'package', note: '' } })
   for (const app of ['antigravity', 'claude']) {

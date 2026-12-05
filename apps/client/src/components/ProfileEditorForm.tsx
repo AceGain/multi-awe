@@ -199,7 +199,7 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
           {importing && (
             <>
               <Field label={t('migration.importContents')} isGroupLabel inputID="migration-parts"
-                description={t('migration.importContentsHelp')}
+                description={t(app === 'chatgpt' ? 'migration.importContentsHelp' : 'migration.desktopImportContentsHelp')}
                 status={importSelectionValid ? undefined : { type: 'error', message: t('migration.selectImportContents') }}>
                 <div id="migration-parts" role="group" aria-label={t('migration.importContents')} className="flex flex-wrap gap-3">
                   <CheckboxInput label={t('migration.signInData')} value={importLogin} onChange={setImportLogin} isDisabled={busy} />
