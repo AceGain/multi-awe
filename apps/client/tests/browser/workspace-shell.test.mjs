@@ -100,6 +100,69 @@ test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async
   }
 })
 
+test('长实例名在窄侧栏内截断，状态点和操作按钮保持在行内', async t => {
+  const profiles = [
+    ['11111111-1111-4111-8111-111111111111', 'chatgpt', 'GPT A'],
+    ['22222222-2222-4222-8222-222222222222', 'antigravity', 'AGY Origin'],
+    ['33333333-3333-4333-8333-333333333333', 'antigravity', 'Antigravity Credential Verification'],
+    ['44444444-4444-4444-8444-444444444444', 'claude', 'Claude Origin'],
+    ['55555555-5555-4555-8555-555555555555', 'claude', 'Claude Credential Verification'],
+  ].map(([id, app, name]) => ({
+    id, app, name, note: '', color: '#be185d', source: 'managed',
+    root: 'C:/fixture/' + id, proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01',
+  }))
+  for (const width of [336, 220]) {
+    const page = await openWorkspace(t, {
+      profiles,
+      path: '/instances/' + profiles[1].id,
+      runtimes: profiles.map(profile => ({ id: profile.id, state: 'running', visible: true })),
+    })
+    const nav = page.getByRole('navigation', { name: '工作空间导航' })
+    const handle = page.getByRole('separator', { name: '调整侧边栏尺寸' })
+    await nav.getByRole('link', { name: 'AGY Origin', exact: true }).waitFor()
+    const bounds = await handle.boundingBox()
+    const currentWidth = (await nav.boundingBox()).width
+    const x = bounds.x + bounds.width / 2
+    const y = bounds.y + bounds.height / 2
+    if (width < currentWidth) {
+      await handle.press('Home')
+    } else {
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + width - currentWidth, y, { steps: 5 })
+      await page.mouse.up()
+    }
+    await page.mouse.move(900, 40)
+    const navBounds = await nav.boundingBox()
+    assert.ok(Math.abs(navBounds.width - width) <= 1, `Expected sidebar width ${width}, got ${navBounds.width}`)
+    for (const profile of profiles) {
+      const row = nav.locator('.instance-nav-row').filter({ has: page.getByRole('link', { name: profile.name, exact: true }) })
+      const rowBounds = await row.boundingBox()
+      const dotBounds = await row.locator('.instance-nav-status').boundingBox()
+      assert.ok(rowBounds.x + rowBounds.width <= navBounds.x + navBounds.width,
+        `${profile.name} row overflows the ${width}px sidebar`)
+      assert.ok(dotBounds.x + dotBounds.width <= navBounds.x + navBounds.width,
+        `${profile.name} status overflows the ${width}px sidebar`)
+      const statusIsUncovered = await page.evaluate(({ x, y, name }) => {
+        const row = document.elementFromPoint(x, y)?.closest('.instance-nav-row')
+        return row?.querySelector('a')?.getAttribute('aria-label') === name
+      }, { x: dotBounds.x + dotBounds.width / 2, y: dotBounds.y + dotBounds.height / 2, name: profile.name })
+      assert.ok(statusIsUncovered, `${profile.name} status is covered at ${width}px`)
+      if (width === 220 && profile.name.endsWith('Credential Verification')) {
+        const labelIsTruncated = await row.getByRole('link').evaluate(link =>
+          [...link.querySelectorAll('*')].some(node =>
+            getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth))
+        assert.ok(labelIsTruncated, `${profile.name} should truncate at ${width}px`)
+      }
+      await row.hover()
+      const menuBounds = await row.getByRole('button').boundingBox()
+      assert.ok(menuBounds.x + menuBounds.width <= navBounds.x + navBounds.width,
+        `${profile.name} menu overflows the ${width}px sidebar`)
+      await page.mouse.move(900, 40)
+    }
+  }
+})
+
 for (const theme of ['light', 'dark']) {
   test(`侧栏状态点与实例列表和详情徽章一致（${theme}）`, async t => {
     const id = '11111111-1111-4111-8111-111111111111'
