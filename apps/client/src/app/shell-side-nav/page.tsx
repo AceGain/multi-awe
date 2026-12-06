@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Badge } from '@astryxdesign/core/Badge'
 import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import { ContextMenu } from '@astryxdesign/core/ContextMenu'
@@ -57,14 +57,20 @@ type SidebarProps = {
   edit: (id?: string) => void
 }
 
-function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
+function InstanceNavItem({ profile, manager, selected, closeDrawer, edit, isMoreMenuOpen, onMoreMenuChange, onContextMenuOpen }: {
   profile: Profile; manager: ReturnType<typeof useManagerStore>; selected: boolean
+  isMoreMenuOpen: boolean
+  onMoreMenuChange: (id: string, open: boolean) => void
+  onContextMenuOpen: () => void
 } & Pick<SidebarProps, 'closeDrawer' | 'edit'>) {
   const t = useTranslate()
   const navigate = useNavigate()
   const [keyboardMenu, setKeyboardMenu] = useState(false)
   const openedWithPointer = useRef(false)
   const { id, name } = profile
+  const moreMenuTriggerRef = useCallback((trigger: HTMLSpanElement | null) => {
+    if (trigger) return () => onMoreMenuChange(id, false)
+  }, [id, onMoreMenuChange])
   const status = instanceStatus(manager, id, t)
   const path = '/instances/' + encodeURIComponent(id)
   const focus = manager.canFocus(id)
@@ -79,7 +85,7 @@ function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
     { label: t('sidebar.edit'), icon: <Pencil size={16} />, isDisabled: !!(manager.busy[id] || manager.busy.saveProfile), onClick: () => edit(id) },
     { label: t('sidebar.openData'), icon: <FolderOpen size={16} />, isDisabled: !!manager.busy.folder, onClick: () => void manager.openFolder('profile', id) },
   ]
-  return <ContextMenu label={menuLabel} items={items}>
+  return <ContextMenu label={menuLabel} items={items} onOpenChange={open => { if (open) onContextMenuOpen() }}>
     <div className="instance-nav-row" data-keyboard-menu={keyboardMenu || undefined}
       onPointerLeave={() => setKeyboardMenu(false)} onPointerDown={() => setKeyboardMenu(false)}>
       <SideNavItem label={name} aria-label={name} aria-description={status.label} href={'#' + path}
@@ -88,13 +94,16 @@ function InstanceNavItem({ profile, manager, selected, closeDrawer, edit }: {
           {status.state !== 'stopped' && <span className="instance-nav-status absolute inline-flex pointer-events-none">
             <InstanceStatusBadge {...status} dot />
           </span>}
-          <span className="instance-nav-menu" onFocus={event => {
+          <span className="instance-nav-menu" ref={moreMenuTriggerRef} onFocus={event => {
             if (!event.currentTarget.contains(event.target)) return
             setKeyboardMenu(!openedWithPointer.current && event.target.matches(':focus-visible'))
             openedWithPointer.current = false
           }}
             onBlur={() => setKeyboardMenu(false)}>
-            <MoreMenu size="sm" label={menuLabel} items={items} onOpenChange={open => { if (open) openedWithPointer.current = !keyboardMenu }} />
+            <MoreMenu size="sm" label={menuLabel} items={items} isMenuOpen={isMoreMenuOpen} onOpenChange={open => {
+              if (open) openedWithPointer.current = !keyboardMenu
+              onMoreMenuChange(id, open)
+            }} />
           </span>
         </span>} />
     </div>
@@ -110,6 +119,13 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
   const openSettings = useOpenSettings()
   const { shortcuts } = usePreferencesStore()
   const [hoveredAction, setHoveredAction] = useState<NavigationAction>()
+  const [openMoreMenuId, setOpenMoreMenuId] = useState<string>()
+
+  const changeMoreMenu = useCallback((id: string, open: boolean) => {
+    if (open) setOpenMoreMenuId(id)
+    else setOpenMoreMenuId(current => current === id ? undefined : current)
+  }, [])
+
   function shortcutProps(action: NavigationAction, idleContent?: ReactNode) {
     const label = t(navigationLabels[action])
     const keys = shortcutLabel(shortcuts[action])
@@ -161,7 +177,9 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
         return <SideNavItem key={app} label={appLabels[app]} aria-label={appLabels[app]} icon={collapsed && <AppMark app={app} />} collapsible>
           <VStack gap={0.5} className="instance-nav-items">
             {profiles.map(profile => <InstanceNavItem key={profile.id} profile={profile} manager={manager}
-              selected={detail?.params.id === profile.id} closeDrawer={closeDrawer} edit={edit} />)}
+              selected={detail?.params.id === profile.id} closeDrawer={closeDrawer} edit={edit}
+              isMoreMenuOpen={openMoreMenuId === profile.id} onMoreMenuChange={changeMoreMenu}
+              onContextMenuOpen={() => setOpenMoreMenuId(undefined)} />)}
           </VStack>
         </SideNavItem>
       })}

@@ -100,6 +100,36 @@ test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async
   }
 })
 
+test('侧栏的溢出菜单和右键菜单互相切换，操作作用于当前实例', async t => {
+  const page = await openWorkspace(t, { path: '/settings' })
+  const nav = page.getByRole('navigation', { name: '工作空间导航' })
+  const firstProfile = nav.getByRole('link', { name: '测试 A', exact: true })
+  const secondProfile = nav.getByRole('link', { name: '测试 B', exact: true })
+  const firstOverflow = nav.getByRole('button', { name: '测试 A操作', exact: true })
+  const menu = page.getByRole('menu')
+
+  await firstProfile.hover()
+  await firstOverflow.click()
+  await menu.waitFor()
+
+  await firstProfile.click({ button: 'right', position: { x: 12, y: 12 } })
+  assert.equal(await menu.count(), 1)
+  assert.equal(await firstOverflow.getAttribute('aria-expanded'), 'false')
+
+  await firstOverflow.click()
+  assert.equal(await menu.count(), 1)
+  assert.equal(await firstOverflow.getAttribute('aria-expanded'), 'true')
+
+  await secondProfile.click({ button: 'right', position: { x: 12, y: 12 } })
+  assert.equal(await menu.count(), 1)
+  assert.equal(await firstOverflow.getAttribute('aria-expanded'), 'false')
+
+  await menu.getByRole('menuitem', { name: '打开资料目录' }).click()
+  await menu.waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => window.testRequests.some(request =>
+    request.action === 'openFolder' && request.id === '22222222-2222-4222-8222-222222222222'))
+})
+
 test('长实例名在窄侧栏内截断，状态点和操作按钮保持在行内', async t => {
   const profiles = [
     ['11111111-1111-4111-8111-111111111111', 'chatgpt', 'GPT A'],
@@ -383,8 +413,19 @@ test('侧栏支持拖动调宽，折叠后仍可通过应用分组操作实例',
   await page.mouse.up()
   assert.ok((await nav.boundingBox()).width > defaultWidth + 50)
 
+  const profile = nav.getByRole('link', { name: '测试 A', exact: true })
+  const overflow = nav.getByRole('button', { name: '测试 A操作', exact: true })
+  await profile.hover()
+  await overflow.click()
+  await page.getByRole('menu').waitFor()
+  await page.keyboard.press('Control+b')
+  await profile.waitFor({ state: 'hidden' })
+  await page.keyboard.press('Control+b')
+  await profile.waitFor()
+  assert.equal(await overflow.getAttribute('aria-expanded'), 'false')
+
   await nav.getByRole('button', { name: 'ChatGPT' }).click()
-  await nav.getByRole('link', { name: '测试 A' }).waitFor({ state: 'hidden' })
+  await profile.waitFor({ state: 'hidden' })
   await page.keyboard.press('Control+b')
   const group = nav.getByRole('button', { name: 'ChatGPT' })
   await group.press('Enter')
