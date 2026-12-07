@@ -732,6 +732,7 @@
   "settings.appearanceDescription": "Choose the app’s theme and display language.",
   "settings.assistantDescription": "Configure the assistant workspace, provider, model, and web search.",
   "settings.browseDefaultRoot": "Choose default data folder",
+  "settings.back": "Back",
   "settings.categories": "Settings categories",
   "settings.configFailed": "Could not load configuration",
   "settings.data": "Data",

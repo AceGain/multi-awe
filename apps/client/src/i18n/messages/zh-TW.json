@@ -732,6 +732,7 @@
   "settings.appearanceDescription": "選擇介面主題和顯示語言。",
   "settings.assistantDescription": "設定助手目錄、供應商、模型和網頁搜尋。",
   "settings.browseDefaultRoot": "選擇預設資料目錄",
+  "settings.back": "返回",
   "settings.categories": "設定分類",
   "settings.configFailed": "設定讀取失敗",
   "settings.data": "數據",

@@ -42,7 +42,7 @@ async function openMaintenance(t) {
   }, [chat, antigravity])
   await page.getByRole('link', { name: '设置', exact: true }).click()
   const settings = page.getByRole('region', { name: '设置', exact: true })
-  await settings.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: '登录维护', exact: true }).click()
+  await page.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: '登录维护', exact: true }).click()
   await page.waitForURL('**/#/settings/maintenance')
   const panel = settings.getByRole('region', { name: '登录维护', exact: true })
   const work = panel.getByRole('region', { name: 'Work' })

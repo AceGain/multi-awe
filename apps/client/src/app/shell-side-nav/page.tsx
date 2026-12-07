@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Activity, useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Badge } from '@astryxdesign/core/Badge'
 import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import { ContextMenu } from '@astryxdesign/core/ContextMenu'
@@ -9,7 +9,9 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { VStack } from '@astryxdesign/core/Stack'
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router'
 import { appLabels, ProfileAppSchema, type Profile } from '@multi-awe/shared'
-import { Bot, Boxes, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
+import { ArrowLeft, Bot, Boxes, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
+import SettingsNavigation from '@/app/settings/SettingsNavigation'
+import { settingsSectionForPath } from '@/app/settings/panels'
 import CommandSearchInput from '@/components/CommandSearchInput'
 import InstanceMark, { AppMark } from '@/components/InstanceMark'
 import { InstanceStatusBadge, instanceStatus } from '@/components/InstanceControls'
@@ -19,7 +21,7 @@ import { desktop } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
 import { navigationLabels, shortcutLabel, type NavigationAction } from '@/lib/navigation-shortcuts'
-import { settingsPaths, useOpenSettings } from '@/lib/settings-navigation'
+import { settingsPaths, useLeaveSettings, useOpenSettings } from '@/lib/settings-navigation'
 
 const links = [
   { id: '/assistant', label: 'assistant.title', icon: Bot },
@@ -117,6 +119,7 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
   const detail = useMatch('/instances/:id')
   const settings = useMatch('/settings/*')
   const openSettings = useOpenSettings()
+  const leaveSettings = useLeaveSettings()
   const { shortcuts } = usePreferencesStore()
   const [hoveredAction, setHoveredAction] = useState<NavigationAction>()
   const [openMoreMenuId, setOpenMoreMenuId] = useState<string>()
@@ -142,47 +145,54 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
       </>,
     }
   }
-  return <SideNav aria-label={t('sidebar.workspaceNavigation')}
+  return <SideNav aria-label={t(settings ? 'settings.categories' : 'sidebar.workspaceNavigation')}
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
     resizable={{ defaultWidth: 256, minWidth: 220, maxWidth: 420 }}
-    footer={<SideNavSection title={t('settings.title')} isHeaderHidden>
+    header={settings && <SideNavItem label={t('settings.back')} icon={<ArrowLeft size={17} />} onClick={() => {
+      closeDrawer()
+      leaveSettings()
+    }} />}
+    footer={!settings && <SideNavSection title={t('settings.title')} isHeaderHidden>
       <SideNavItem {...shortcutProps('settings')} href={'#' + settingsPaths.appearance}
-        isSelected={!!settings} icon={<Settings size={17} />} onClick={event => {
+        icon={<Settings size={17} />} onClick={event => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
           event.preventDefault()
           closeDrawer()
           openSettings()
         }} />
     </SideNavSection>}>
-    <SideNavSection title={t('sidebar.navigation')} isHeaderHidden>
-      <SideNavItem {...shortcutProps('create')} aria-haspopup="dialog" aria-expanded={createOpen}
-        icon={<Plus size={17} />} isDisabled={!desktop || !manager.config} onClick={() => edit()} />
-      <SideNavItem {...shortcutProps('search')} aria-haspopup="dialog" aria-expanded={commandOpen}
-        icon={<Search size={17} />} onClick={search} />
-      {links.map(({ id, icon: Icon }) => <SideNavItem key={id} href={'#' + id}
-        {...shortcutProps(id === '/instances' ? 'instances' : 'assistant',
-          id === '/instances' && <Badge variant="neutral" label={String(manager.profiles.length)} />)}
-        isSelected={!!matchPath(id, pathname)} icon={<Icon size={17} />} onClick={closeDrawer}
-        aria-description={id === '/instances' ? t('sidebar.instanceCount', { count: manager.profiles.length }) : undefined} />)}
-    </SideNavSection>
-    {(manager.loading || manager.profiles.length > 0) && <Divider />}
-    {manager.loading && !manager.config && <div role="status" className="grid gap-2 px-3 py-2">
-      <span className="sr-only">{t('sidebar.readingInstances')}</span>
-      <Skeleton width="80%" height={16} /><Skeleton width="65%" height={16} />
-    </div>}
-    {manager.profiles.length > 0 && <SideNavSection title={t('instances.title')} isHeaderHidden>
-      {ProfileAppSchema.options.map(app => {
-        const profiles = manager.profiles.filter(profile => profile.app === app)
-        if (!profiles.length) return null
-        return <SideNavItem key={app} label={appLabels[app]} aria-label={appLabels[app]} icon={collapsed && <AppMark app={app} />} collapsible>
-          <VStack gap={0.5} className="instance-nav-items">
-            {profiles.map(profile => <InstanceNavItem key={profile.id} profile={profile} manager={manager}
-              selected={detail?.params.id === profile.id} closeDrawer={closeDrawer} edit={edit}
-              isMoreMenuOpen={openMoreMenuId === profile.id} onMoreMenuChange={changeMoreMenu}
-              onContextMenuOpen={() => setOpenMoreMenuId(undefined)} />)}
-          </VStack>
-        </SideNavItem>
-      })}
-    </SideNavSection>}
+    {settings && <SettingsNavigation section={settingsSectionForPath(pathname)} collapsed={collapsed} closeDrawer={closeDrawer} />}
+    <Activity mode={settings ? 'hidden' : 'visible'}>
+      <SideNavSection title={t('sidebar.navigation')} isHeaderHidden>
+        <SideNavItem {...shortcutProps('create')} aria-haspopup="dialog" aria-expanded={createOpen}
+          icon={<Plus size={17} />} isDisabled={!desktop || !manager.config} onClick={() => edit()} />
+        <SideNavItem {...shortcutProps('search')} aria-haspopup="dialog" aria-expanded={commandOpen}
+          icon={<Search size={17} />} onClick={search} />
+        {links.map(({ id, icon: Icon }) => <SideNavItem key={id} href={'#' + id}
+          {...shortcutProps(id === '/instances' ? 'instances' : 'assistant',
+            id === '/instances' && <Badge variant="neutral" label={String(manager.profiles.length)} />)}
+          isSelected={!!matchPath(id, pathname)} icon={<Icon size={17} />} onClick={closeDrawer}
+          aria-description={id === '/instances' ? t('sidebar.instanceCount', { count: manager.profiles.length }) : undefined} />)}
+      </SideNavSection>
+      {(manager.loading || manager.profiles.length > 0) && <Divider />}
+      {manager.loading && !manager.config && <div role="status" className="grid gap-2 px-3 py-2">
+        <span className="sr-only">{t('sidebar.readingInstances')}</span>
+        <Skeleton width="80%" height={16} /><Skeleton width="65%" height={16} />
+      </div>}
+      {manager.profiles.length > 0 && <SideNavSection title={t('instances.title')} isHeaderHidden>
+        {ProfileAppSchema.options.map(app => {
+          const profiles = manager.profiles.filter(profile => profile.app === app)
+          if (!profiles.length) return null
+          return <SideNavItem key={app} label={appLabels[app]} aria-label={appLabels[app]} icon={collapsed && <AppMark app={app} />} collapsible>
+            <VStack gap={0.5} className="instance-nav-items">
+              {profiles.map(profile => <InstanceNavItem key={profile.id} profile={profile} manager={manager}
+                selected={detail?.params.id === profile.id} closeDrawer={closeDrawer} edit={edit}
+                isMoreMenuOpen={openMoreMenuId === profile.id} onMoreMenuChange={changeMoreMenu}
+                onContextMenuOpen={() => setOpenMoreMenuId(undefined)} />)}
+            </VStack>
+          </SideNavItem>
+        })}
+      </SideNavSection>}
+    </Activity>
   </SideNav>
 }

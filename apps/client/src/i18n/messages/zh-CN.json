@@ -732,6 +732,7 @@
   "settings.appearanceDescription": "选择界面主题和显示语言。",
   "settings.assistantDescription": "配置助手目录、供应商、模型和网页搜索。",
   "settings.browseDefaultRoot": "选择默认资料目录",
+  "settings.back": "返回",
   "settings.categories": "设置分类",
   "settings.configFailed": "配置读取失败",
   "settings.data": "数据",

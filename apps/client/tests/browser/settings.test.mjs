@@ -97,7 +97,7 @@ async function openSection(t, section, fixture = {}) {
   if (fixture.corrupt) await page.getByRole('alertdialog').getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('link', { name: '设置', exact: true }).click()
   const settings = page.getByRole('region', { name: '设置', exact: true })
-  await settings.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: section, exact: true }).click()
+  await page.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: section, exact: true }).click()
   return { page, settings: settings.getByRole('region', { name: section, exact: true }) }
 }
 
@@ -126,44 +126,48 @@ test('应用内更新可稍后处理，验证失败后可以重试', async t => 
   ])
 })
 
-test('窄屏设置横向切换分类，搜索支持键盘，取消搜索保留表单草稿', async t => {
+test('窄屏在侧栏抽屉切换和搜索设置，取消搜索保留表单草稿，直接打开设置可返回实例列表', async t => {
   const page = await openWorkspace(t, { path: '/settings/general', viewport: { width: 390, height: 720 }, initialize: installSettingsFixture })
   const settings = page.getByRole('region', { name: '设置', exact: true })
-  const nav = settings.getByRole('navigation', { name: '设置分类' })
+  const toggle = page.getByRole('button', { name: '展开或折叠侧栏' })
+  const drawer = page.getByRole('dialog')
+  const nav = drawer.getByRole('navigation')
   const appearance = nav.getByRole('button', { name: '外观', exact: true })
   const general = nav.getByRole('button', { name: '常规', exact: true })
   const path = settings.getByLabel('默认资料根目录', { exact: true })
   await path.fill('C:/fixture/unsaved')
+  await toggle.click()
+  await general.waitFor()
   assert.equal(await general.getAttribute('aria-current'), 'page')
-  const [first, second] = await nav.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()))
-  assert.ok(second.left >= first.right && Math.abs(second.top - first.top) < 2,
-    'Expected horizontal section buttons: ' + JSON.stringify([first, second]))
 
-  const search = settings.getByRole('combobox', { name: '搜索设置' })
+  const search = nav.getByRole('combobox', { name: '搜索设置' })
   await search.fill('代理')
-  await settings.getByRole('option', { name: /默认代理/ }).waitFor()
+  await nav.getByRole('option', { name: /默认代理/ }).waitFor()
   await search.press('Escape')
-  await path.waitFor()
   assert.equal(await search.inputValue(), '')
+  await page.keyboard.press('Escape')
+  await drawer.waitFor({ state: 'hidden' })
   assert.equal(await path.inputValue(), 'C:/fixture/unsaved')
 
-  await page.setViewportSize({ width: 1200, height: 760 })
-  await page.waitForFunction(() => {
-    const buttons = document.querySelector('nav[aria-label="设置分类"]')?.querySelectorAll('button')
-    return buttons?.length >= 2 && buttons[1].getBoundingClientRect().top >= buttons[0].getBoundingClientRect().bottom
-  })
-  assert.equal(await path.inputValue(), 'C:/fixture/unsaved')
-  await page.setViewportSize({ width: 390, height: 720 })
+  await toggle.click()
   await appearance.click()
   await page.waitForURL('**/#/settings')
+  await drawer.waitFor({ state: 'hidden' })
   await settings.getByRole('region', { name: '外观', exact: true }).waitFor()
+  await toggle.click()
   assert.equal(await appearance.getAttribute('aria-current'), 'page')
   await search.fill('代理')
-  await settings.getByRole('option', { name: /默认代理/ }).waitFor()
+  await nav.getByRole('option', { name: /默认代理/ }).waitFor()
   await search.press('Enter')
   await page.waitForURL('**/#/settings/general')
+  await drawer.waitFor({ state: 'hidden' })
   await settings.getByRole('region', { name: '常规', exact: true }).waitFor()
+  await toggle.click()
   assert.equal(await search.inputValue(), '')
+  await drawer.getByRole('button', { name: '返回', exact: true }).click()
+  await page.waitForURL('**/#/instances')
+  await drawer.waitFor({ state: 'hidden' })
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
 })
 
 test('助手设置可在启动聊天服务前保存配置，工具栏入口聚焦供应商名称', async t => {
@@ -183,6 +187,8 @@ test('助手设置可在启动聊天服务前保存配置，工具栏入口聚�
   await model.getByText('配置已保存', { exact: true }).waitFor()
   assert.equal(await page.evaluate(() => window.settingsCalls.some(call =>
     call.cmd === 'assistant_endpoint' || call.cmd === 'assistant_conversation_load' || call.path)), false)
+  const back = page.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: '返回', exact: true })
+  await back.click()
   await page.getByRole('link', { name: '助手', exact: true }).click()
   await page.waitForURL('**/#/assistant')
   await page.waitForFunction(() => window.settingsCalls.some(call => call.path === '/api/assistant' && call.body.model === 'gpt-5'))
@@ -195,7 +201,7 @@ test('助手设置可在启动聊天服务前保存配置，工具栏入口聚�
   await model.getByText('配置已保存', { exact: true }).waitFor()
   await page.waitForFunction(() => typeof window.releaseModelChange === 'function')
   await page.evaluate(() => window.releaseModelChange())
-  await page.goBack()
+  await back.click()
   await page.waitForURL('**/#/assistant')
   await page.getByRole('region', { name: 'MultiAWE 助手对话' }).waitFor()
 })
@@ -240,9 +246,10 @@ test('display language updates navigation, settings search, and native configura
   const settings = page.getByRole('region', { name: 'Settings', exact: true })
   await settings.getByRole('heading', { name: 'Appearance', exact: true }).waitFor()
   await settings.getByRole('radio', { name: 'Dark', exact: true }).waitFor()
-  const search = settings.getByRole('combobox', { name: 'Search settings' })
+  const nav = page.getByRole('navigation', { name: 'Settings categories' })
+  const search = nav.getByRole('combobox', { name: 'Search settings' })
   await search.fill('proxy')
-  await settings.getByRole('option', { name: /Network proxy/ }).waitFor()
+  await nav.getByRole('option', { name: /Network proxy/ }).waitFor()
   await search.press('Enter')
   await page.waitForURL('**/#/settings/general')
   const general = settings.getByRole('region', { name: 'General', exact: true })
@@ -252,7 +259,7 @@ test('display language updates navigation, settings search, and native configura
   assert.deepEqual(await page.evaluate(() => window.testRequests.find(request => request.action === 'saveSettings').settings), {
     defaultRoot: 'C:/fixture', defaultProxy: { mode: 'system', url: '' }, closeBehavior: 'tray', theme: 'dark', locale: 'en-US',
   })
-  await page.getByRole('link', { name: 'Instances', exact: true }).click()
+  await nav.getByRole('button', { name: 'Back', exact: true }).click()
   await page.getByRole('region', { name: 'Instance list' }).waitFor()
   await page.getByRole('link', { name: 'Assistant', exact: true }).waitFor()
   await page.getByText('2 instances · 0 running', { exact: true }).waitFor()
