@@ -21,7 +21,7 @@ export default function SettingsNavigation({ section, collapsed, closeDrawer }: 
   }
 
   return <>
-    {!collapsed && <VStack gap={2} paddingInline={3} paddingBlockEnd={2}>
+    {!collapsed && <VStack gap={2} paddingBlockEnd={2}>
       <SettingsSearchInput search={search} />
       {search.isActive && <SettingsSearchResults search={search} />}
     </VStack>}
