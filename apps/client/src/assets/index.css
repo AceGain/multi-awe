@@ -139,6 +139,11 @@ html:has(.desktop-shell) :is([data-slot="dialog-content"], [data-slot="alert-dia
   }
 }
 
+/* Center the visible Chinese label glyphs against the navigation icons. */
+:is(a, button):where(.astryx-side-nav-item, .astryx-side-nav-item > *) > span:lang(zh):not([aria-hidden], :has(*)) {
+  translate: 0 0.0625rem;
+}
+
 /* The collapsible group's grid item must shrink below the longest instance name. */
 [role="group"] > :has(> .instance-nav-items) { min-inline-size: 0; }
 

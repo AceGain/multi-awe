@@ -3,6 +3,7 @@ import { Badge } from '@astryxdesign/core/Badge'
 import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import { ContextMenu } from '@astryxdesign/core/ContextMenu'
 import { Divider } from '@astryxdesign/core/Divider'
+import { Icon } from '@astryxdesign/core/Icon'
 import { MoreMenu } from '@astryxdesign/core/MoreMenu'
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -148,13 +149,13 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
   return <SideNav aria-label={t(settings ? 'settings.categories' : 'sidebar.workspaceNavigation')}
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
     resizable={{ defaultWidth: 256, minWidth: 220, maxWidth: 420 }}
-    header={settings && <SideNavItem label={t('settings.back')} icon={<ArrowLeft size={17} />} onClick={() => {
+    header={settings && <SideNavItem label={t('settings.back')} icon={<Icon icon={ArrowLeft} size="sm" />} onClick={() => {
       closeDrawer()
       leaveSettings()
     }} />}
     footer={!settings && <SideNavSection title={t('settings.title')} isHeaderHidden>
       <SideNavItem {...shortcutProps('settings')} href={'#' + settingsPaths.appearance}
-        icon={<Settings size={17} />} onClick={event => {
+        icon={<Icon icon={Settings} size="sm" />} onClick={event => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
           event.preventDefault()
           closeDrawer()
@@ -165,13 +166,13 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
     <Activity mode={settings ? 'hidden' : 'visible'}>
       <SideNavSection title={t('sidebar.navigation')} isHeaderHidden>
         <SideNavItem {...shortcutProps('create')} aria-haspopup="dialog" aria-expanded={createOpen}
-          icon={<Plus size={17} />} isDisabled={!desktop || !manager.config} onClick={() => edit()} />
+          icon={<Icon icon={Plus} size="sm" />} isDisabled={!desktop || !manager.config} onClick={() => edit()} />
         <SideNavItem {...shortcutProps('search')} aria-haspopup="dialog" aria-expanded={commandOpen}
-          icon={<Search size={17} />} onClick={search} />
-        {links.map(({ id, icon: Icon }) => <SideNavItem key={id} href={'#' + id}
+          icon={<Icon icon={Search} size="sm" />} onClick={search} />
+        {links.map(({ id, icon }) => <SideNavItem key={id} href={'#' + id}
           {...shortcutProps(id === '/instances' ? 'instances' : 'assistant',
             id === '/instances' && <Badge variant="neutral" label={String(manager.profiles.length)} />)}
-          isSelected={!!matchPath(id, pathname)} icon={<Icon size={17} />} onClick={closeDrawer}
+          isSelected={!!matchPath(id, pathname)} icon={<Icon icon={icon} size="sm" />} onClick={closeDrawer}
           aria-description={id === '/instances' ? t('sidebar.instanceCount', { count: manager.profiles.length }) : undefined} />)}
       </SideNavSection>
       {(manager.loading || manager.profiles.length > 0) && <Divider />}
