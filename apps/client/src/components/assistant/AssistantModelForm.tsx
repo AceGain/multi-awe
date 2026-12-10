@@ -9,6 +9,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { useAssistantStore, type AssistantProfile } from '@/stores/assistant'
 import SettingsRow from '../SettingsRow'
+import { FieldHelp } from '../FormFields'
 import AssistantModelPicker, { providerPattern } from './AssistantModelPicker'
 import { useTranslate } from '@/i18n'
 
@@ -219,12 +220,12 @@ export default function AssistantModelForm({ providerInputRef }: Props) {
           modelId={draft.modelId} disabled={disabled} error={submitted ? modelError : undefined} onChange={value => update('modelId', value)} />
         {numeric('maxOutputTokens', t('model.maxOutputTokens'), t('model.modelDefault'), 1, 200000, 1)}
       </div>
-      {supportsAssistantReasoning(endpoint) && <Field label={t('assistant.reasoningEffort')} inputID={id + 'effort'} isGroupLabel
-        description={t('model.reasoningHelp')}>
-        <SegmentedControl label={t('assistant.reasoningEffort')} id={id + 'effort'} value={draft.reasoningEffort ?? 'default'} isDisabled={disabled}
+      {supportsAssistantReasoning(endpoint) && <Field label={t('assistant.reasoningEffort')} inputID={id + 'effort'} isGroupLabel statusVariant="detached">
+        <SegmentedControl label={t('assistant.reasoningEffort')} id={id + 'effort'} aria-describedby={id + 'effort-help'} value={draft.reasoningEffort ?? 'default'} isDisabled={disabled}
           onChange={value => { if (value === 'default' || value === 'low' || value === 'medium' || value === 'high') update('reasoningEffort', value === 'default' ? undefined : value) }}>
           {reasoningOptions.map(({ value, label }) => <SegmentedControlItem key={value} value={value} label={t(label)} />)}
         </SegmentedControl>
+        <FieldHelp id={id + 'effort-help'}>{t('model.reasoningHelp')}</FieldHelp>
       </Field>}
       <div className="grid gap-4 @min-[32rem]/settings:grid-cols-3">
         {runtimeFields.map(({ name, label, placeholder, min, max, step }) => numeric(name, t(label), t(placeholder), min, max, step))}

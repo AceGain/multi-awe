@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openWorkspace } from './workspace.mjs'
+import { assertFieldLayout } from './field-layout.mjs'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const path = '/instances/' + id
@@ -166,8 +167,13 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
   assert.ok(optionsBox && helpBox && pathBox)
   assert.ok(optionsBox.y + optionsBox.height <= helpBox.y)
   assert.ok(helpBox.y + helpBox.height <= pathBox.y)
+  assert.equal(await dialog.getByRole('textbox', { name: '保存位置', exact: true }).getAttribute('placeholder'), '选择 .mawemig 文件的保存位置')
+  await dialog.getByText('请使用新文件名，不能覆盖已有文件。', { exact: true }).waitFor()
+  await assertFieldLayout(dialog, 'export-path', '选择保存位置')
+  await assertFieldLayout(dialog, 'export-password')
   await submit.click()
   assert.equal(await savePath.getAttribute('aria-invalid'), 'true')
+  await assertFieldLayout(dialog, 'export-path', '选择保存位置')
   await dialog.getByRole('button', { name: '选择保存位置' }).click()
   await password.fill('短')
   await confirmation.fill('不一致')
@@ -253,6 +259,8 @@ test('停用的 ChatGPT 实例可以原地更新登录状态，失败时可重�
   const password = dialog.getByLabel('迁移包密码')
   await submit.click()
   await dialog.getByText('请选择迁移包文件。', { exact: true }).waitFor()
+  await assertFieldLayout(dialog, 'login-update-package', '选择导入文件')
+  assert.equal(await password.getAttribute('aria-invalid'), 'true')
   await dialog.getByRole('button', { name: '选择导入文件' }).click()
   await dialog.locator('input[value="C:/fixture/test.mawemig"]').waitFor()
   await password.fill('package-test-password')

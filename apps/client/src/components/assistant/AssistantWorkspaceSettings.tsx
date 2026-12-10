@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { chooseDirectory } from '@/services/native'
-import DirectoryField from '../DirectoryField'
+import { PathField } from '../FormFields'
 import SettingsRow from '../SettingsRow'
 import { useTranslate } from '@/i18n'
 
@@ -68,7 +68,7 @@ export default function AssistantWorkspaceSettings() {
 
   return <SettingsRow title={t('settings.data')}>
     {config ? <form className="grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); void save(directory.trim() || null) }}>
-      <DirectoryField id="assistant-workspace-directory" label={t('settings.workspace')} value={directory} placeholder={config.defaultDirectory}
+      <PathField id="assistant-workspace-directory" label={t('settings.workspace')} value={directory} placeholder={config.defaultDirectory}
         description={t('assistantSettings.workspaceHelp')}
         status={error ? { type: 'error', message: error } : undefined} isDisabled={busy} onChange={change}
         browseLabel={t('assistantSettings.chooseWorkspace')} onBrowse={browse} />

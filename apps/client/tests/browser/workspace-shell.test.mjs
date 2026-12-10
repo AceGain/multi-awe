@@ -435,6 +435,7 @@ test('工作空间与设置共用侧栏宽度，返回实例时保留分组折�
   assert.equal(searchFrame.width, categoryRow.width)
   await general.click()
   await page.waitForURL('**/#/settings/general')
+  await page.getByRole('heading', { level: 2, name: '常规', exact: true }).waitFor()
   assert.equal(await general.getAttribute('aria-current'), 'page')
   await categories.getByRole('button', { name: '返回', exact: true }).click()
   await page.waitForURL('**/' + detail)

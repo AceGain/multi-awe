@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
-import { IconButton } from '@astryxdesign/core/IconButton'
-import { TextInput } from '@astryxdesign/core/TextInput'
-import { FolderOpen } from 'lucide-react'
+import { FormTextField, PathField } from './FormFields'
 import type { Profile } from '@multi-awe/shared'
 import { useTranslate } from '@/i18n'
 import { native } from '@/services/native'
@@ -17,6 +15,9 @@ export default function InstanceLoginUpdateDialog({ profile, canUpdate, onUpdate
   const t = useTranslate()
   const [path, setPath] = useState('')
   const [password, setPassword] = useState('')
+  const [showErrors, setShowErrors] = useState(false)
+  const passwordLength = Array.from(password).length
+  const passwordInvalid = passwordLength < 6 || passwordLength > 1024
   const [error, setError] = useState('')
   const [updating, setUpdating] = useState(false)
   const pending = useRef(false)
@@ -44,12 +45,15 @@ export default function InstanceLoginUpdateDialog({ profile, canUpdate, onUpdate
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!canUpdate || pending.current) return
-    if (!path.trim()) { setError(t('migration.selectPackage')); return }
-    const length = Array.from(password).length
-    if (length < 6 || length > 1024) { setError(t('migration.passwordLength')); return }
+    setError('')
+    if (!path.trim() || passwordInvalid) {
+      setShowErrors(true)
+      document.getElementById(!path.trim() ? 'login-update-package' : 'login-update-password')?.focus()
+      return
+    }
+    setShowErrors(false)
     pending.current = true
     setUpdating(true)
-    setError('')
     setPassword('')
     try {
       await native({ action: 'updateInstanceLogin', id: profile.id, path: path.trim(), password })
@@ -71,13 +75,13 @@ export default function InstanceLoginUpdateDialog({ profile, canUpdate, onUpdate
             subtitle={t('migration.updateLoginDescription', { name: profile.name })} />
         </div>
         <form id="instance-login-update-form" className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5" onSubmit={submit}>
-          <div className="flex items-end gap-2">
-            <TextInput id="login-update-package" label={t('migration.package')} placeholder={t('migration.filePlaceholder')}
-              width="100%" value={path} isDisabled={updating} onChange={value => { setPath(value); setError('') }} />
-            <IconButton label={t('migration.browseImport')} icon={<FolderOpen size={16} />} onClick={browse} isDisabled={updating} />
-          </div>
-          <TextInput id="login-update-password" label={t('migration.password')} type="password" autoComplete="off"
-            value={password} width="100%" isDisabled={updating}
+          <PathField id="login-update-package" label={t('migration.package')} placeholder={t('migration.filePlaceholder')}
+            value={path} isDisabled={updating} onChange={value => { setPath(value); setError('') }}
+            status={showErrors && !path.trim() ? { type: 'error', message: t('migration.selectPackage') } : undefined}
+            browseLabel={t('migration.browseImport')} onBrowse={browse} />
+          <FormTextField id="login-update-password" label={t('migration.password')} type="password" autoComplete="off"
+            value={password} isDisabled={updating} description={t('migration.passwordLength')}
+            status={showErrors && passwordInvalid ? { type: 'error', message: t('migration.passwordLength') } : undefined}
             onChange={value => { setPassword(value); setError('') }} />
           {!canUpdate && <p role="status">{t('migration.stopToUpdateLogin')}</p>}
           {error && <p role="alert" className="text-(--color-text-error)">{error}</p>}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openWorkspace } from './workspace.mjs'
+import { assertFieldLayout } from './field-layout.mjs'
 
 function installSettingsFixture(options = {}) {
   const profile = options.saved && {
@@ -216,6 +217,7 @@ test('settings validate root and proxy, check the proxy, and save native default
   await settings.getByLabel('HTTP 代理地址').fill('not a proxy')
   await settings.getByRole('button', { name: '保存设置' }).click()
   await settings.getByText('请选择默认资料位置', { exact: true }).waitFor()
+  await assertFieldLayout(settings, 'default-root', '选择默认资料目录')
   await settings.getByText(/^手动代理须为/).waitFor()
   assert.equal(await page.evaluate(() => window.testRequests.some(request => request.action === 'saveSettings')), false)
   await settings.getByRole('button', { name: '选择默认资料目录' }).click()
@@ -297,6 +299,7 @@ test('assistant directory preserves rejected input, supports browsing and restor
   await input.fill('C:/restricted')
   await settings.getByRole('button', { name: '保存目录' }).click()
   await settings.getByText('此位置不能用作助手目录。').waitFor()
+  await assertFieldLayout(settings, 'assistant-workspace-directory', '选择助手目录')
   assert.equal(await input.inputValue(), 'C:/restricted')
   await settings.getByRole('button', { name: '选择助手目录' }).click()
   await settings.getByRole('button', { name: '保存目录' }).click()

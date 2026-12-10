@@ -6,7 +6,7 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { FolderOpen } from 'lucide-react'
+import { FieldHelp, FormTextField, PathField } from './FormFields'
 import { appLabels, ProfileAppSchema, ProfileInputSchema, type ProfileInput, type Request } from '@multi-awe/shared'
 import * as v from 'valibot'
 import { usePreferencesStore } from '@/stores/preferences'
@@ -41,6 +41,7 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
   const [importInstance, setImportInstance] = useState(false)
   const [path, setPath] = useState('')
   const [password, setPassword] = useState('')
+  const [showImportErrors, setShowImportErrors] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const submitting = useRef(false)
@@ -48,6 +49,9 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
   const busy = saving || pending
   const importing = source === 'migration'
   const importSelectionValid = importLogin || importInstance
+  const passwordLength = Array.from(password).length
+  const passwordInvalid = passwordLength < 6 || passwordLength > 1024
+  const selectionInvalid = showImportErrors && !importSelectionValid
 
   const form = useForm({
     defaultValues: defaults,
@@ -55,21 +59,13 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
     onSubmit: async ({ value }) => {
       if (submitting.current || saving) return
       setError('')
-      if (importing) {
-        if (!path.trim()) {
-          setError(t('migration.selectPackage'))
-          return
-        }
-        if (!importSelectionValid) {
-          setError(t('migration.selectImportContents'))
-          return
-        }
-        const length = [...password].length
-        if (length < 6 || length > 1024) {
-          setError(t('migration.passwordLength'))
-          return
-        }
+      if (importing && (!importSelectionValid || !path.trim() || passwordInvalid)) {
+        setShowImportErrors(true)
+        const target = !importSelectionValid ? 'migration-parts' : !path.trim() ? 'migration-path' : 'migration-password'
+        document.getElementById(target)?.focus()
+        return
       }
+      setShowImportErrors(false)
       submitting.current = true
       setPending(true)
       try {
@@ -94,6 +90,7 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
 
   function updateSelection(app: ProfileInput['app'], selected: EditorSource) {
     setError('')
+    setShowImportErrors(false)
     setApp(app)
     setSource(selected)
     const inputSource = selected === 'migration' ? 'managed' : selected
@@ -187,45 +184,42 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
           )}</form.Field>
           {source !== 'default' && (
             <form.Field name="color">{field => (
-              <div className="flex items-end gap-2">
-                <TextInput id="profile-color" label={t('profile.iconColor')} width="100%" value={field.state.value}
-                  status={fieldError(field.state.meta.errors)} onChange={field.handleChange} />
-                <input type="color" aria-label={t('profile.chooseIconColor')} className="size-8 shrink-0 cursor-pointer"
+              <FormTextField id="profile-color" label={t('profile.iconColor')} value={field.state.value}
+                status={fieldError(field.state.meta.errors)} onChange={field.handleChange}
+                action={<input type="color" aria-label={t('profile.chooseIconColor')} className="size-8 shrink-0 cursor-pointer"
                   value={/^#[0-9a-f]{6}$/i.test(field.state.value) ? field.state.value : '#000000'}
-                  onChange={event => field.handleChange(event.currentTarget.value)} />
-              </div>
+                  onChange={event => field.handleChange(event.currentTarget.value)} />} />
             )}</form.Field>
           )}
           {importing && (
             <>
-              <Field label={t('migration.importContents')} isGroupLabel inputID="migration-parts"
-                description={t(app === 'chatgpt' ? 'migration.importContentsHelp' : 'migration.desktopImportContentsHelp')}
-                status={importSelectionValid ? undefined : { type: 'error', message: t('migration.selectImportContents') }}>
-                <div id="migration-parts" role="group" aria-label={t('migration.importContents')} className="flex flex-wrap gap-3">
+              <Field label={t('migration.importContents')} isGroupLabel inputID="migration-parts" statusVariant="detached"
+                status={selectionInvalid ? { type: 'error', message: t('migration.selectImportContents') } : undefined}>
+                <div id="migration-parts" role="group" tabIndex={-1} aria-label={t('migration.importContents')} className="flex flex-wrap gap-3"
+                  aria-invalid={selectionInvalid} aria-describedby={selectionInvalid ? 'migration-parts-help migration-parts-status' : 'migration-parts-help'}>
                   <CheckboxInput label={t('migration.signInData')} value={importLogin} onChange={setImportLogin} isDisabled={busy} />
                   <CheckboxInput label={t('migration.instanceData')} value={importInstance} onChange={setImportInstance} isDisabled={busy} />
                 </div>
+                <FieldHelp id="migration-parts-help">
+                  {t(app === 'chatgpt' ? 'migration.importContentsHelp' : 'migration.desktopImportContentsHelp')}
+                </FieldHelp>
               </Field>
-              <div className="flex items-end gap-2">
-                <TextInput id="migration-path" label={t('migration.package')} placeholder={t('migration.filePlaceholder')} width="100%"
-                  description={t('migration.supportedPackage', { app: appLabels[app] })}
-                  value={path} onChange={setPath}
-                  status={!path.trim() && error ? { type: 'error' } : undefined} isDisabled={busy} />
-                <Button label={t('migration.browseImport')} isIconOnly icon={<FolderOpen size={16} />}
-                  isDisabled={busy} onClick={choosePackage} />
-              </div>
-              <TextInput id="migration-password" label={t('migration.importPassword')} type="password" autoComplete="off"
+              <PathField id="migration-path" label={t('migration.package')} placeholder={t('migration.filePlaceholder')}
+                description={t('migration.supportedPackage', { app: appLabels[app] })}
+                value={path} onChange={setPath} isDisabled={busy}
+                status={showImportErrors && !path.trim() ? { type: 'error', message: t('migration.selectPackage') } : undefined}
+                browseLabel={t('migration.browseImport')} onBrowse={choosePackage} />
+              <FormTextField id="migration-password" label={t('migration.importPassword')} type="password" autoComplete="off"
+                status={showImportErrors && passwordInvalid ? { type: 'error', message: t('migration.passwordLength') } : undefined}
                 value={password} onChange={setPassword} isDisabled={busy} description={t('migration.passwordLength')} />
             </>
           )}
           {source !== 'default' && (
             <form.Field name="root">{field => (
-              <div className="flex items-end gap-2" title={editing ? field.state.value : rootPlaceholder}>
-                <TextInput id="profile-root" label={t('profile.root')} width="100%" value={field.state.value}
-                  placeholder={rootPlaceholder} labelTooltip={rootHelp} isDisabled={editing} onChange={field.handleChange} />
-                <Button label={t('profile.browseRoot')} isIconOnly icon={<FolderOpen size={16} />} isDisabled={editing}
-                  onClick={chooseRoot} />
-              </div>
+              <PathField id="profile-root" label={t('profile.root')} value={field.state.value}
+                title={editing ? field.state.value : rootPlaceholder} placeholder={rootPlaceholder} description={rootHelp}
+                status={fieldError(field.state.meta.errors)} isDisabled={editing} onChange={field.handleChange}
+                browseLabel={t('profile.browseRoot')} onBrowse={chooseRoot} />
             )}</form.Field>
           )}
           <form.Field name="proxy">{field => (

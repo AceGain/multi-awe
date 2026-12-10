@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openWorkspace } from './workspace.mjs'
+import { assertFieldLayout } from './field-layout.mjs'
 
 function requests(page, action) {
   return page.evaluate(action => window.testRequests.filter(request => request.action === action), action)
@@ -185,16 +186,25 @@ test('import validates file, selection and password, and clears the password aft
   const editor = await openImport(page)
   const submit = editor.getByRole('button', { name: '导入并创建实例' })
   const error = editor.locator('p[role="alert"]')
+  await assertFieldLayout(editor, 'profile-root', '选择资料目录')
+  await assertFieldLayout(editor, 'migration-path', '选择导入文件')
+  await assertFieldLayout(editor, 'migration-password')
   await submit.click()
-  await error.filter({ hasText: '请选择迁移包文件。' }).waitFor()
+  await editor.getByText('请选择迁移包文件。', { exact: true }).waitFor()
+  await assertFieldLayout(editor, 'migration-path', '选择导入文件')
+  assert.equal(await editor.locator('#migration-path').getAttribute('aria-invalid'), 'true')
   await editor.getByRole('button', { name: '选择导入文件' }).click()
   await submit.click()
-  await error.filter({ hasText: '请至少选择一种导入类型。' }).waitFor()
+  await editor.getByText('请至少选择一种导入类型。', { exact: true }).waitFor()
+  assert.equal(await editor.locator('#migration-path').getAttribute('aria-invalid'), null)
+  assert.equal(await editor.locator('#migration-parts').getAttribute('aria-invalid'), 'true')
   await editor.getByRole('checkbox', { name: '实例资料' }).check()
   const password = editor.getByLabel('导入密码', { exact: true })
   await password.fill('short')
   await submit.click()
-  await error.filter({ hasText: '迁移包密码须为 6 到 1024 个字符。' }).waitFor()
+  await editor.getByText('迁移包密码须为 6 到 1024 个字符。', { exact: true }).waitFor()
+  assert.equal(await password.getAttribute('aria-invalid'), 'true')
+  assert.equal(await error.count(), 0)
   assert.deepEqual(await requests(page, 'importInstance'), [])
   await password.fill('test-input')
   await submit.click()

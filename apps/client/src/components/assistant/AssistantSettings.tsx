@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { Button } from '@astryxdesign/core/Button'
-import { TextInput } from '@astryxdesign/core/TextInput'
+import { FormTextField } from '../FormFields'
 import { desktop } from '@/services/native'
 import { useAssistantStore } from '@/stores/assistant'
 import SettingsRow from '../SettingsRow'
@@ -31,8 +31,8 @@ function WebSearchSettings() {
 
   return <SettingsRow title={t('settings.webSearch')}>
     <form className="grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); if (key.trim()) void save(key.trim()) }}>
-      <TextInput id="tavily-search-key" label={t('settings.searchWeb')} type="password" autoComplete="off" {...{ maxLength: 2048 }}
-        width="100%" value={key} onChange={setKey} isDisabled={loading || saving}
+      <FormTextField id="tavily-search-key" label={t('settings.searchWeb')} type="password" autoComplete="off" {...{ maxLength: 2048 }}
+        value={key} onChange={setKey} isDisabled={loading || saving}
         description={loading ? t('model.reading') : assistant.tavilyConfigured ? t('assistantSettings.tavilyConfigured') : t('assistantSettings.tavilyMissing')}
         placeholder={assistant.tavilyConfigured ? t('assistantSettings.replaceKey') : t('assistantSettings.enterTavilyKey')}
         status={assistant.tavilyError ? { type: 'error', message: assistant.tavilyError } : undefined} />

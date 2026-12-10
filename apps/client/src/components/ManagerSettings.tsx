@@ -12,7 +12,7 @@ import { fieldError } from '@/lib/field-error'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
 import { chooseDirectory } from '@/services/native'
-import DirectoryField from './DirectoryField'
+import { FieldHelp, PathField } from './FormFields'
 import ProxyFields from './ProxyFields'
 import SettingsRow from './SettingsRow'
 import { useTranslate } from '@/i18n'
@@ -43,19 +43,19 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
     <form className="grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); void form.handleSubmit() }}>
       <SettingsRow title={t('settings.windowBehavior')}>
         <form.Field name="closeBehavior">{field => (
-          <Field label={t('settings.onClose')} isGroupLabel inputID="close-behavior"
-            description={t('settings.onCloseHelp')}>
-            <SegmentedControl id="close-behavior" label={t('settings.onClose')} value={field.state.value}
+          <Field label={t('settings.onClose')} isGroupLabel inputID="close-behavior" statusVariant="detached">
+            <SegmentedControl id="close-behavior" aria-describedby="close-behavior-help" label={t('settings.onClose')} value={field.state.value}
               onChange={value => { if (value === 'tray' || value === 'exit') field.handleChange(value) }}>
               <SegmentedControlItem value="tray" label={t('settings.hideToTray')} />
               <SegmentedControlItem value="exit" label={t('settings.quit')} />
             </SegmentedControl>
+            <FieldHelp id="close-behavior-help">{t('settings.onCloseHelp')}</FieldHelp>
           </Field>
         )}</form.Field>
       </SettingsRow>
       <SettingsRow title={t('settings.data')}>
         <form.Field name="defaultRoot">{field => (
-          <DirectoryField id="default-root" label={t('settings.defaultRoot')} value={field.state.value}
+          <PathField id="default-root" label={t('settings.defaultRoot')} value={field.state.value}
             description={t('settings.defaultRootHelp')}
             status={fieldError(field.state.meta.errors)} onChange={field.handleChange}
             browseLabel={t('settings.browseDefaultRoot')} onBrowse={browse} />

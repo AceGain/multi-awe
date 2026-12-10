@@ -3,10 +3,8 @@ import { useForm } from '@tanstack/react-form'
 import { Button } from '@astryxdesign/core/Button'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Field } from '@astryxdesign/core/Field'
-import { IconButton } from '@astryxdesign/core/IconButton'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import { TextInput } from '@astryxdesign/core/TextInput'
-import { FolderOpen } from 'lucide-react'
+import { FieldHelp, FormTextField, PathField } from './FormFields'
 import type { Profile, Request } from '@multi-awe/shared'
 import { native, nativeMessage, type NativeMessage } from '@/services/native'
 import { translate as t, useTranslate } from '@/i18n'
@@ -86,29 +84,27 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
           onSubmit={event => { event.preventDefault(); event.stopPropagation(); void form.handleSubmit() }}>
           <form.Field name="scope">{field => (
             <Field label={t('migration.exportContents')} isGroupLabel inputID="export-scope">
-              <div className="flex flex-col items-start gap-2">
+              <div className="flex flex-col items-start gap-1">
                 <SegmentedControl id="export-scope" label={t('migration.exportContents')}
                   aria-describedby="export-scope-help" value={field.state.value} isDisabled={busy}
                   onChange={value => { if (value === 'login' || value === 'instance') field.handleChange(value) }}>
                   <SegmentedControlItem value="login" label={t('migration.credentialsOnly')} />
                   <SegmentedControlItem value="instance" label={t('migration.fullExport')} />
                 </SegmentedControl>
-                <p id="export-scope-help" aria-live="polite" className="text-xs text-(--color-text-secondary)">
+                <FieldHelp id="export-scope-help" live>
                   {t(field.state.value === 'instance' ? 'migration.fullExportHelp' : 'migration.signInExportHelp')}
-                </p>
+                </FieldHelp>
               </div>
             </Field>
           )}</form.Field>
           <form.Field name="path" validators={{ onChange: validatePath, onSubmit: validatePath }}>{field => (
-            <div className="flex items-center gap-2">
-              <TextInput id="export-path" label={t('migration.savePackage')} width="100%" value={field.state.value}
-                placeholder={t('migration.filePlaceholder')} description={t('migration.newFileHelp')}
-                onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy} />
-              <IconButton label={t('migration.browseSave')} icon={<FolderOpen size={16} />} onClick={browse} isDisabled={busy} />
-            </div>
+            <PathField id="export-path" label={t('migration.saveLocation')} value={field.state.value}
+              placeholder={t('migration.savePlaceholder')} description={t('migration.newFileHelp')}
+              onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy}
+              browseLabel={t('migration.browseSave')} onBrowse={browse} />
           )}</form.Field>
           <form.Field name="password" validators={{ onChange: validatePassword, onSubmit: validatePassword }}>{field => (
-            <TextInput id="export-password" type="password" autoComplete="new-password" label={t('migration.password')}
+            <FormTextField id="export-password" type="password" autoComplete="new-password" label={t('migration.password')}
               description={t('migration.exportPasswordHelp')} value={field.state.value}
               onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy} />
           )}</form.Field>
@@ -117,7 +113,7 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
             onChange: ({ value, fieldApi }) => value === fieldApi.form.state.values.password ? undefined : t('migration.passwordMismatch'),
             onSubmit: ({ value, fieldApi }) => value === fieldApi.form.state.values.password ? undefined : t('migration.passwordMismatch'),
           }}>{field => (
-            <TextInput id="export-confirm" type="password" autoComplete="new-password" label={t('migration.confirmPassword')}
+            <FormTextField id="export-confirm" type="password" autoComplete="new-password" label={t('migration.confirmPassword')}
               value={field.state.value} onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy} />
           )}</form.Field>
           {error && <p role="alert" className="text-(--color-text-error)">{error}</p>}
