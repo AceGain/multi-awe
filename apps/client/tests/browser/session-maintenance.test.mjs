@@ -51,6 +51,31 @@ async function openMaintenance(t) {
   return { page, panel, work, home }
 }
 
+test('maintenance groups instances by app and keeps optional details out of idle rows', async t => {
+  const { page, panel, work, home } = await openMaintenance(t)
+  for (const [app, name] of [['ChatGPT', 'Work'], ['Antigravity', 'Home']]) {
+    const group = panel.getByRole('region', { name: app, exact: true })
+    assert.equal(await group.getByRole('heading', { name: app }).count(), 1)
+    assert.equal(await group.getByRole('region', { name, exact: true }).count(), 1)
+  }
+  assert.equal(await panel.getByRole('region', { name: 'Claude' }).count(), 0)
+  assert.doesNotMatch(await home.innerText(), /上次尝试|下次计划|尚无记录|尚无计划/)
+  await panel.getByText('首次执行时间与跳过规则').click()
+  assert.match(await panel.innerText(), /已在运行的实例会跳过本轮/)
+  await page.evaluate(() => {
+    window.nextMaintenanceStatus = 'verified'
+    window.maintenanceFixture.profiles[0].message = '已联网验证当前会话。'
+  })
+  await work.getByRole('button', { name: '立即执行' }).click()
+  const result = work.getByText('官方已确认会话可用')
+  await result.waitFor()
+  assert.ok(await work.getByText('已联网验证当前会话。').isHidden())
+  await result.click()
+  await work.getByText('已联网验证当前会话。').waitFor()
+  await page.setViewportSize({ width: 390, height: 760 })
+  assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth))
+})
+
 test('maintenance defaults to off, validates its interval and keeps unsaved selections while polling', async t => {
   const { page, panel, work, home } = await openMaintenance(t)
   assert.equal(await panel.getByRole('region', { name: 'Other' }).count(), 0)

@@ -8,7 +8,8 @@ const sourceMarks = {
   claude: <Claude.Color size="100%" />,
 }
 
-export function AppMark({ app }: { app: Profile['app'] }) {
+export function AppMark({ app, branded = false }: { app: Profile['app']; branded?: boolean }) {
+  if (branded) return <span aria-hidden="true" className="inline-flex size-5">{sourceMarks[app]}</span>
   const Mark = marks[app]
   return <Mark size={17} aria-hidden="true" />
 }
