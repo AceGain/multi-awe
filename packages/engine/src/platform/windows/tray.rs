@@ -96,8 +96,8 @@ fn owner(window: HWND) -> u32 {
     pid
 }
 
-fn native_windows(app: &str) -> Vec<TrayHost> {
-    let Some(installation) = installation::for_app(app) else {
+fn native_windows(installed: Option<&crate::models::Installation>) -> Vec<TrayHost> {
+    let Some(installation) = installed else {
         return Vec::new();
     };
     let mut windows = Vec::new();
@@ -141,13 +141,18 @@ pub struct NativeTrays {
 }
 
 impl NativeTrays {
-    pub fn update(&mut self, replacements: &HashMap<u32, String>, native_sources: &HashSet<u32>) {
+    pub fn update(
+        &mut self,
+        replacements: &HashMap<u32, String>,
+        native_sources: &HashSet<u32>,
+        installations: &HashMap<&str, crate::models::Installation>,
+    ) {
         let chatgpt = replacements
             .iter()
             .filter_map(|(pid, app)| (app == CHATGPT).then_some(*pid))
             .collect();
         self.chatgpt.update(&chatgpt, native_sources);
-        self.electron.update(replacements);
+        self.electron.update(replacements, installations);
     }
 
     pub fn restore(&mut self) {
@@ -171,7 +176,7 @@ impl ChatGptTray {
             self.source_host = None;
             return;
         }
-        let hosts = native_windows(CHATGPT);
+        let hosts = native_windows(installation::detect().as_ref());
         if !source_pids.is_empty() {
             // The GUID identifies one Explorer entry. A managed HWND still modifies that
             // entry while the source is starting or owns it.
@@ -269,7 +274,7 @@ impl ChatGptTray {
 
     pub fn restore(&mut self) {
         if !self.hidden_hosts.is_empty() {
-            self.restore_hidden(&native_windows(CHATGPT));
+            self.restore_hidden(&native_windows(installation::detect().as_ref()));
         }
     }
 }

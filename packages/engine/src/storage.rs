@@ -40,6 +40,7 @@ impl Storage {
                 version: 1,
                 revision: 0,
                 profiles: Vec::new(),
+                sources: Some(SourcePreferences::default()),
                 settings: Settings {
                     default_root: self.default_profile_root().to_string_lossy().into_owned(),
                     default_proxy: ProxyConfig {
@@ -188,6 +189,31 @@ fn validate_config_at(config: &Config, data: Option<&Path>) -> Result<()> {
             )?;
         } else {
             validate_root_at(profile, config, data)?;
+        }
+    }
+    if let Some(sources) = &config.sources {
+        require(
+            sources
+                .hidden
+                .iter()
+                .chain(&sources.pending)
+                .all(|app| PROFILE_APPS.contains(&app.as_str()))
+                && sources.roots.iter().all(|(app, root)| {
+                    matches!(app.as_str(), CLAUDE | ANTIGRAVITY) && Path::new(root).is_absolute()
+                }),
+            "源实例配置无效。",
+        )?;
+        for (_, profile) in &sources.archived {
+            validate_profile(profile)?;
+            require(
+                profile.source == "default"
+                    && profile.root.is_empty()
+                    && sources.hidden.contains(&profile.app)
+                    && defaults.insert(&profile.app)
+                    && uuid::Uuid::parse_str(&profile.id).is_ok()
+                    && ids.insert(profile.id.clone()),
+                "隐藏的源实例配置无效。",
+            )?;
         }
     }
     validate_settings(&config.settings)

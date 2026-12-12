@@ -54,14 +54,18 @@ pub fn create(
     write_link(target, exe, id, name, icon, replace, None)
 }
 
-fn source_icon(app: &str) -> Option<PathBuf> {
-    let installation = super::installation::for_app(app)?;
+fn source_icon(prefs: Option<&crate::models::SourcePreferences>, app: &str) -> Option<PathBuf> {
+    let installation = super::installation::resolve(prefs, app)?;
     Some(super::icon::source_shortcut(app, installation.path.into()))
 }
 
-pub(crate) fn profile_icon(data: &Path, profile: &Profile) -> Result<PathBuf> {
+pub(crate) fn profile_icon(
+    data: &Path,
+    profile: &Profile,
+    prefs: Option<&crate::models::SourcePreferences>,
+) -> Result<PathBuf> {
     if profile.source == "default" {
-        return source_icon(&profile.app).ok_or_else(|| {
+        return source_icon(prefs, &profile.app).ok_or_else(|| {
             Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。")
                 .with_message_key("native.desktopAppMissing")
         });
@@ -149,7 +153,12 @@ pub(super) fn notify_update(path: &Path) {
     }
 }
 
-pub(crate) fn refresh_icons(data: &Path, exe: &Path, profiles: &[Profile]) -> Result<()> {
+pub(crate) fn refresh_icons(
+    data: &Path,
+    exe: &Path,
+    profiles: &[Profile],
+    prefs: Option<&crate::models::SourcePreferences>,
+) -> Result<()> {
     if profiles.is_empty() {
         return Ok(());
     }
@@ -162,7 +171,7 @@ pub(crate) fn refresh_icons(data: &Path, exe: &Path, profiles: &[Profile]) -> Re
         data,
         exe,
         profiles,
-        source_icon,
+        |app| source_icon(prefs, app),
     )
 }
 
@@ -334,9 +343,9 @@ fn update_owned_link(
             same_group
                 && (cached_icon_name(old, data)
                     .is_some_and(|name| super::icon::is_shell_name(name, profile))
-                    || profile.source == "default" && was_native_icon(old, profile))
+                    || profile.source == "default" && was_native_icon(old, profile, icon))
         } else {
-            was_instance_icon(old, data, exe, profile)
+            was_instance_icon(old, data, exe, profile, icon)
         };
         if !owned {
             return Ok(());
@@ -370,7 +379,13 @@ fn update_owned_link(
     }
 }
 
-fn was_instance_icon(icon: &Path, data: &Path, exe: &Path, profile: &Profile) -> bool {
+fn was_instance_icon(
+    icon: &Path,
+    data: &Path,
+    exe: &Path,
+    profile: &Profile,
+    current: &Path,
+) -> bool {
     let same = |other: &Path| super::paths::same(&icon.to_string_lossy(), &other.to_string_lossy());
     let assets = data.join("assets");
     if same(&assets.join("chatgpt-shortcut.ico")) && profile.app == CHATGPT {
@@ -384,7 +399,8 @@ fn was_instance_icon(icon: &Path, data: &Path, exe: &Path, profile: &Profile) ->
     if profile.app != CHATGPT && same(exe) {
         return true;
     }
-    (profile.app != CHATGPT || profile.source == "default") && was_native_icon(icon, profile)
+    (profile.app != CHATGPT || profile.source == "default")
+        && was_native_icon(icon, profile, current)
 }
 
 fn cached_icon_name<'a>(path: &'a Path, data: &Path) -> Option<&'a str> {
@@ -397,12 +413,13 @@ fn cached_icon_name<'a>(path: &'a Path, data: &Path) -> Option<&'a str> {
     }
 }
 
-fn was_native_icon(icon: &Path, profile: &Profile) -> bool {
+fn was_native_icon(icon: &Path, profile: &Profile, current: &Path) -> bool {
     let installed = super::installation::for_app(&profile.app);
     installed
         .as_ref()
         .is_some_and(|app| super::paths::same(&icon.to_string_lossy(), &app.path))
-        || profile.app == CLAUDE && super::installation::was_claude_image(icon, installed.as_ref())
+        || profile.app == CLAUDE
+            && super::installation::was_claude_image(icon, installed.as_ref(), current)
         || profile.app == CHATGPT
             && super::installation::was_chatgpt_image(icon, installed.as_ref())
 }

@@ -120,13 +120,23 @@ pub(crate) fn source_chatgpt_desktop_override() -> Option<PathBuf> {
     shell_env_path("CODEX_ELECTRON_USER_DATA_PATH")
 }
 
-pub(crate) fn source_profile_directory(app: &str) -> Result<PathBuf> {
+pub(crate) fn source_profile_directory(
+    app: &str,
+    prefs: Option<&crate::models::SourcePreferences>,
+) -> Result<PathBuf> {
     use crate::models::{ANTIGRAVITY, CHATGPT, CLAUDE};
     let path = match app {
         CLAUDE => {
             if let Some(path) = source_claude_desktop_override() {
                 require(path.is_dir(), "源实例的资料目录尚未初始化，请先启动应用。")?;
                 return Ok(path);
+            }
+            // A manually selected standalone client must never pick up a stale MSIX cache.
+            if prefs.is_some_and(|p| p.roots.contains_key(CLAUDE)) {
+                return env_path("APPDATA")
+                    .map(|p| p.join("Claude"))
+                    .filter(|p| p.is_dir())
+                    .ok_or_else(|| Error::new("源实例的资料目录尚未初始化，请先启动应用。"));
             }
             let family = super::installation::CLAUDE_FAMILY;
             let local = env_path("LOCALAPPDATA");

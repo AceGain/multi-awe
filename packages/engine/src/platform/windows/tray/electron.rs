@@ -233,7 +233,11 @@ impl Primary {
 pub(super) struct ElectronTrays(HashMap<TrayHost, Primary>);
 
 impl ElectronTrays {
-    pub(super) fn update(&mut self, replacements: &HashMap<u32, String>) {
+    pub(super) fn update(
+        &mut self,
+        replacements: &HashMap<u32, String>,
+        installations: &HashMap<&str, crate::models::Installation>,
+    ) {
         let mut remaining = std::mem::take(&mut self.0);
         let _apartment = super::ffi::Apartment::multithreaded().ok();
         let dpi =
@@ -243,7 +247,7 @@ impl ElectronTrays {
             if !replacements.values().any(|replacement| replacement == app) {
                 continue;
             }
-            for host in native_windows(app) {
+            for host in native_windows(installations.get(app)) {
                 if !replacements
                     .get(&host.pid)
                     .is_some_and(|brand| brand == app)

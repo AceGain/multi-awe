@@ -486,7 +486,9 @@ pub fn export(
 ) -> Result<serde_json::Value> {
     match (profile.app.as_str(), scope) {
         (CHATGPT, _) => export_chatgpt(profile, file, password, scope),
-        (_, ExportScope::Login) => desktop_login::export(profile, file, password),
+        (_, ExportScope::Login) => {
+            desktop_login::export(profile, file, password, config.sources.as_ref())
+        }
         (_, ExportScope::Instance) => {
             desktop_data::export_full(profile, file, password, config, manager)
         }

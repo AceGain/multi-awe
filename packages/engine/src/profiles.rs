@@ -127,6 +127,7 @@ pub fn save(
             &engine.storage.data,
             &engine.executable,
             std::slice::from_ref(&profile),
+            config.sources.as_ref(),
         )
     {
         let _ = crate::logging::write(
@@ -184,7 +185,7 @@ pub fn focus(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     }
     restored?;
 
-    let installation = installation::for_app(&profile.app)
+    let installation = installation::resolve(config.sources.as_ref(), &profile.app)
         .ok_or_else(|| Error::new("未检测到桌面应用，无法重新打开实例窗口。"))?;
     reopen_window(
         &installation,
@@ -307,10 +308,11 @@ pub(crate) fn start_stopped(engine: &Engine, config: &Config, profile: &Profile)
         let root = storage::validate_root(profile, config, &engine.storage.data, false)?;
         storage::check_app_root(&root, &profile.app, true)?;
     }
-    let installation = installation::for_app(&profile.app).ok_or_else(|| {
-        Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。")
-            .with_message_key("native.desktopAppMissing")
-    })?;
+    let installation =
+        installation::resolve(config.sources.as_ref(), &profile.app).ok_or_else(|| {
+            Error::new("未检测到对应桌面应用，请先安装并在设置中重新检测。")
+                .with_message_key("native.desktopAppMissing")
+        })?;
     if profile.source != "default" {
         icon::for_shell(&engine.storage.data, profile)
             .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
@@ -370,6 +372,18 @@ pub(crate) fn require_stopped_for_migration(
     let profile = get(config, id)?;
     let (snapshot, runtime) = state(engine, config, id)?;
     let executable = installation::executable_name(&profile.app);
+    if profile.source == "default"
+        && config
+            .sources
+            .as_ref()
+            .is_some_and(|p| p.roots.contains_key(&profile.app))
+    {
+        require(
+            installation::resolve(config.sources.as_ref(), &profile.app).is_some(),
+            "手动指定的安装目录已失效，请重新定位。",
+        )
+        .map_err(|e| e.with_message_key("sources.invalidRoot"))?;
+    }
     let unclassified_source_running = profile.source == "default"
         && snapshot.processes.iter().any(|process| {
             process.profile_id.is_none() && process.name.eq_ignore_ascii_case(executable)
@@ -511,6 +525,11 @@ pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     if profile.source != "default" {
         storage::check_app_root(Path::new(&profile.root), &profile.app, true)?;
     }
+    require(
+        installation::resolve(config.sources.as_ref(), &profile.app).is_some(),
+        "未检测到对应桌面应用，请重新检测。",
+    )
+    .map_err(|e| e.with_message_key("native.desktopAppMissing"))?;
     if profile.app != CHATGPT {
         // Claude and Antigravity can stay in the tray after their windows close.
         stop(engine, config, id, false)?;

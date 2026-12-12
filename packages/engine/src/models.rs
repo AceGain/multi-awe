@@ -90,6 +90,31 @@ pub struct Config {
     pub revision: u32,
     pub profiles: Vec<Profile>,
     pub settings: Settings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub sources: Option<SourcePreferences>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SourcePreferences {
+    pub pending: Vec<String>,
+    pub hidden: Vec<String>,
+    pub archived: Vec<(usize, Profile)>,
+    pub roots: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceReport {
+    #[ts(type = "ProfileInput['app']")]
+    pub app: String,
+    pub hidden: bool,
+    pub pending: bool,
+    pub root: Option<String>,
+    pub suggestions: Vec<String>,
+    #[ts(type = "'missing' | 'registration' | 'incomplete' | 'invalidRoot' | null")]
+    pub issue: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -216,6 +241,7 @@ pub struct Bootstrap {
     pub antigravity_installation: Option<Installation>,
     pub claude_installation: Option<Installation>,
     pub candidates: Vec<Candidate>,
+    pub sources: Vec<SourceReport>,
     pub logs: Vec<LogEntry>,
 }
 
@@ -279,6 +305,7 @@ mod bindings {
             Installation::decl(),
             Candidate::decl(),
             LogEntry::decl(),
+            SourceReport::decl(),
             Bootstrap::decl(),
             MaintenanceStatus::decl(),
             SessionMaintenanceProfile::decl(),

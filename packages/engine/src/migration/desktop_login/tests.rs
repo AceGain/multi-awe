@@ -77,7 +77,7 @@ fn import_request(file: &Path, target: &Path, name: &str, scope: ImportScope) ->
 }
 
 fn snapshot(profile: &Profile) -> Zeroizing<Vec<u8>> {
-    let (desktop, backend) = directories(profile).unwrap();
+    let (desktop, backend) = directories(profile, None).unwrap();
     capture(CLAUDE, &desktop, &backend).unwrap()
 }
 

@@ -62,6 +62,10 @@ fn main_args(process: &ProcessInfo, app: &str) -> Option<Vec<String>> {
     .then_some(args)
 }
 
+pub(crate) fn source_candidate(process: &ProcessInfo, app: &str) -> bool {
+    main_args(process, app).is_some_and(|args| !args.is_empty() && user_data_arg(&args).is_none())
+}
+
 fn is_app_main(process: &ProcessInfo, app: &str) -> bool {
     main_args(process, app).is_some()
 }
@@ -124,6 +128,7 @@ fn retain_source_launch_proxy(record: &mut RuntimeRecord, state: &str, main: Opt
 pub struct TrayProfiles {
     pub profiles: Vec<(Profile, u32)>,
     pub source_pids: HashSet<u32>,
+    pub installations: HashMap<&'static str, Installation>,
     pub locale: Locale,
 }
 
@@ -197,7 +202,7 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
     let installations = PROFILE_APPS
         .into_iter()
         .filter(|app| *app == CHATGPT || profiles.iter().any(|profile| profile.app == *app))
-        .filter_map(|app| Some((app, installation::for_app(app)?)))
+        .filter_map(|app| Some((app, installation::resolve(config.sources.as_ref(), app)?)))
         .collect::<HashMap<_, _>>();
     let session = process::session_id(std::process::id());
     let profiles: Vec<(Profile, u32)> = profiles
@@ -232,6 +237,7 @@ pub fn tray_profiles_with_pids(storage: &Storage) -> Result<TrayProfiles> {
     Ok(TrayProfiles {
         profiles,
         source_pids,
+        installations,
         locale: config.settings.locale,
     })
 }
@@ -273,7 +279,7 @@ pub(crate) fn sample(
                     .iter()
                     .any(|p| p.name.eq_ignore_ascii_case(installation::CLAUDE_EXE))
         })
-        .filter_map(|app| Some((app, installation::for_app(app)?)))
+        .filter_map(|app| Some((app, installation::resolve(config.sources.as_ref(), app)?)))
         .collect::<HashMap<_, _>>();
     // The standalone Claude Code CLI and Claude Desktop share the executable name.
     let is_desktop_image = |process: &ProcessInfo| {

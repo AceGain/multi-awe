@@ -21,7 +21,7 @@ pub(super) fn maintain(engine: &Engine, id: &str) -> Result<(MaintenanceStatus, 
             profile.app == ANTIGRAVITY,
             "此维护操作仅适用于 Antigravity。",
         )?;
-        let app = installation::for_app(ANTIGRAVITY)
+        let app = installation::resolve(config.sources.as_ref(), ANTIGRAVITY)
             .ok_or_else(|| Error::new("未检测到 Antigravity 桌面应用。"))?;
         let snapshot = engine.sample(&config)?;
         if activity::is_running(&snapshot, profile, &app)? {

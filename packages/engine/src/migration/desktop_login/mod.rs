@@ -11,7 +11,7 @@ use super::{
 use crate::{
     Engine,
     error::{Error, Result, require},
-    models::{ANTIGRAVITY, CLAUDE, Profile},
+    models::{ANTIGRAVITY, CLAUDE, Profile, SourcePreferences},
     platform::windows::paths,
     profiles, session_maintenance, storage,
 };
@@ -45,13 +45,16 @@ pub(super) struct Login {
     pub bytes: Zeroizing<Vec<u8>>,
 }
 
-pub(super) fn directories(profile: &Profile) -> Result<(PathBuf, PathBuf)> {
+pub(super) fn directories(
+    profile: &Profile,
+    prefs: Option<&SourcePreferences>,
+) -> Result<(PathBuf, PathBuf)> {
     if profile.source != "default" {
         let root = Path::new(&profile.root);
         let [desktop, backend] = storage::profile_subdirectories(&profile.app);
         return Ok((root.join(desktop), root.join(backend)));
     }
-    let desktop = paths::source_profile_directory(&profile.app)?;
+    let desktop = paths::source_profile_directory(&profile.app, prefs)?;
     let backend = match profile.app.as_str() {
         ANTIGRAVITY => paths::windows_user_home(),
         CLAUDE => paths::source_claude_config(),
@@ -83,8 +86,9 @@ pub(super) fn export(
     profile: &Profile,
     file: &Path,
     password: &Password,
+    prefs: Option<&SourcePreferences>,
 ) -> Result<serde_json::Value> {
-    let (desktop, backend) = directories(profile)?;
+    let (desktop, backend) = directories(profile, prefs)?;
     let desktop_dir = ExportDirectory::new(desktop.clone())?;
     let backend_archive = if profile.source == "default" && profile.app == ANTIGRAVITY {
         backend.join(".gemini")
@@ -282,7 +286,7 @@ pub(crate) fn update_login(
         storage::check_app_root(&root, &profile.app, false)?;
     }
     let incoming = read_bundle(file, password, &profile.app, ImportScope::Login)?.login;
-    let (desktop, backend) = directories(profile)?;
+    let (desktop, backend) = directories(profile, config.sources.as_ref())?;
     let original = capture(&profile.app, &desktop, &backend)?;
     let original = Login {
         app: profile.app.clone(),

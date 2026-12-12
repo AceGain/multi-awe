@@ -10,6 +10,7 @@ pub mod profiles;
 pub mod proxy;
 pub mod runtime;
 mod session_maintenance;
+mod sources;
 pub mod storage;
 mod upgrade;
 use error::{Error, Result};
@@ -153,6 +154,7 @@ impl Engine {
             &self.storage.data,
             &self.executable,
             &config.profiles,
+            config.sources.as_ref(),
         )
     }
 
@@ -392,6 +394,7 @@ impl Engine {
                 &self.storage.data,
                 &self.executable,
                 &restored.profiles,
+                restored.sources.as_ref(),
             ) {
                 let _ = logging::write(&self.storage.data, None, "shortcutIcon", &error.message);
             }
@@ -436,7 +439,10 @@ impl Engine {
                 self.io.retry(&self.executable)?;
                 Ok(json!(self.sample(&config)?))
             }
-            Request::Bootstrap | Request::Restore => Ok(json!(self.bootstrap(config.clone()))),
+            Request::Bootstrap | Request::Restore => {
+                let scan = sources::Scan::new(&config);
+                return Ok(json!(self.bootstrap(config, scan)));
+            }
             Request::Logs => Ok(json!(logging::read(&self.storage.data))),
             Request::SaveProfile { profile, id } => {
                 profiles::save(self, &mut config, profile.clone(), id.as_deref())
@@ -513,7 +519,11 @@ impl Engine {
             Request::ApplyAppearance { id } => profiles::appearance(self, &config, id),
             Request::Shortcut { id, name, replace } => {
                 let profile = profiles::get(&config, id)?;
-                let icon = platform::windows::shortcut::profile_icon(&self.storage.data, profile)?;
+                let icon = platform::windows::shortcut::profile_icon(
+                    &self.storage.data,
+                    profile,
+                    config.sources.as_ref(),
+                )?;
                 let target = platform::windows::shortcut::desktop()?.join(format!("{name}.lnk"));
                 platform::windows::shortcut::create_for_profile(
                     &target,
@@ -532,7 +542,10 @@ impl Engine {
                     "profile" => {
                         let profile = profiles::get(&config, id.as_deref().unwrap_or_default())?;
                         if profile.source == "default" {
-                            platform::windows::paths::source_profile_directory(&profile.app)?
+                            platform::windows::paths::source_profile_directory(
+                                &profile.app,
+                                config.sources.as_ref(),
+                            )?
                         } else {
                             let root = PathBuf::from(&profile.root);
                             storage::check_app_root(&root, &profile.app, false)?;
@@ -565,7 +578,7 @@ impl Engine {
         }
         result
     }
-    fn bootstrap(&self, config: Config) -> Bootstrap {
+    fn bootstrap(&self, config: Config, mut scan: sources::Scan) -> Bootstrap {
         let mut candidates = Vec::new();
         if let Some(local) = std::env::var_os("LOCALAPPDATA")
             && let Ok(dir) = std::fs::read_dir(PathBuf::from(local).join("ChatGPT-Profiles"))
@@ -612,11 +625,12 @@ impl Engine {
             }
         }
         Bootstrap {
+            sources: scan.reports,
             config,
             data_dir: self.storage.data.to_string_lossy().into_owned(),
-            installation: platform::windows::installation::detect(),
-            antigravity_installation: platform::windows::installation::for_app(ANTIGRAVITY),
-            claude_installation: platform::windows::installation::for_app(CLAUDE),
+            installation: scan.installed.remove(CHATGPT),
+            antigravity_installation: scan.installed.remove(ANTIGRAVITY),
+            claude_installation: scan.installed.remove(CLAUDE),
             candidates,
             logs: logging::read(&self.storage.data),
         }

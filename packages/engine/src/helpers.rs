@@ -115,7 +115,7 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             let root = storage::validate_root(profile, &config, &store.data, false)?;
             storage::check_app_root(&root, &profile.app, false)?;
         }
-        let installation = installation::for_app(&profile.app)
+        let installation = installation::resolve(config.sources.as_ref(), &profile.app)
             .ok_or_else(|| Error::new("桌面应用安装状态已经变化。"))?;
         let executable = std::path::Path::new(&installation.path);
         let profile_root = std::path::Path::new(&profile.root);

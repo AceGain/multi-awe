@@ -1,7 +1,7 @@
 use super::ffi::*;
 use crate::{
     error::Result,
-    models::{ANTIGRAVITY, CHATGPT, CLAUDE, Installation},
+    models::{ANTIGRAVITY, CHATGPT, CLAUDE, Installation, SourcePreferences},
 };
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::{
@@ -18,12 +18,99 @@ pub(crate) const CHATGPT_EXE: &str = "ChatGPT.exe";
 pub(crate) const CLAUDE_EXE: &str = "Claude.exe";
 
 pub fn for_app(app: &str) -> Option<Installation> {
+    resolve(None, app)
+}
+
+pub(crate) fn resolve(prefs: Option<&SourcePreferences>, app: &str) -> Option<Installation> {
+    inspect(prefs, app).ok()
+}
+
+type Detection = std::result::Result<Installation, &'static str>;
+
+pub(crate) fn inspect(prefs: Option<&SourcePreferences>, app: &str) -> Detection {
+    if let Some(root) = prefs.and_then(|p| p.roots.get(app)) {
+        // Do not silently switch a pinned desktop to another installation.
+        return from_root(app, Path::new(root)).ok_or("invalidRoot");
+    }
     match app {
-        CHATGPT => detect(),
+        CHATGPT => detect_package(FAMILY, CHATGPT_EXE),
         ANTIGRAVITY => detect_antigravity(),
-        CLAUDE => detect_package(CLAUDE_FAMILY, CLAUDE_EXE).or_else(detect_claude_standalone),
+        CLAUDE => detect_package(CLAUDE_FAMILY, CLAUDE_EXE).or_else(|issue| {
+            let root = claude_root().ok_or(issue)?;
+            from_root(app, &root).ok_or(if root.is_dir() { "incomplete" } else { issue })
+        }),
+        _ => Err("missing"),
+    }
+}
+
+pub(crate) fn from_root(app: &str, root: &Path) -> Option<Installation> {
+    if !root.is_absolute() || root.to_string_lossy().starts_with(r"\\") || !root.is_dir() {
+        return None;
+    }
+    match app {
+        CLAUDE => claude_squirrel_installation(root),
+        ANTIGRAVITY => antigravity_installation(root.join(ANTIGRAVITY_EXE)),
         _ => None,
     }
+}
+
+pub(crate) fn running_chatgpt_package(processes: &[crate::models::ProcessInfo]) -> bool {
+    processes.iter().any(|p| {
+        crate::runtime::source_candidate(p, CHATGPT)
+            && was_chatgpt_image(Path::new(&p.executable), None)
+            && super::process::same_user(p.pid).unwrap_or(false)
+    })
+}
+
+// A process is only a hint for the directory picker. Never adopt its path automatically.
+pub(crate) fn suggestions(
+    app: &str,
+    installed: Option<&Installation>,
+    processes: &[crate::models::ProcessInfo],
+) -> Vec<String> {
+    if app == CHATGPT {
+        return Vec::new();
+    }
+    let mut roots = Vec::new();
+    if app == CLAUDE
+        && let Some(root) = claude_root()
+    {
+        roots.push(root);
+    }
+    for p in processes.iter().filter(|p| {
+        crate::runtime::source_candidate(p, app)
+            && super::process::same_user(p.pid).unwrap_or(false)
+    }) {
+        let Some(dir) = Path::new(&p.executable).parent() else {
+            continue;
+        };
+        let root = match app {
+            CLAUDE
+                if dir
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("app-")) =>
+            {
+                dir.parent()
+            }
+            ANTIGRAVITY => Some(dir),
+            _ => None,
+        };
+        if let Some(root) = root
+            && !roots.iter().any(|r| r == root)
+        {
+            roots.push(root.to_owned());
+        }
+    }
+    roots
+        .into_iter()
+        .filter_map(|root| {
+            let found = from_root(app, &root)?;
+            if installed.is_some_and(|i| super::paths::same(&i.path, &found.path)) {
+                return None;
+            }
+            Some(root.to_string_lossy().into_owned())
+        })
+        .collect()
 }
 
 pub(crate) fn executable_name(app: &str) -> &'static str {
@@ -40,13 +127,16 @@ pub(crate) fn is_app_executable(name: &str) -> bool {
         .any(|app| name.eq_ignore_ascii_case(app))
 }
 
-fn detect_claude_standalone() -> Option<Installation> {
-    let install = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("AnthropicClaude");
-    claude_squirrel_installation(&install)
+fn claude_root() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("AnthropicClaude"))
 }
 
 // An updater may already have removed the version stored in a desktop link.
-pub(super) fn was_claude_image(icon: &Path, current: Option<&Installation>) -> bool {
+pub(super) fn was_claude_image(
+    icon: &Path,
+    current: Option<&Installation>,
+    selected_icon: &Path,
+) -> bool {
     if !icon
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case(CLAUDE_EXE))
@@ -67,10 +157,17 @@ pub(super) fn was_claude_image(icon: &Path, current: Option<&Installation>) -> b
             && version
                 .split('.')
                 .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
-            && std::env::var_os("LOCALAPPDATA").is_some_and(|local| {
-                parent
-                    .parent()
-                    .is_some_and(|root| same(root, &Path::new(&local).join("AnthropicClaude")))
+            && parent.parent().is_some_and(|root| {
+                std::env::var_os("LOCALAPPDATA")
+                    .is_some_and(|local| same(root, &Path::new(&local).join("AnthropicClaude")))
+                    || selected_icon
+                        .parent()
+                        .filter(|dir| {
+                            dir.file_name()
+                                .is_some_and(|n| n.to_string_lossy().starts_with("app-"))
+                        })
+                        .and_then(Path::parent)
+                        .is_some_and(|selected| same(root, selected))
             });
     }
     was_packaged_file(icon, current, CLAUDE_FAMILY, Path::new("app/Claude.exe"))
@@ -162,7 +259,7 @@ fn claude_squirrel_installation(install: &Path) -> Option<Installation> {
         .map(|(_, app)| app)
 }
 
-fn detect_antigravity() -> Option<Installation> {
+fn detect_antigravity() -> Detection {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
     let app_paths = r"Software\Microsoft\Windows\CurrentVersion\App Paths\Antigravity.exe";
@@ -185,9 +282,16 @@ fn detect_antigravity() -> Option<Installation> {
                 .join(ANTIGRAVITY_EXE),
         )
     });
-    registered
-        .chain(standard)
-        .find_map(antigravity_installation)
+    let mut issue = "missing";
+    for exe in registered.chain(standard) {
+        if exe.is_file() {
+            issue = "incomplete";
+            if let Some(found) = antigravity_installation(exe) {
+                return Ok(found);
+            }
+        }
+    }
+    Err(issue)
 }
 
 fn antigravity_installation(exe: PathBuf) -> Option<Installation> {
@@ -294,10 +398,10 @@ unsafe extern "system" {
 }
 
 pub fn detect() -> Option<Installation> {
-    detect_package(FAMILY, CHATGPT_EXE)
+    detect_package(FAMILY, CHATGPT_EXE).ok()
 }
 
-fn detect_package(family: &str, executable: &str) -> Option<Installation> {
+fn detect_package(family: &str, executable: &str) -> Detection {
     unsafe {
         let family_wide = wide(family);
         let mut count = 0;
@@ -309,8 +413,11 @@ fn detect_package(family: &str, executable: &str) -> Option<Installation> {
             &mut size,
             std::ptr::null_mut(),
         );
-        if count == 0 || (code != 0 && code != 122) {
-            return None;
+        if code != 0 && code != 122 {
+            return Err("registration");
+        }
+        if count == 0 {
+            return Err("missing");
         }
         let mut names = vec![std::ptr::null_mut(); count as usize];
         let mut buffer = vec![0u16; size as usize];
@@ -322,10 +429,14 @@ fn detect_package(family: &str, executable: &str) -> Option<Installation> {
             buffer.as_mut_ptr(),
         ) != 0
         {
-            return None;
+            return Err("registration");
         }
         let mut installations = Vec::new();
-        for name in names {
+        for name in names
+            .into_iter()
+            .take(count as usize)
+            .filter(|ptr| !ptr.is_null())
+        {
             let full = string(name);
             let mut size = 0;
             GetPackagePathByFullName(name, &mut size, std::ptr::null_mut());
@@ -354,7 +465,7 @@ fn detect_package(family: &str, executable: &str) -> Option<Installation> {
                 .filter_map(|s| s.parse::<u32>().ok())
                 .collect::<Vec<_>>()
         });
-        installations.pop()
+        installations.pop().ok_or("incomplete")
     }
 }
 

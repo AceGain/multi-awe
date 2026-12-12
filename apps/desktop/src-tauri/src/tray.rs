@@ -294,7 +294,11 @@ fn watch_instances(
                 let Ok(TrayUpdate::Published(replacements)) = messages.recv() else {
                     break false;
                 };
-                native.update(&replacements, &tray_profiles.source_pids);
+                native.update(
+                    &replacements,
+                    &tray_profiles.source_pids,
+                    &tray_profiles.installations,
+                );
                 // Give in-flight launches and restarts time to register their new main process.
                 if last_instance.elapsed() >= Duration::from_secs(45) {
                     break true;

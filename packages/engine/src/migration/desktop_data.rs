@@ -32,7 +32,10 @@ pub(super) fn export_full(
     } else {
         directories.push((
             desktop_name,
-            ExportDirectory::new(paths::source_profile_directory(&profile.app)?)?,
+            ExportDirectory::new(paths::source_profile_directory(
+                &profile.app,
+                config.sources.as_ref(),
+            )?)?,
         ));
         match profile.app.as_str() {
             ANTIGRAVITY => {
@@ -56,7 +59,7 @@ pub(super) fn export_full(
     let directories: Vec<_> = directories.iter().map(|(name, dir)| (*name, dir)).collect();
     validate_export_destination(profile, file, &directories, true)?;
     password.bytes()?;
-    let (desktop, backend) = desktop_login::directories(profile)?;
+    let (desktop, backend) = desktop_login::directories(profile, config.sources.as_ref())?;
     let login = desktop_login::capture(&profile.app, &desktop, &backend)?;
     require(
         login.len() <= desktop_login::MAX_LOGIN,
