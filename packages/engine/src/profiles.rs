@@ -88,6 +88,13 @@ pub fn save(
                 .any(|p| p.app == input.app && p.source == "default" && p.id != id),
             "此应用的系统默认实例已经接入。",
         )?;
+        if let Some(prefs) = &mut config.sources {
+            require(
+                !prefs.hidden.contains(&input.app),
+                "请在本机环境恢复隐藏的源实例。",
+            )?;
+            prefs.pending.retain(|app| app != &input.app);
+        }
         input.root.clear();
     }
     let mut profile = Profile {

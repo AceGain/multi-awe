@@ -37,6 +37,22 @@ fn notice(message_key: &str, message: &str) -> Value {
 pub enum Request {
     #[serde(rename = "bootstrap")]
     Bootstrap,
+    #[serde(rename = "discoverSources")]
+    DiscoverSources,
+    #[serde(rename = "reviewSources")]
+    ReviewSources { selected: Vec<String> },
+    #[serde(rename = "setSourceVisible")]
+    SetSourceVisible {
+        #[ts(type = "ProfileInput['app']")]
+        app: String,
+        visible: bool,
+    },
+    #[serde(rename = "setInstallationRoot")]
+    SetInstallationRoot {
+        #[ts(type = "ProfileInput['app']")]
+        app: String,
+        root: Option<String>,
+    },
     #[serde(rename = "snapshot")]
     Snapshot,
     #[serde(rename = "getSessionMaintenance")]
@@ -319,6 +335,7 @@ impl Engine {
         if !matches!(
             request,
             Request::Bootstrap
+                | Request::DiscoverSources
                 | Request::Logs
                 | Request::Snapshot
                 | Request::GetSessionMaintenance
@@ -443,6 +460,13 @@ impl Engine {
                 let scan = sources::Scan::new(&config);
                 return Ok(json!(self.bootstrap(config, scan)));
             }
+            Request::DiscoverSources
+            | Request::ReviewSources { .. }
+            | Request::SetSourceVisible { .. }
+            | Request::SetInstallationRoot { .. } => {
+                let scan = self.update_sources(&mut config, request)?;
+                return Ok(json!(self.bootstrap(config, scan)));
+            }
             Request::Logs => Ok(json!(logging::read(&self.storage.data))),
             Request::SaveProfile { profile, id } => {
                 profiles::save(self, &mut config, profile.clone(), id.as_deref())
@@ -490,7 +514,18 @@ impl Engine {
                 Ok(json!(config))
             }
             Request::RemoveProfile { id } => {
-                profiles::get(&config, id)?;
+                let target = profiles::get(&config, id)?;
+                if target.source == "default" {
+                    let app = target.app.clone();
+                    self.update_sources(
+                        &mut config,
+                        &Request::SetSourceVisible {
+                            app,
+                            visible: false,
+                        },
+                    )?;
+                    return Ok(json!(config));
+                }
                 let snapshot = self.sample(&config)?;
                 error::require(
                     snapshot
