@@ -15,7 +15,7 @@ import SettingsNavigation from '@/app/settings/SettingsNavigation'
 import { settingsSectionForPath } from '@/app/settings/panels'
 import CommandSearchInput from '@/components/CommandSearchInput'
 import InstanceMark, { AppMark } from '@/components/InstanceMark'
-import { InstanceStatusBadge, instanceStatus } from '@/components/InstanceControls'
+import { InstanceStatusBadge, instanceStatus, missingInstallation } from '@/components/InstanceControls'
 import { useTranslate } from '@/i18n'
 import { createCommandSource } from '@/lib/command-search'
 import { desktop } from '@/services/native'
@@ -77,7 +77,7 @@ function InstanceNavItem({ profile, manager, selected, closeDrawer, edit, isMore
   const status = instanceStatus(manager, id, t)
   const path = '/instances/' + encodeURIComponent(id)
   const focus = manager.canFocus(id)
-  const canStart = ['stopped', 'error'].includes(manager.runtime(id)?.state ?? '')
+  const canStart = !missingInstallation(manager, id) && ['stopped', 'error'].includes(manager.runtime(id)?.state ?? '')
   const menuLabel = t('sidebar.actions', { name })
   const items = [
     { label: focus ? t('sidebar.focusWindow') : t('sidebar.startInstance'), icon: focus ? <Crosshair size={16} /> : <Play size={16} />,

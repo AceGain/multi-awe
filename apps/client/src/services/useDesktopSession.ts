@@ -49,7 +49,13 @@ export function useDesktopSession() {
           register<Snapshot>('runtime-updated', e => void manager.acceptSnapshot(e.payload)),
           register<string[]>('launch-request', e => void launch(e.payload).catch(manager.report)),
           register('hidden-to-tray', () => { hiddenToTray = true; visibility() }),
-          register('manager-visible', () => { hiddenToTray = false; visibility(); void manager.refresh() }),
+          register('manager-visible', () => {
+            const restored = hiddenToTray
+            hiddenToTray = false
+            visibility()
+            if (restored && ready && !manager.loading) void manager.load()
+            else void manager.refresh()
+          }),
           register<UpdateStatus>('desktop-update', e => getUpdateStore().receive(e.payload)),
         ])
         void invoke<UpdateStatus>('update_status').then(status => {

@@ -20,7 +20,7 @@ export default function InstancesView() {
   const [editor, setEditor] = useState<EditorOptions>()
   const noneInstalled = !Object.values(manager.installations).some(Boolean)
   const missing = desktop && !manager.loading ? new Intl.ListFormat(locale).format(ProfileAppSchema.options
-    .filter(app => !manager.installations[app] && (noneInstalled || manager.profiles.some(profile => profile.app === app)))
+    .filter(app => !manager.installations[app] && ((noneInstalled && !manager.sources.some(item => item.app === app && item.hidden)) || manager.profiles.some(profile => profile.app === app)))
     .map(app => appLabels[app])) : ''
   useEffect(() => {
     if (!missing) return

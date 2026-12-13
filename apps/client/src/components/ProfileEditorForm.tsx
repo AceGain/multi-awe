@@ -12,6 +12,8 @@ import * as v from 'valibot'
 import { usePreferencesStore } from '@/stores/preferences'
 import { is } from 'valibot'
 import { fieldError } from '@/lib/field-error'
+import { SourceOptions } from './SourceDiscovery'
+import { useManagerStore } from '@/stores/manager'
 import ProxyFields from './ProxyFields'
 import { native } from '@/services/native'
 import { useTranslate } from '@/i18n'
@@ -36,6 +38,10 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
   const { locale } = usePreferencesStore()
   const [app, setApp] = useState(defaults.app)
   const [source, setSource] = useState<EditorSource>(defaults.source)
+  const manager = useManagerStore()
+  const report = manager.sources.find(item => item.app === app)
+  const sourceOptions = !editing && source === 'default' && !!report && (report.hidden || !!report.issue
+    || manager.profiles.some(item => item.app === app && item.source === 'default'))
   const [launchAfter, setLaunchAfter] = useState(!editing)
   const [importLogin, setImportLogin] = useState(false)
   const [importInstance, setImportInstance] = useState(false)
@@ -57,7 +63,7 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
     defaultValues: defaults,
     validators: { onSubmit: v.config(ProfileInputSchema, { lang: locale }) },
     onSubmit: async ({ value }) => {
-      if (submitting.current || saving) return
+      if (sourceOptions || submitting.current || saving) return
       setError('')
       if (importing && (!importSelectionValid || !path.trim() || passwordInvalid)) {
         setShowImportErrors(true)
@@ -174,64 +180,66 @@ export default function ProfileEditorForm({ defaults, editing, lockApp, suggestN
               </SegmentedControl>
             </Field>
           )}
-          <form.Field name="name">{field => (
-            <TextInput id="profile-name" label={t('profile.name')} value={field.state.value} {...{ maxLength: 40 }}
-              status={fieldError(field.state.meta.errors)} onBlur={field.handleBlur} onChange={field.handleChange} />
-          )}</form.Field>
-          <form.Field name="note">{field => (
-            <TextInput id="profile-note" label={t('profile.accountNote')} placeholder={t('profile.notePlaceholder')} {...{ maxLength: 200 }}
-              value={field.state.value} status={fieldError(field.state.meta.errors)} onChange={field.handleChange} />
-          )}</form.Field>
-          {source !== 'default' && (
-            <form.Field name="color">{field => (
-              <FormTextField id="profile-color" label={t('profile.iconColor')} value={field.state.value}
-                status={fieldError(field.state.meta.errors)} onChange={field.handleChange}
-                action={<input type="color" aria-label={t('profile.chooseIconColor')} className="size-8 shrink-0 cursor-pointer"
-                  value={/^#[0-9a-f]{6}$/i.test(field.state.value) ? field.state.value : '#000000'}
-                  onChange={event => field.handleChange(event.currentTarget.value)} />} />
+          {sourceOptions ? <SourceOptions key={app} app={app} close={requestClose} /> : <>
+            <form.Field name="name">{field => (
+              <TextInput id="profile-name" label={t('profile.name')} value={field.state.value} {...{ maxLength: 40 }}
+                status={fieldError(field.state.meta.errors)} onBlur={field.handleBlur} onChange={field.handleChange} />
             )}</form.Field>
-          )}
-          {importing && (
-            <>
-              <Field label={t('migration.importContents')} isGroupLabel inputID="migration-parts" statusVariant="detached"
-                status={selectionInvalid ? { type: 'error', message: t('migration.selectImportContents') } : undefined}>
-                <div id="migration-parts" role="group" tabIndex={-1} aria-label={t('migration.importContents')} className="flex flex-wrap gap-3"
-                  aria-invalid={selectionInvalid} aria-describedby={selectionInvalid ? 'migration-parts-help migration-parts-status' : 'migration-parts-help'}>
-                  <CheckboxInput label={t('migration.signInData')} value={importLogin} onChange={setImportLogin} isDisabled={busy} />
-                  <CheckboxInput label={t('migration.instanceData')} value={importInstance} onChange={setImportInstance} isDisabled={busy} />
-                </div>
-                <FieldHelp id="migration-parts-help">
-                  {t(app === 'chatgpt' ? 'migration.importContentsHelp' : 'migration.desktopImportContentsHelp')}
-                </FieldHelp>
-              </Field>
-              <PathField id="migration-path" label={t('migration.package')} placeholder={t('migration.filePlaceholder')}
-                description={t('migration.supportedPackage', { app: appLabels[app] })}
-                value={path} onChange={setPath} isDisabled={busy}
-                status={showImportErrors && !path.trim() ? { type: 'error', message: t('migration.selectPackage') } : undefined}
-                browseLabel={t('migration.browseImport')} onBrowse={choosePackage} />
-              <FormTextField id="migration-password" label={t('migration.importPassword')} type="password" autoComplete="off"
-                status={showImportErrors && passwordInvalid ? { type: 'error', message: t('migration.passwordLength') } : undefined}
-                value={password} onChange={setPassword} isDisabled={busy} description={t('migration.passwordLength')} />
-            </>
-          )}
-          {source !== 'default' && (
-            <form.Field name="root">{field => (
-              <PathField id="profile-root" label={t('profile.root')} value={field.state.value}
-                title={editing ? field.state.value : rootPlaceholder} placeholder={rootPlaceholder} description={rootHelp}
-                status={fieldError(field.state.meta.errors)} isDisabled={editing} onChange={field.handleChange}
-                browseLabel={t('profile.browseRoot')} onBrowse={chooseRoot} />
+            <form.Field name="note">{field => (
+              <TextInput id="profile-note" label={t('profile.accountNote')} placeholder={t('profile.notePlaceholder')} {...{ maxLength: 200 }}
+                value={field.state.value} status={fieldError(field.state.meta.errors)} onChange={field.handleChange} />
             )}</form.Field>
-          )}
-          <form.Field name="proxy">{field => (
-            <ProxyFields key={app} app={app} sourceInstance={source === 'default'} value={field.state.value}
-              onChange={field.handleChange} status={fieldError(field.state.meta.errors)} />
-          )}</form.Field>
-          {!editing && <CheckboxInput id="launch-after" label={t('profile.launchAfter')} value={launchAfter} onChange={setLaunchAfter} />}
+            {source !== 'default' && (
+              <form.Field name="color">{field => (
+                <FormTextField id="profile-color" label={t('profile.iconColor')} value={field.state.value}
+                  status={fieldError(field.state.meta.errors)} onChange={field.handleChange}
+                  action={<input type="color" aria-label={t('profile.chooseIconColor')} className="size-8 shrink-0 cursor-pointer"
+                    value={/^#[0-9a-f]{6}$/i.test(field.state.value) ? field.state.value : '#000000'}
+                    onChange={event => field.handleChange(event.currentTarget.value)} />} />
+              )}</form.Field>
+            )}
+            {importing && (
+              <>
+                <Field label={t('migration.importContents')} isGroupLabel inputID="migration-parts" statusVariant="detached"
+                  status={selectionInvalid ? { type: 'error', message: t('migration.selectImportContents') } : undefined}>
+                  <div id="migration-parts" role="group" tabIndex={-1} aria-label={t('migration.importContents')} className="flex flex-wrap gap-3"
+                    aria-invalid={selectionInvalid} aria-describedby={selectionInvalid ? 'migration-parts-help migration-parts-status' : 'migration-parts-help'}>
+                    <CheckboxInput label={t('migration.signInData')} value={importLogin} onChange={setImportLogin} isDisabled={busy} />
+                    <CheckboxInput label={t('migration.instanceData')} value={importInstance} onChange={setImportInstance} isDisabled={busy} />
+                  </div>
+                  <FieldHelp id="migration-parts-help">
+                    {t(app === 'chatgpt' ? 'migration.importContentsHelp' : 'migration.desktopImportContentsHelp')}
+                  </FieldHelp>
+                </Field>
+                <PathField id="migration-path" label={t('migration.package')} placeholder={t('migration.filePlaceholder')}
+                  description={t('migration.supportedPackage', { app: appLabels[app] })}
+                  value={path} onChange={setPath} isDisabled={busy}
+                  status={showImportErrors && !path.trim() ? { type: 'error', message: t('migration.selectPackage') } : undefined}
+                  browseLabel={t('migration.browseImport')} onBrowse={choosePackage} />
+                <FormTextField id="migration-password" label={t('migration.importPassword')} type="password" autoComplete="off"
+                  status={showImportErrors && passwordInvalid ? { type: 'error', message: t('migration.passwordLength') } : undefined}
+                  value={password} onChange={setPassword} isDisabled={busy} description={t('migration.passwordLength')} />
+              </>
+            )}
+            {source !== 'default' && (
+              <form.Field name="root">{field => (
+                <PathField id="profile-root" label={t('profile.root')} value={field.state.value}
+                  title={editing ? field.state.value : rootPlaceholder} placeholder={rootPlaceholder} description={rootHelp}
+                  status={fieldError(field.state.meta.errors)} isDisabled={editing} onChange={field.handleChange}
+                  browseLabel={t('profile.browseRoot')} onBrowse={chooseRoot} />
+              )}</form.Field>
+            )}
+            <form.Field name="proxy">{field => (
+              <ProxyFields key={app} app={app} sourceInstance={source === 'default'} value={field.state.value}
+                onChange={field.handleChange} status={fieldError(field.state.meta.errors)} />
+            )}</form.Field>
+            {!editing && <CheckboxInput id="launch-after" label={t('profile.launchAfter')} value={launchAfter} onChange={setLaunchAfter} />}
+          </>}
         </form>
         {error && <p role="alert" className="max-h-24 shrink-0 overflow-y-auto px-5 pb-2 text-destructive">{error}</p>}
         <div className="flex shrink-0 justify-end gap-2 border-t px-5 py-3">
           <Button label={t('common.cancel')} isDisabled={busy} onClick={requestClose} />
-          <Button label={submitLabel} variant="primary" form="profile-form" type="submit" isDisabled={busy} />
+          {!sourceOptions && <Button label={submitLabel} variant="primary" form="profile-form" type="submit" isDisabled={busy} />}
         </div>
       </div>
     </Dialog>

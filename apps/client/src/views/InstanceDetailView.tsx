@@ -56,15 +56,18 @@ function Detail({ id }: { id: string }) {
     try { await manager.acceptSnapshot(await native<Snapshot>({ action })) }
     catch (reason) { notify.error(t('instances.samplingFailed'), { description: String(reason) }) }
   }
+  const controls = instanceControlState(manager, id)
   const toolbar = document.getElementById('page-actions')
   const canChangeStoppedInstance = !!profile && !manager.busy[id] && !manager.monitorError && ['stopped', 'error'].includes(runtime?.state ?? '')
   return <>
     {profile && toolbar && createPortal(<InstanceActionButtons expanded responsive profileName={profile.name} app={profile.app}
-      controls={instanceControlState(manager, id)} onAction={action => void manager.action(id, action)} />, toolbar)}
+      controls={controls} onAction={action => void manager.action(id, action)} />, toolbar)}
     <InstanceDetailPage profile={profile} runtime={runtime} sampledAt={manager.snapshot?.sampledAt} metrics={manager.metrics(id)}
       sampling={manager.snapshot?.ioSampling} processes={manager.snapshot?.processes.filter(proc => proc.profileId === id) ?? []}
       logs={manager.logs.filter(log => log.profileId === id).slice(0, 15)}
-      canRemove={canChangeStoppedInstance} canUpdateLogin={canChangeStoppedInstance}
+      missing={controls.missing}
+      canRemove={profile?.source === 'default' ? !manager.busy.sources : canChangeStoppedInstance}
+      canUpdateLogin={canChangeStoppedInstance && !controls.missing}
       openEditor={() => setEditing(true)} createShortcut={createShortcut} retrySampling={retrySampling}
       openFolder={profileId => void manager.openFolder('profile', profileId)}
       remove={async profileId => { if (await manager.remove(profileId)) await navigate('/instances') }}

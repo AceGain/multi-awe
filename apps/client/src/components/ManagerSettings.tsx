@@ -14,6 +14,7 @@ import { usePreferencesStore } from '@/stores/preferences'
 import { chooseDirectory } from '@/services/native'
 import { FieldHelp, PathField } from './FormFields'
 import ProxyFields from './ProxyFields'
+import { SourceOptions } from './SourceDiscovery'
 import SettingsRow from './SettingsRow'
 import { useTranslate } from '@/i18n'
 
@@ -69,14 +70,16 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
       </SettingsRow>
       <SettingsRow title={t('settings.environment')}>
         <div className="grid gap-3">
-          <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+          <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-2 text-sm @lg/settings:grid-cols-[6rem_minmax(0,1fr)]">
             {ProfileAppSchema.options.map(app => {
               const installation = manager.installations[app]
               return <div key={app} className="contents">
                 <dt>{appLabels[app]}</dt>
                 <dd className="min-w-0">
                   {installation ? (installation.version === 'unknown' ? t('settings.unknownVersion') : installation.version) : t('settings.notDetected')}
+                  {installation && <span className="text-xs text-muted-foreground"> · {t(installation.family ? 'sources.package' : 'sources.standalone')}</span>}
                   {installation && <p className="select-text break-all text-xs text-muted-foreground">{installation.path}</p>}
+                  <div className="mt-1"><SourceOptions app={app} /></div>
                 </dd>
               </div>
             })}

@@ -7,7 +7,7 @@ import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Icon } from '@astryxdesign/core/Icon'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { Download, FolderOpen, KeyRound, Link, Pencil, RefreshCw, ShieldCheck, Trash } from 'lucide-react'
+import { Download, EyeOff, FolderOpen, KeyRound, Link, Pencil, RefreshCw, ShieldCheck, Trash } from 'lucide-react'
 import {
   appLabels, formatBytes, formatUptime,
   type IoSampling, type LogEntry, type ProcessInfo, type Profile, type ProfileRuntime,
@@ -27,6 +27,7 @@ export type DetailProps = {
   sampling?: IoSampling
   processes: ProcessInfo[]
   logs: LogEntry[]
+  missing: boolean
   canRemove: boolean
   canUpdateLogin: boolean
   openEditor: () => void
@@ -145,6 +146,10 @@ export default function InstanceDetailPage(props: DetailProps) {
           </dl>
         </header>
         <div className="flex flex-col gap-3 p-3">
+          {props.missing && <div className="flex items-center gap-2 text-sm" role="status">
+            {t('sources.unavailable')}
+            <Button size="sm" label={t('instances.openSettings')} href="#/settings/general" />
+          </div>}
           <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 [&>dt]:text-(--color-text-secondary)">
             <dt>{t('instances.appType')}</dt><dd>{appLabels[profile.app]}</dd>
             {profile.note && <><dt>{t('instances.note')}</dt><dd className="break-all select-text">{profile.note}</dd></>}
@@ -165,16 +170,16 @@ export default function InstanceDetailPage(props: DetailProps) {
             <Button size="sm" label={t('instances.detailData')} tooltip={t('instances.openData')}
               icon={<FolderOpen size={16} />} onClick={() => props.openFolder(profile.id)} />
             <Button size="sm" label={t('instances.detailShortcut')} tooltip={t('instances.desktopShortcut')}
-              icon={<Link size={16} />} onClick={() => setDialog('shortcut')} />
+              isDisabled={props.missing && sourceInstance} icon={<Link size={16} />} onClick={() => setDialog('shortcut')} />
             <Button size="sm" label={t('instances.detailExport')} tooltip={t('instances.export')}
-              icon={<Download size={16} />} onClick={() => setDialog('export')} />
+              isDisabled={props.missing && sourceInstance} icon={<Download size={16} />} onClick={() => setDialog('export')} />
             <Button size="sm" label={t('instances.detailUpdateLogin')} icon={<KeyRound size={16} />}
               isDisabled={!props.canUpdateLogin} tooltip={t(props.canUpdateLogin ? 'migration.updateLogin' : 'migration.stopToUpdateLogin')}
               onClick={() => setDialog('updateLogin')} />
-            <Button size="sm" variant="ghost" label={t('instances.detailRemove')} tooltip={t('instances.removeManagement')}
-              icon={<Trash size={16} />} isDisabled={!props.canRemove} onClick={() => setDialog('remove')} />
+            <Button size="sm" variant="ghost" label={t(sourceInstance ? 'sources.hide' : 'instances.detailRemove')} tooltip={t(sourceInstance ? 'sources.hideHelp' : 'instances.removeManagement')}
+              icon={sourceInstance ? <EyeOff size={16} /> : <Trash size={16} />} isDisabled={!props.canRemove} onClick={() => setDialog('remove')} />
           </div>
-          <p className="text-xs text-(--color-text-secondary)">{t('instances.removeHint')}</p>
+          <p className="text-xs text-(--color-text-secondary)">{t(sourceInstance ? 'sources.hideHelp' : 'instances.removeHint')}</p>
         </div>
       </section>
       <section aria-labelledby="profile-processes-heading" className="w-full min-w-0 overflow-hidden rounded-md border">
@@ -210,8 +215,8 @@ export default function InstanceDetailPage(props: DetailProps) {
       {dialog === 'updateLogin' && <InstanceLoginUpdateDialog profile={profile} canUpdate={props.canUpdateLogin}
         onUpdated={props.onLoginUpdated} close={() => setDialog(null)} />}
       <AlertDialog isOpen={dialog === 'remove'} onOpenChange={open => { if (!open) setDialog(null) }}
-        title={t('instances.removeConfirmation', { name: profile.name })} description={t('instances.removeHelp')}
-        cancelLabel={t('common.cancel')} actionLabel={t('instances.remove')} onAction={() => { setDialog(null); if (props.canRemove) void props.remove(profile.id) }} />
+        title={t(sourceInstance ? 'sources.confirmHide' : 'instances.removeConfirmation', { name: profile.name })} description={t(sourceInstance ? 'sources.hideHelp' : 'instances.removeHelp')}
+        cancelLabel={t('common.cancel')} actionLabel={t(sourceInstance ? 'sources.hide' : 'instances.remove')} onAction={() => { setDialog(null); if (props.canRemove) void props.remove(profile.id) }} />
     </section>
   )
 }

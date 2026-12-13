@@ -17,15 +17,24 @@ export function instanceControlState(manager: Manager, id: string) {
   return {
     state: runtime?.state ?? 'unknown',
     hasRuntime: Boolean(runtime),
+    missing: missingInstallation(manager, id),
     canFocus: manager.canFocus(id),
     disabled: Boolean(manager.busy[id] || manager.monitorError || !manager.snapshot),
     editDisabled: Boolean(manager.busy[id] || manager.busy.saveProfile),
   }
 }
 
+export function missingInstallation(manager: Manager, id: string) {
+  const profile = manager.profiles.find(item => item.id === id)
+  return !!profile && !!manager.sources.find(item => item.app === profile.app)?.issue
+}
+
 export function instanceStatus(manager: Manager, id: string, t: Translate) {
   const runtime = manager.runtime(id)
   const state = manager.monitorError ? 'unknown' : runtime?.state ?? 'unknown'
+  if (missingInstallation(manager, id) && (state === 'stopped' || state === 'error')) {
+    return { state: 'error' as const, label: t('sources.unavailable') }
+  }
   return { state, label: t(state === 'running' && !runtime?.visible ? 'status.background' : `status.${state}`) }
 }
 
@@ -85,7 +94,7 @@ export function InstanceActionButtons({
         <ActionButton label={label} tooltip={responsive ? label : undefined}
           icon={<LifecycleIcon size={16} className={transitioning ? 'animate-spin' : undefined} />}
           variant={canStop || state === 'stopping' ? 'destructive' : 'secondary'}
-          isDisabled={disabled || (!canStart && !canStop)} aria-busy={transitioning}
+          isDisabled={disabled || (canStart && controls.missing) || (!canStart && !canStop)} aria-busy={transitioning}
           onClick={() => canStart ? onAction('start') : setConfirm('stop')} />
         {canFocus && <ActionButton label={t('instances.focus')} tooltip={responsive ? t('instances.focus') : undefined}
           icon={<Crosshair size={16} />} isDisabled={disabled} onClick={() => onAction('focus')} />}
@@ -95,7 +104,7 @@ export function InstanceActionButtons({
           icon={<Info size={16} />} href={detailsHref} />}
         {expanded && !canStart && <>
           <ActionButton label={t('instances.restart')} tooltip={responsive ? t('instances.restart') : undefined}
-            icon={<RotateCw size={16} />} isDisabled={disabled || state !== 'running'}
+            icon={<RotateCw size={16} />} isDisabled={disabled || controls.missing || state !== 'running'}
             onClick={() => setConfirm('restart')} />
           <ActionButton label={t('instances.forceStop')} variant="destructive" tooltip={responsive ? t('instances.forceStop') : undefined}
             icon={<OctagonX size={16} />} isDisabled={disabled || state === 'starting'}

@@ -45,6 +45,21 @@ function installDesktop(options) {
       ...(options.locale ? { locale: options.locale } : {}),
     },
   }
+  const sources = options.sources ?? []
+  const hidden = new Map()
+  function setVisible(report, visible) {
+    report.pending = false
+    report.hidden = !visible
+    const original = config.profiles.find(p => p.app === report.app && p.source === 'default')
+    if (!visible && original) {
+      hidden.set(report.app, original)
+      config.profiles = config.profiles.filter(p => p !== original)
+    } else if (visible && !original && !report.issue) {
+      config.profiles.push(hidden.get(report.app) ?? { ...initialProfiles[0], app: report.app,
+        name: report.app + ' A', source: 'default', root: '', id: crypto.randomUUID() })
+    }
+    config.revision++
+  }
   const snapshot = () => ({
     configRevision: config.revision, sampledAt: '2026-01-01T12:00:00Z', logicalProcessors: 4,
     processes: options.processes ?? [], ioSampling: options.sampling ?? { state: 'ready', message: null },
@@ -79,9 +94,24 @@ function installDesktop(options) {
       const request = args.request
       window.testRequests.push(structuredClone(request))
       switch (request.action) {
+        case 'discoverSources':
         case 'bootstrap':
-          return { config: structuredClone(config), installation: { version: '1', path: 'C:/fixture', family: 'test' },
+        case 'reviewSources':
+        case 'setSourceVisible':
+        case 'setInstallationRoot': {
+          const report = sources.find(item => item.app === request.app)
+          if (request.action === 'reviewSources') {
+            for (const item of sources.filter(item => item.pending)) setVisible(item, request.selected.includes(item.app))
+          }
+          if (request.action === 'setSourceVisible') setVisible(report, request.visible)
+          if (request.action === 'setInstallationRoot') {
+            report.root = request.root
+            report.issue = null
+            setVisible(report, !report.hidden)
+          }
+          return { config: structuredClone(config), sources: structuredClone(sources), installation: { version: '1', path: 'C:/fixture', family: 'test' },
             logs: [], dataDir: 'C:/fixture', candidates: [{ name: '历史 C', root: 'C:/fixture/history' }] }
+        }
         case 'snapshot': return snapshot()
         case 'logs': return []
         case 'saveSettings':

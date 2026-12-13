@@ -8,6 +8,7 @@ import {
   type LogEntry,
   type ProfileInput,
   type Settings,
+  type Request,
   type Snapshot,
 } from '@multi-awe/shared'
 import { desktop, native, NativeError, nativeMessage, type NativeMessage } from '@/services/native'
@@ -21,6 +22,7 @@ function createManagerStore() {
   const state = proxy({
     config: null as Config | null,
     installations: { chatgpt: null, antigravity: null, claude: null } as Record<ProfileInput['app'], Installation | null>,
+    sources: [] as Bootstrap['sources'],
     candidates: [] as Bootstrap['candidates'],
     dataDir: '',
     logs: [] as LogEntry[],
@@ -51,6 +53,7 @@ function createManagerStore() {
       antigravity: data.antigravityInstallation ?? null,
       claude: data.claudeInstallation ?? null,
     }
+    state.sources = data.sources ?? []
     state.candidates = data.candidates.map(candidate => ({ ...candidate, app: candidate.app ?? 'chatgpt' }))
     state.dataDir = data.dataDir
     state.logs = data.logs
@@ -110,7 +113,9 @@ function createManagerStore() {
     }
     state.loading = true
     try {
-      acceptBootstrap(await native<Bootstrap>({ action }))
+      const data = await native<Bootstrap>({ action: action === 'restore' ? 'restore' : 'discoverSources' })
+      if (action !== 'restore' && state.config && state.config.revision > data.config.revision) return
+      acceptBootstrap(data)
       clearError()
       await refresh()
     } catch (reason) {
@@ -136,6 +141,14 @@ function createManagerStore() {
     } finally {
       state.busy[key] = false
     }
+  }
+  async function changeSource(request: Extract<Request, { action: 'reviewSources' | 'setInstallationRoot' | 'setSourceVisible' }>) {
+    return execute('sources', async () => {
+      const data = await native<Bootstrap>(request)
+      if (!state.config || state.config.revision <= data.config.revision) acceptBootstrap(data)
+      await refresh()
+      return true
+    })
   }
   async function refreshLogs() {
     state.logs = await native<LogEntry[]>({ action: 'logs' })
@@ -186,6 +199,8 @@ function createManagerStore() {
     })
   }
   async function remove(id: string) {
+    const profile = state.profiles.find(item => item.id === id)
+    if (profile?.source === 'default') return changeSource({ action: 'setSourceVisible', app: profile.app, visible: false })
     return execute(id, async () => {
       state.config = parseConfig(await native<Config>({ action: 'removeProfile', id }))
       state.notice = t('instances.removed')
@@ -201,7 +216,7 @@ function createManagerStore() {
   }
   return Object.assign(state, {
     report, clearError, acceptSnapshot, refresh, load, execute, refreshLogs, saveProfile,
-    reorderProfiles, saveSettings, action, canFocus, remove, openFolder, runtime, metrics,
+    changeSource, reorderProfiles, saveSettings, action, canFocus, remove, openFolder, runtime, metrics,
   })
 }
 

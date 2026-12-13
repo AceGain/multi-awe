@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { openWorkspace } from './workspace.mjs'
+
+const original = {
+  id: '33333333-3333-4333-8333-333333333333', name: '原版账号', app: 'chatgpt',
+  note: '', source: 'default', root: '', proxy: { mode: 'system', url: '' }, color: '#be185d', createdAt: '2026-12-01',
+}
+const source = { app: 'chatgpt', pending: false, hidden: false, issue: null, suggestions: [], root: null }
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+async function open(t, options) {
+  const page = await openWorkspace(t, options)
+  page.setDefaultTimeout(6500)
+  return page
+}
+
+test('upgrade review only attaches chosen sources and never starts them', async t => {
+  const page = await open(t, { sources: [{ ...source, pending: true }, { ...source, app: 'claude', pending: true }] })
+  const dialog = page.getByRole('alertdialog', { name: '发现尚未接入的源实例' })
+  await dialog.getByRole('checkbox', { name: 'Claude' }).click()
+  await button(dialog, '接入所选应用').click()
+  await dialog.waitFor({ state: 'detached' })
+  await page.locator('[data-profile-id]').filter({ hasText: 'claude A' }).waitFor()
+  const requests = await page.evaluate(() => window.testRequests.filter(r => ['start', 'reviewSources', 'saveProfile'].includes(r.action)))
+  assert.deepEqual(requests, [{ action: 'reviewSources', selected: ['claude'] }])
+})
+
+test('source detail hides instead of deleting, then restores from the editor with the same ID', async t => {
+  const page = await open(t, { path: '/instances/' + original.id, profiles: [original], sources: [source] })
+  await button(page, '隐藏源实例').click()
+  const confirmation = page.getByRole('alertdialog')
+  await confirmation.getByText(/暂停登录维护/).waitFor()
+  await button(confirmation, '隐藏源实例').click()
+  await page.waitForURL('**/#/instances')
+  await button(page, '新增').click()
+  const dialog = page.getByRole('dialog', { name: '新增实例' })
+  await dialog.getByRole('radio', { name: '源实例' }).click()
+  await button(dialog, '显示源实例').click()
+  await page.locator('[data-profile-id="' + original.id + '"]').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => ['setSourceVisible', 'removeProfile'].includes(r.action)).map(r => r.visible)), [false, true])
+})
+
+test('unavailable app disables launch and allows validated folder repair through settings', async t => {
+  const page = await open(t, { profiles: [{ ...original, app: 'antigravity' }],
+    sources: [{ ...source, app: 'antigravity', issue: 'invalidRoot', root: 'C:/old' }] })
+  const card = page.locator('[data-profile-id]')
+  await card.getByText('未检测到应用').waitFor()
+  assert.ok(await button(card, '启动').isDisabled())
+  await page.goto(new URL('/#/settings/general', page.url()).href)
+  await button(page, '定位安装目录').click()
+  const dialog = page.getByRole('alertdialog')
+  await dialog.getByText(/C:\/fixture\/chosen/).waitFor()
+  await button(dialog, '确认切换').click()
+  await page.getByText('指定目录 · C:/fixture/chosen').waitFor()
+  assert.equal(await page.evaluate(() => window.testRequests.some(r => r.action === 'saveSettings')), false)
+})
+
+test('reopening from tray discovers again and an existing source links to details', async t => {
+  const page = await open(t, { profiles: [original], sources: [source] })
+  await page.locator('[data-profile-id]').waitFor()
+  await page.evaluate(() => {
+    window.emitDesktopEvent('hidden-to-tray')
+    window.emitDesktopEvent('manager-visible')
+  })
+  await page.waitForFunction(() => window.testRequests.filter(r => r.action === 'discoverSources').length === 2)
+  await button(page, '新增').click()
+  const dialog = page.getByRole('dialog', { name: '新增实例' })
+  await dialog.getByRole('radio', { name: '源实例' }).click()
+  await dialog.getByText('查看源实例', { exact: true }).click()
+  await page.waitForURL('**/#/instances/' + original.id)
+})
+
+test('deferring upgrade does not opt in or suppress a source on refresh', async t => {
+  const page = await open(t, { sources: [{ ...source, pending: true }] })
+  const dialog = page.getByRole('alertdialog', { name: '发现尚未接入的源实例' })
+  await button(dialog, '稍后').click()
+  await dialog.waitFor({ state: 'detached' })
+  await page.evaluate(() => { window.emitDesktopEvent('hidden-to-tray'); window.emitDesktopEvent('manager-visible') })
+  await page.waitForFunction(() => window.testRequests.filter(r => r.action === 'discoverSources').length === 2)
+  assert.equal(await page.evaluate(() => window.testRequests.some(r => ['reviewSources', 'setSourceVisible'].includes(r.action))), false)
+})
+
+test('missing Windows package gives recovery instructions without a raw executable picker', async t => {
+  const page = await open(t, { sources: [{ ...source, issue: 'registration' }] })
+  await button(page, '新增').click()
+  const dialog = page.getByRole('dialog', { name: '新增实例' })
+  await dialog.getByRole('radio', { name: '源实例' }).click()
+  await dialog.getByText(/无法查询 Windows 应用包注册信息/).waitFor()
+  assert.equal(await button(dialog, '定位安装目录').count(), 0)
+  assert.equal(await button(dialog, '保存实例').count(), 0)
+  await button(dialog, '重新检测').click()
+  await page.waitForFunction(() => window.testRequests.filter(r => r.action === 'discoverSources').length === 2)
+})

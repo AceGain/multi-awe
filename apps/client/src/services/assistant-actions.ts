@@ -448,6 +448,7 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
     case 'editInstance':
       return profileForm(input, config, profile)
     case 'removeInstance':
+      if (profile.source === 'default') return confirmation(action, t('sources.confirmHide', { name: profile.name }), t('sources.hide'), t('sources.hideHelp'), profile.id)
       return confirmation(action, t('assistantTool.removeInstance', { name: profile.name }), t('instances.removeManagement'), t('assistantTool.removeHelp'), profile.id)
     case 'startInstance':
     case 'focusInstance':
@@ -731,6 +732,11 @@ async function execute(plan: Form, values: Values, run: ExecuteDesktopAction, pr
     }
     case 'removeInstance':
       return run({}, async () => {
+        if (profile!.source === 'default') {
+          const manager = getManagerStore()
+          if (!await manager.remove(profile!.id)) throw new Error(manager.error || t('common.operationFailed'))
+          return result(t('sources.hidden'))
+        }
         acceptConfig(await native<Config>({ action: 'removeProfile', id: profile!.id }))
         return result(t('assistantTool.instanceRemoved', { name: profile!.name }))
       })

@@ -12,6 +12,7 @@ import { useOpenSettings } from '@/lib/settings-navigation'
 import { desktop } from '@/services/native'
 import { useDesktopSession } from '@/services/useDesktopSession'
 import AppSidebar, { SearchCommands } from '@/app/shell-side-nav/page'
+import { SourceReview } from '@/components/SourceDiscovery'
 import AppNotifications from '@/components/AppNotifications'
 import WindowTitleBar from '@/components/WindowTitleBar'
 import { InstanceStatusBadge, instanceStatus } from '@/components/InstanceControls'
@@ -144,6 +145,7 @@ export default function App() {
     {command && <SearchCommands close={() => setCommand(false)} />}
     {editor && (!editor.id || editingProfile) && <ProfileEditor key={editor.id ?? 'new'} profile={editingProfile}
       close={() => setEditor(undefined)} imported={id => void navigate('/instances/' + encodeURIComponent(id))} />}
+    <SourceReview />
     <AppNotifications inlineRecovery={assistant || settings} />
   </>
 }

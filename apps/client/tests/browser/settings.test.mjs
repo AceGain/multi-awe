@@ -73,7 +73,7 @@ function installSettingsFixture(options = {}) {
         return workspace
       }
       if (cmd === 'engine_request') {
-        if (args.request.action === 'bootstrap' && options.corrupt) throw { code: 'CONFIG_CORRUPT', message: '配置损坏', backupAvailable: true }
+        if (['bootstrap', 'discoverSources'].includes(args.request.action) && options.corrupt) throw { code: 'CONFIG_CORRUPT', message: '配置损坏', backupAvailable: true }
         if (args.request.action === 'saveSettings' && options.failSettingsOnce) {
           options.failSettingsOnce = false
           throw { code: 'SAVE_FAILED', message: '设置保存失败，请重试。' }

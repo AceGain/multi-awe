@@ -32,7 +32,7 @@ function GeneralPanel() {
       </HStack>
     </Banner>
   }
-  if (manager.config) return <ManagerSettings key={manager.config.revision} settings={manager.config.settings} />
+  if (manager.config) return <ManagerSettings key={JSON.stringify(manager.config.settings)} settings={manager.config.settings} />
   return manager.loading && <p role="status">{t('workspace.readingConfig')}</p>
 }
 
