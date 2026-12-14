@@ -91,18 +91,53 @@ impl<R: Read + Seek> Reader<R> {
         let mut nonce = [0; NONCE_SIZE];
         input.read_exact(&mut salt)?;
         input.read_exact(&mut nonce)?;
-        let key = key(&salt, password)?;
+        let exact_key = key(&salt, password)?;
         let cipher =
-            stream::DecryptorBE32::from_aead(Aes256Gcm::new((&*key).into()), (&nonce).into());
-        Ok(Self {
+            stream::DecryptorBE32::from_aead(Aes256Gcm::new((&*exact_key).into()), (&nonce).into());
+        let mut reader = Self {
             input,
-            key,
+            key: exact_key,
             nonce,
             cipher: Some(cipher),
             ciphertext: Vec::with_capacity(CHUNK + TAG),
             plaintext: Zeroizing::new(Vec::new()),
             offset: 0,
-        })
+        };
+        // A legacy password may look like a recovery code. Authenticate the
+        // original bytes first and retry only the first record, before any writes.
+        if let Some(alternative) = password.alternative() {
+            reader.read_record()?;
+            if reader.decrypt_record().is_err() {
+                reader.key = key(&salt, &alternative)?;
+                reader.rewind()?;
+            }
+        }
+        Ok(reader)
+    }
+
+    fn read_record(&mut self) -> io::Result<()> {
+        self.ciphertext.clear();
+        (&mut self.input)
+            .take((CHUNK + TAG) as u64)
+            .read_to_end(&mut self.ciphertext)?;
+        Ok(())
+    }
+
+    fn decrypt_record(&mut self) -> std::result::Result<(), aes_gcm::Error> {
+        let plaintext = if self.ciphertext.len() == CHUNK + TAG {
+            self.cipher
+                .as_mut()
+                .unwrap()
+                .decrypt_next(self.ciphertext.as_slice())
+        } else {
+            self.cipher
+                .take()
+                .unwrap()
+                .decrypt_last(self.ciphertext.as_slice())
+        };
+        self.plaintext = Zeroizing::new(plaintext?);
+        self.offset = 0;
+        Ok(())
     }
 
     pub(super) fn rewind(&mut self) -> Result<()> {
@@ -117,31 +152,19 @@ impl<R: Read + Seek> Reader<R> {
     }
 }
 
-impl<R: Read> Read for Reader<R> {
+impl<R: Read + Seek> Read for Reader<R> {
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
         if output.is_empty() {
             return Ok(0);
         }
         if self.offset == self.plaintext.len() {
-            let Some(cipher) = &mut self.cipher else {
+            if self.cipher.is_none() {
                 return Ok(0);
-            };
-            self.ciphertext.clear();
-            (&mut self.input)
-                .take((CHUNK + TAG) as u64)
-                .read_to_end(&mut self.ciphertext)?;
-            let plaintext = if self.ciphertext.len() == CHUNK + TAG {
-                cipher.decrypt_next(self.ciphertext.as_slice())
-            } else {
-                self.cipher
-                    .take()
-                    .unwrap()
-                    .decrypt_last(self.ciphertext.as_slice())
-            };
-            self.plaintext = Zeroizing::new(plaintext.map_err(|_| {
+            }
+            self.read_record()?;
+            self.decrypt_record().map_err(|_| {
                 io::Error::new(io::ErrorKind::InvalidData, "密码不正确或实例包已损坏。")
-            })?);
-            self.offset = 0;
+            })?;
         }
         let mut remaining = &self.plaintext[self.offset..];
         let count = remaining.read(output)?;

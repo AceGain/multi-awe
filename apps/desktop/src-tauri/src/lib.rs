@@ -3,6 +3,7 @@ mod assistant_state;
 mod assistant_store;
 mod commands;
 mod lifecycle;
+mod migration_password;
 #[cfg(windows)]
 mod title_bar;
 mod tray;
@@ -49,6 +50,7 @@ pub fn run() {
             #[cfg(windows)]
             title_bar::show_window_system_menu,
             commands::engine_request,
+            migration_password::generate_migration_password,
             commands::startup_arguments,
             commands::exit_manager,
             commands::set_monitor_visible,

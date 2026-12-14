@@ -4,6 +4,7 @@ mod desktop_data;
 mod desktop_login;
 mod encrypted;
 mod identity;
+mod password;
 mod update;
 mod windows;
 use crate::{
@@ -16,6 +17,7 @@ use crate::{
 use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
 pub(crate) use desktop_login::prepare_antigravity_launch;
 use hmac::{Hmac, Mac};
+pub use password::generate_password;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -325,11 +327,19 @@ fn open(package: &[u8], password: &Password) -> Result<Payload> {
     )?;
     let tag = reader.take(32)?;
     let mut keys = Zeroizing::new([0u8; 64]);
-    pbkdf2::pbkdf2_hmac::<Sha256>(password.bytes()?, salt, ITERATIONS, &mut *keys);
-    let mut mac = Hmac::<Sha256>::new_from_slice(&keys[32..]).unwrap();
-    mac.update(&package[..package.len() - 32]);
-    mac.verify_slice(tag)
-        .map_err(|_| Error::new("密码不正确或迁移包已损坏。未写入任何登录资料。"))?;
+    let mut authenticate = |candidate: &Password| -> Result<bool> {
+        pbkdf2::pbkdf2_hmac::<Sha256>(candidate.bytes()?, salt, ITERATIONS, &mut *keys);
+        let mut mac = Hmac::<Sha256>::new_from_slice(&keys[32..]).unwrap();
+        mac.update(&package[..package.len() - 32]);
+        Ok(mac.verify_slice(tag).is_ok())
+    };
+    if !authenticate(password)? {
+        let wrong = || Error::new("密码不正确或迁移包已损坏。未写入任何登录资料。");
+        let alternative = password.alternative().ok_or_else(wrong)?;
+        if !authenticate(&alternative)? {
+            return Err(wrong());
+        }
+    }
     let mut plaintext = Zeroizing::new(cipher.to_vec());
     let decoded = cbc::Decryptor::<aes::Aes256>::new_from_slices(&keys[..32], iv)
         .unwrap()
@@ -484,6 +494,7 @@ pub fn export(
     config: &Config,
     manager: &Path,
 ) -> Result<serde_json::Value> {
+    password.validate_export()?;
     match (profile.app.as_str(), scope) {
         (CHATGPT, _) => export_chatgpt(profile, file, password, scope),
         (_, ExportScope::Login) => {
@@ -1142,6 +1153,34 @@ mod tests {
         }
     }
     #[test]
+    fn generated_passwords_and_exact_legacy_spellings_roundtrip() {
+        let generated = Password(generate_password().unwrap());
+        let compact = password(&generated.0.to_ascii_lowercase().replace('-', ""));
+        let payload = open(FIXTURE, &password(TEST_PASSWORD)).unwrap();
+        let sealed = seal(&encode(&payload), &generated).unwrap();
+        assert!(open(&sealed, &compact).unwrap() == payload);
+        for (original, supplied) in [
+            (&generated, &compact),
+            (&compact, &compact),
+            (&password("123456"), &password("123456")),
+        ] {
+            let mut writer =
+                encrypted::Writer::new(Vec::new(), original, encrypted::MAGIC).unwrap();
+            writer.write_all(b"synthetic").unwrap();
+            let package = writer.finish().unwrap();
+            let mut input = std::io::Cursor::new(package);
+            input.set_position(encrypted::MAGIC.len() as u64);
+            let mut reader = encrypted::Reader::new(input, supplied).unwrap();
+            for _ in 0..2 {
+                let mut text = String::new();
+                reader.read_to_string(&mut text).unwrap();
+                assert_eq!(text, "synthetic");
+                reader.rewind().unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn password_length_counts_unicode_characters() {
         assert!(password("甲乙丙丁戊").bytes().is_err());
         assert!(password("甲乙丙丁戊己").bytes().is_ok());
@@ -1511,7 +1550,7 @@ mod tests {
         fs::write(source.join("other-root-file"), b"outside both app roots").unwrap();
 
         let bundle = temp.path().join("full.mawemig");
-        let pw = password("123456");
+        let pw = Password(generate_password().unwrap());
         manager
             .execute(crate::Request::ExportInstance {
                 id: source_id,
