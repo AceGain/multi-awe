@@ -73,6 +73,15 @@ function installDesktop(options) {
   let maximized = false
   const callbacks = new Map()
   const events = new Map()
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      async writeText(text) {
+        if (options.copyFails) throw new Error('busy')
+        window.testCopied = text
+      },
+    },
+  })
   window.testRequests = []
   window.isTauri = true
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
@@ -90,6 +99,11 @@ function installDesktop(options) {
       if (command === 'plugin:window|is_maximized') return maximized
       if (command === 'plugin:window|toggle_maximize') window.testWindowResize(!maximized)
       if (command === 'startup_arguments') return options.startupArguments ?? []
+      if (command === 'generate_migration_password') {
+        if (options.generationFailsOnce) { options.generationFailsOnce = false; throw new Error('no RNG') }
+        window.testGeneration = (window.testGeneration ?? 0) + 1
+        return 'K7MW-P9RX-4NHT-8YQF-3VDC-6BZE-2JG' + window.testGeneration
+      }
       if (command !== 'engine_request') return null
       const request = args.request
       window.testRequests.push(structuredClone(request))

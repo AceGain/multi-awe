@@ -4,7 +4,8 @@ import { Button } from '@astryxdesign/core/Button'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import { FieldHelp, FormTextField, PathField } from './FormFields'
+import ExportPassword, { type ExportPasswordHandle } from './ExportPassword'
+import { FieldHelp, PathField } from './FormFields'
 import type { Profile, Request } from '@multi-awe/shared'
 import { native, nativeMessage, type NativeMessage } from '@/services/native'
 import { translate as t, useTranslate } from '@/i18n'
@@ -12,10 +13,6 @@ import { translate as t, useTranslate } from '@/i18n'
 export type ExportScope = NonNullable<Extract<Request, { action: 'exportInstance' }>['scope']>
 
 const validatePath = ({ value }: { value: string }) => value.trim() ? undefined : t('common.required')
-function validatePassword({ value }: { value: string }) {
-  const length = Array.from(value).length
-  return length >= 6 && length <= 1024 ? undefined : t('migration.passwordLength')
-}
 function errorStatus(errors: (string | undefined)[]) {
   const message = errors.find(Boolean)
   return message ? { type: 'error' as const, message } : undefined
@@ -31,10 +28,13 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
   const [error, setError] = useState('')
   const pending = useRef(false)
   const mounted = useRef(true)
+  const secret = useRef<ExportPasswordHandle>(null)
   const form = useForm({
-    defaultValues: { scope: 'login' as ExportScope, path: '', password: '', confirm: '' },
-    onSubmit: async ({ value: { path, scope, password }, formApi }) => {
+    defaultValues: { scope: 'login' as ExportScope, path: '' },
+    onSubmit: async ({ value: { path, scope } }) => {
       if (pending.current) return
+      const password = secret.current?.take()
+      if (!password) return
       pending.current = true
       setBusy(true)
       setError('')
@@ -46,8 +46,6 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
         if (mounted.current) setError(reason instanceof Error ? reason.message : t('migration.exportFailed'))
         return
       } finally {
-        formApi.setFieldValue('password', '')
-        formApi.setFieldValue('confirm', '')
         pending.current = false
         if (mounted.current) setBusy(false)
       }
@@ -57,12 +55,8 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
   })
   useEffect(() => {
     mounted.current = true
-    return () => {
-      mounted.current = false
-      form.setFieldValue('password', '')
-      form.setFieldValue('confirm', '')
-    }
-  }, [form])
+    return () => { mounted.current = false }
+  }, [])
 
   function changeOpen(open: boolean) { if (!open && !pending.current) close() }
   async function browse() {
@@ -103,19 +97,7 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
               onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy}
               browseLabel={t('migration.browseSave')} onBrowse={browse} />
           )}</form.Field>
-          <form.Field name="password" validators={{ onChange: validatePassword, onSubmit: validatePassword }}>{field => (
-            <FormTextField id="export-password" type="password" autoComplete="new-password" label={t('migration.password')}
-              description={t('migration.exportPasswordHelp')} value={field.state.value}
-              onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy} />
-          )}</form.Field>
-          <form.Field name="confirm" validators={{
-            onChangeListenTo: ['password'],
-            onChange: ({ value, fieldApi }) => value === fieldApi.form.state.values.password ? undefined : t('migration.passwordMismatch'),
-            onSubmit: ({ value, fieldApi }) => value === fieldApi.form.state.values.password ? undefined : t('migration.passwordMismatch'),
-          }}>{field => (
-            <FormTextField id="export-confirm" type="password" autoComplete="new-password" label={t('migration.confirmPassword')}
-              value={field.state.value} onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy} />
-          )}</form.Field>
+          <ExportPassword id="export" busy={busy} ref={secret} />
           {error && <p role="alert" className="text-(--color-text-error)">{error}</p>}
         </form>
         <div className="flex shrink-0 justify-end gap-2 border-t px-5 py-3">
