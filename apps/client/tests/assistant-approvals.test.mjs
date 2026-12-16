@@ -98,7 +98,7 @@ test('authorized calls still collect missing targets and private form inputs', a
   assert.equal(card.kind, 'form')
   assert.deepEqual(card.fields.find(field => field.name === 'scope').options.map(option => option.value), ['login', 'instance'])
   const result = await submit(card, {
-    scope: 'login', path: 'private/export', password: 'secret-password', confirmPassword: 'secret-password',
+    scope: 'login', path: 'private/export', password: 'secret-password',
   }, true, async (operation, confirmed) => {
     assert.equal(confirmed, true)
     assert.deepEqual(operation, { action: 'exportInstance', target: { id: profile.id, name: profile.name },
@@ -112,6 +112,19 @@ test('authorized calls still collect missing targets and private form inputs', a
   assert.equal(result.output.approval.audit.operation.parameters.path, 'private/export')
   assert.equal(requests.find(request => request.action === 'exportInstance').password, 'secret-password')
   assert.ok(!JSON.stringify(result.output).includes('secret-password'))
+})
+
+test('a second approval prompt never retains migration passwords', async () => {
+  const form = await prepare({ action: 'exportInstance', target: 'B' }, true)
+  const path = 'private/export'
+  const values = { scope: 'login', path, password: 'secret-password' }
+  const approval = async () => ({ decision: 'confirm', reason: 'confirm again' })
+  const retry = await submit(form, values, true, approval)
+  assert.equal(retry.kind, 'form')
+  assert.deepEqual(retry.values, { scope: 'login', path })
+  assert.ok(!JSON.stringify(retry).includes(values.password))
+  await assert.rejects(submit(form, { ...values, password: '123456' }, true, approval), /15/)
+  assert.ok(!requests.some(request => request.action === 'exportInstance'))
 })
 
 test('ChatGPT-specific tools reject other desktop applications', async () => {
@@ -145,11 +158,11 @@ test('the assistant can export and import Antigravity and Claude credentials and
     const exported = await prepare({ action: 'exportInstance', target: id }, true)
     assert.equal(exported.kind, 'form')
     assert.deepEqual(exported.fields.find(field => field.name === 'scope').options.map(option => option.value), ['login', 'instance'])
-    const exportResult = await submit(exported, { path, password, confirmPassword: password }, true)
+    const exportResult = await submit(exported, { path, password }, true)
     assert.equal(exportResult.output.status, 'ok')
     assert.deepEqual(requests.findLast(request => request.action === 'exportInstance'),
       { action: 'exportInstance', id, path, password, scope: 'login' })
-    await submit(exported, { scope: 'instance', path, password, confirmPassword: password }, true)
+    await submit(exported, { scope: 'instance', path, password }, true)
     assert.equal(requests.findLast(request => request.action === 'exportInstance').scope, 'instance')
     const loginOnly = await prepare({ action: 'importInstance', values: { app, scope: 'login', path, name: `${app} login`, launchAfter: false } }, true)
     await submit(loginOnly, { password }, true)
@@ -180,7 +193,7 @@ test('a failed full export keeps its cause and never retries with a different sc
   assert.deepEqual(requests, [])
 
   const full = await prepare({ action: 'exportInstance', target: claude.id, values: { scope: 'instance' } }, true)
-  const values = { path, password, confirmPassword: password }
+  const values = { path, password }
   const failed = await submit(full, values, true, authorize)
   assert.equal(failed.output.status, 'error')
   assert.equal(failed.details, fullExportError.message)

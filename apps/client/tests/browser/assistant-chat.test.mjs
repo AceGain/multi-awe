@@ -53,7 +53,7 @@ function installAssistant({ approval, failConnection, actionForm } = {}) {
         return { url: root, token: 'test' }
       }
       if (cmd === 'assistant_conversation_load') return { revision: 0, snapshot: JSON.stringify(session) }
-      if (cmd === 'assistant_conversation_save') return args.revision + 1
+      if (cmd === 'assistant_conversation_save') { window.savedConversation = args.snapshot; return args.revision + 1 }
       if (cmd === 'assistant_profiles_list') return { profiles: [], activeProfileId: null }
       if (cmd === 'assistant_tavily_key') return { key: null, configured: false }
       return invoke(cmd, args)
@@ -205,4 +205,20 @@ test('the assistant can edit and save an existing source instance proxy', async 
   const save = await page.evaluate(() => window.testRequests.find(request => request.action === 'saveProfile'))
   assert.equal(save.id, profile.id)
   assert.deepEqual(save.profile.proxy, { mode: 'manual', url: address })
+})
+
+test('assistant export keeps the generated password in the local form', async t => {
+  const page = await openWorkspace(t, { path: '/assistant', initialize: installAssistant,
+    fixture: { actionForm: { action: 'exportInstance', target: '11111111-1111-4111-8111-111111111111' } } })
+  const chat = page.getByRole('region', { name: 'MultiAWE 助手对话' })
+  await chat.getByRole('button', { name: '发送', exact: true }).click()
+  await chat.getByLabel('保存位置', { exact: true }).fill('C:/fixture/new.mawemig')
+  await chat.getByRole('button', { name: '复制密码' }).click()
+  await chat.getByRole('checkbox', { name: '我已单独保存迁移密码' }).check()
+  await chat.getByRole('button', { name: '导出', exact: true }).click()
+  await page.waitForFunction(() => window.testRequests.some(r => r.action === 'exportInstance'))
+  await page.waitForFunction(() => window.testTurn.input.type !== 'message')
+  assert.ok(await page.evaluate(() =>
+    window.testRequests.find(r => r.action === 'exportInstance').password === window.testCopied &&
+    !JSON.stringify([window.testTurn, window.savedConversation]).includes(window.testCopied)))
 })

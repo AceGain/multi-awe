@@ -154,12 +154,12 @@ function text(values: Values, name: string, label: string): string {
   return value.trim()
 }
 
-function migrationPassword(values: Values, confirm = false): string {
+function migrationPassword(values: Values, exporting = false): string {
   const password = typeof values.password === 'string' ? values.password : ''
-  if ([...password].length < 6 || [...password].length > 1024) {
-    throw new Error(t('migration.passwordLength'))
+  const length = Array.from(password).length
+  if (length < (exporting ? 15 : 6) || length > 1024) {
+    throw new Error(t(exporting ? 'migration.exportPasswordHelp' : 'migration.passwordLength'))
   }
-  if (confirm && password !== values.confirmPassword) throw new Error(t('migration.passwordMismatch'))
   return password
 }
 
@@ -482,8 +482,6 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
         fields: [
           options('scope', t('assistantTool.exportScope'), translatedOptions(exportScopes)),
           { name: 'path', label: t('assistantTool.saveLocation'), kind: 'saveFile', required: true },
-          { name: 'password', label: t('migration.password'), kind: 'password', required: true },
-          { name: 'confirmPassword', label: t('migration.confirmPassword'), kind: 'password', required: true },
         ],
         values: { scope: prefill?.scope === 'instance' ? 'instance' : 'login', path: prefill?.path ?? '' },
         targetId: profile.id, submitLabel: t('assistantTool.exportButton'),
@@ -650,7 +648,13 @@ export async function submitAssistantAction(plan: Form, submitted: Values, autho
     const operation = { action: plan.action, target: instance, parameters }
     const scope = JSON.stringify(operation)
     const receipt = await authorize(operation, confirmed)
-    if (receipt.decision === 'confirm') return { ...plan, values, description: plan.description ?? receipt.reason }
+    if (receipt.decision === 'confirm') {
+      // A second confirmation must not retain credentials in the card state.
+      const next = { ...values }
+      delete next.password
+      delete next.confirmPassword
+      return { ...plan, values: next, description: plan.description ?? receipt.reason }
+    }
     const { approval } = receipt
     if (receipt.decision === 'deny' || !approval.approved) {
       return { kind: 'result', output: { status: 'cancelled', message: approval.reason, approval } }

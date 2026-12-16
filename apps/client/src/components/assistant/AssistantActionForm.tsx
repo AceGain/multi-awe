@@ -1,3 +1,4 @@
+import ExportPassword, { type ExportPasswordHandle } from '../ExportPassword'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -40,6 +41,7 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
 }) {
   const t = useTranslate()
   const formId = useId()
+  const secret = useRef<ExportPasswordHandle>(null)
   const [values, setValues] = useState<Values>(() => {
     const defaults = { ...plan.values }
     for (const field of plan.fields) defaults[field.name] ??= field.kind === 'checkbox' ? false : field.kind === 'order' ? [] : ''
@@ -77,7 +79,11 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
       e.preventDefault()
       if (busy || pickerActive.current) return
       setAttempted(true)
-      if (!visible.some(validation)) onSubmit(values)
+      if (visible.some(validation)) return
+      if (plan.action === 'exportInstance') {
+        const password = secret.current?.take()
+        if (password) onSubmit({ ...values, password })
+      } else onSubmit(values)
     }}>
       <h3 className="font-semibold">{plan.title}</h3>
       {plan.description && <p className="text-sm text-muted-foreground">{plan.description}</p>}
@@ -130,6 +136,7 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
           {message && <p id={id + '-error'} className="text-sm text-destructive" role="alert">{message}</p>}
         </div>
       })}
+      {plan.action === 'exportInstance' && <ExportPassword id={formId} busy={busy} ref={secret} />}
       {plan.details && <p className="text-sm whitespace-pre-wrap break-words text-muted-foreground">{plan.details}</p>}
       {(error || pickerError) && <p role="alert" className="text-sm text-destructive">{error || pickerError}</p>}
       <div className="flex justify-end gap-2">
