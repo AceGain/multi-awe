@@ -11,9 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GW_OWNER, GWL_EXSTYLE, SW_RESTORE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GW_OWNER, GWL_EXSTYLE, GWL_STYLE, SW_RESTORE, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
+mod events;
 mod icons;
+pub(crate) use events::AppearanceEvents;
 pub(crate) use icons::WindowIcons;
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -89,9 +91,36 @@ pub(super) const STORE: Guid = Guid::new(
     0x4446,
     [0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99],
 );
-fn windows_for(pid: Option<u32>) -> Vec<(usize, u32, String)> {
+// Electron creates the main window before giving it a title or making it visible.
+// Never treat a tray sink, tooltip, child, or owned dialog as that window.
+fn is_app_window(window: Handle) -> bool {
+    unsafe {
+        if !GetWindow(window, GW_OWNER).is_null()
+            || GetWindowLongW(window, GWL_STYLE) as u32 & WS_CHILD != 0
+            || GetWindowLongW(window, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                != 0
+        {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) as usize;
+        class[..len]
+            .iter()
+            .copied()
+            .eq("Chrome_WidgetWin_1".encode_utf16())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WindowScope {
+    Visible,
+    VisibleApp(u32),
+    Appearance(u32),
+}
+
+fn enumerate(scope: WindowScope) -> Vec<(usize, u32, String)> {
     struct Enumeration {
-        pid: Option<u32>,
+        scope: WindowScope,
         windows: Vec<(usize, u32, String)>,
     }
     unsafe extern "system" fn visit(window: Handle, context: isize) -> i32 {
@@ -99,31 +128,18 @@ fn windows_for(pid: Option<u32>) -> Vec<(usize, u32, String)> {
             let result = &mut *(context as *mut Enumeration);
             let mut pid = 0;
             GetWindowThreadProcessId(window, &mut pid);
-            if IsWindowVisible(window) == 0 || result.pid.is_some_and(|target| target != pid) {
+            let early = matches!(result.scope, WindowScope::Appearance(_));
+            if !early && IsWindowVisible(window) == 0 {
                 return 1;
             }
-            if result.pid.is_some() {
-                if !GetWindow(window, GW_OWNER).is_null() {
-                    return 1;
-                }
-                let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
-                if style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0 {
-                    return 1;
-                }
-                // Exclude Electron utility windows and tray sinks from activation.
-                let mut class = [0u16; 64];
-                let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) as usize;
-                if !class[..len]
-                    .iter()
-                    .copied()
-                    .eq("Chrome_WidgetWin_1".encode_utf16())
-                {
-                    return 1;
-                }
+            if let WindowScope::VisibleApp(target) | WindowScope::Appearance(target) = result.scope
+                && (target != pid || !is_app_window(window))
+            {
+                return 1;
             }
             let mut text = [0u16; 2048];
             let len = GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32);
-            if len == 0 {
+            if len == 0 && !early {
                 return 1;
             }
             result.windows.push((
@@ -135,7 +151,7 @@ fn windows_for(pid: Option<u32>) -> Vec<(usize, u32, String)> {
         }
     }
     let mut result = Enumeration {
-        pid,
+        scope,
         windows: Vec::new(),
     };
     unsafe {
@@ -144,7 +160,7 @@ fn windows_for(pid: Option<u32>) -> Vec<(usize, u32, String)> {
     result.windows
 }
 fn windows() -> Vec<(usize, u32, String)> {
-    windows_for(None)
+    enumerate(WindowScope::Visible)
 }
 pub fn visible_pids() -> HashSet<u32> {
     windows().into_iter().map(|(_, pid, _)| pid).collect()
@@ -188,7 +204,7 @@ pub(crate) enum Restore {
 
 pub(crate) fn restore(pid: u32) -> Result<Restore> {
     // A tray-hidden Electron window needs the application's own activation to resume rendering.
-    let Some((window, _, _)) = windows_for(Some(pid)).into_iter().next() else {
+    let Some((window, _, _)) = enumerate(WindowScope::VisibleApp(pid)).into_iter().next() else {
         return Ok(Restore::Missing);
     };
     let hwnd = window as Handle;
@@ -348,20 +364,42 @@ impl IconCache {
 impl Appearance {
     pub fn apply(&mut self, pid: u32, profile: &Profile, icon: &Path, exe: &Path) -> Result<()> {
         let _com = Apartment::new()?;
+        // Decode the usual pair during the initial scan, before Electron creates
+        // a window. A different monitor's DPI is handled at the HWND itself.
+        if self.icons.0.is_empty() {
+            let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() };
+            self.icons.for_dpi(dpi, icon)?;
+        }
         let profile_id = &profile.id;
         let name = &profile.name;
         let id = crate::identity::taskbar_id(profile);
         let resource = super::icon::shell_resource(icon, &id);
         let relaunch = format!("\"{}\" --profile {profile_id}", exe.display());
-        for (window, p, current) in windows() {
-            if p != pid {
+        for (window, _, current) in enumerate(WindowScope::Appearance(pid)) {
+            let hwnd = window as Handle;
+            if !icons::owns_window(pid, hwnd) {
                 continue;
             }
             unsafe {
-                let hwnd = window as Handle;
                 let store = property_store(hwnd)?;
                 let current_id = get(&store, 5)?;
                 let current_name = get(&store, 4)?;
+                self.icons.apply_owned(hwnd, icon, current_id != id)?;
+                let changed = current_id != id
+                    || get(&store, 3)? != resource
+                    || current_name != *name
+                    || get(&store, 2)? != relaunch;
+                if changed {
+                    set_app_id(&store, 2, &relaunch)?;
+                    set_app_id(&store, 3, &resource)?;
+                    set_app_id(&store, 4, name)?;
+                    // Set the ID last. Explorer reads the icon resource on this change.
+                    set_app_id(&store, 5, &id)?;
+                    commit(&store)?;
+                }
+                if current.is_empty() || IsWindowVisible(hwnd) == 0 {
+                    continue;
+                }
                 let previous = self.names.get(&window).map(String::as_str).or_else(|| {
                     (current_id == id && !current_name.is_empty()).then_some(current_name.as_str())
                 });
@@ -385,23 +423,6 @@ impl Appearance {
                 {
                     self.names.insert(window, name.clone());
                 }
-                let changed = current_id != id
-                    || get(&store, 3)? != resource
-                    || current_name != *name
-                    || get(&store, 2)? != relaunch;
-                if changed {
-                    set_app_id(&store, 2, &relaunch)?;
-                    set_app_id(&store, 3, &resource)?;
-                    set_app_id(&store, 4, name)?;
-                    // Setting the AppUserModelID notifies the taskbar to refresh this window.
-                    set_app_id(&store, 5, &id)?;
-                    commit(&store)?;
-                }
-                let dpi = GetDpiForWindow(hwnd).max(96);
-                let small = self.icons.load(icon, GetSystemMetricsForDpi(49, dpi))?;
-                let large = self.icons.load(icon, GetSystemMetricsForDpi(11, dpi))?;
-                SendMessageTimeoutW(hwnd, 0x80, 0, small as isize, 2, 500, &mut result);
-                SendMessageTimeoutW(hwnd, 0x80, 1, large as isize, 2, 500, &mut result);
             }
         }
         Ok(())
@@ -452,6 +473,9 @@ mod tests {
             }
         }
 
+        let pid = std::process::id();
+        let process = OwnedHandle(unsafe { OpenProcess(0x100000, 0, pid) });
+        let events = AppearanceEvents::new(pid, process);
         let (send, receive) = mpsc::channel();
         let owner = thread::spawn(move || unsafe {
             let name = wide("Chrome_WidgetWin_1");
@@ -488,7 +512,7 @@ mod tests {
                 assert!(!window.is_null());
                 window as usize
             };
-            let main = make("Focus fixture", 0);
+            let main = make("", 0);
             let tool = make("Hidden tool fixture", WS_EX_TOOLWINDOW);
             send.send((main, tool)).unwrap();
             let mut message = MSG::default();
@@ -508,12 +532,15 @@ mod tests {
         let (main, tool) = receive.recv_timeout(Duration::from_secs(3)).unwrap();
         let main = main as Handle;
         let close = CloseWindow(main);
-        let pid = std::process::id();
+        let _appearance = icons::test_early_appearance(&events, main, tool as Handle);
         assert!(!visible_pids().contains(&pid));
         assert!(matches!(restore(pid).unwrap(), Restore::Missing));
         assert_eq!(unsafe { IsWindowVisible(main) }, 0);
         assert_eq!(unsafe { IsWindowVisible(tool as Handle) }, 0);
         assert_ne!(unsafe { ShowWindowAsync(main, SW_SHOW) }, 0);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        assert!(events.wait_until(deadline));
+        assert!(Instant::now() < deadline, "missed window show event");
         assert_ne!(unsafe { ShowWindowAsync(main, SW_MINIMIZE) }, 0);
         let deadline = Instant::now() + Duration::from_secs(1);
         while unsafe { IsIconic(main) } == 0 {

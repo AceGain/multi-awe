@@ -5,7 +5,10 @@ use crate::{
     profiles,
     storage::{self, Storage},
 };
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 pub use crate::upgrade::appearance_paused;
 
@@ -270,21 +273,39 @@ fn watch(args: &[String]) -> Result<()> {
     if code != 0 && code != 0x80 {
         return Ok(());
     }
-    let mut appearance = window::Appearance::default();
-    while profiles::alive(pid, &created) {
-        let result: Result<()> = (|| {
-            let config = store.read()?;
-            let profile = profiles::get(&config, &id)?;
-            let icon = icon::ensure(&store.data, profile)?;
-            appearance.apply(pid, profile, &icon, &std::env::current_exe()?)
-        })();
-        let error = result.err().map(|e: Error| e.message);
-        let _ = storage::write_json(
-            &store.data.join(format!("runtime/{id}.appearance.json")),
-            &serde_json::json!({"error":error,"time":now()}),
-            None,
-        );
-        std::thread::sleep(Duration::from_secs(2));
+    if let Some(process) = profiles::live_process(pid, &created) {
+        let events = window::AppearanceEvents::new(pid, process);
+        let exe = std::env::current_exe()?;
+        let mut appearance = window::Appearance::default();
+        let mut target = None;
+        let mut refresh = Instant::now();
+        while events.wait_until(refresh) {
+            // Window creation and tray reopens use the cached profile immediately.
+            // Keep config reads, heartbeat writes and missed-event recovery periodic.
+            let periodic = Instant::now() >= refresh;
+            let result: Result<()> = (|| {
+                if periodic {
+                    target = None;
+                    let config = store.read()?;
+                    let profile = profiles::get(&config, &id)?;
+                    let icon = icon::ensure(&store.data, profile)?;
+                    target = Some((profile.clone(), icon));
+                }
+                if let Some((profile, icon)) = &target {
+                    appearance.apply(pid, profile, icon, &exe)?;
+                }
+                Ok(())
+            })();
+            if periodic {
+                let error = result.err().map(|e| e.message);
+                let _ = storage::write_json(
+                    &store.data.join(format!("runtime/{id}.appearance.json")),
+                    &serde_json::json!({"error":error,"time":now()}),
+                    None,
+                );
+                refresh = Instant::now() + Duration::from_secs(2);
+            }
+        }
     }
     unsafe {
         ReleaseMutex(mutex.0);

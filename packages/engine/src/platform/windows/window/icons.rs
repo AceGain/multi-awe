@@ -20,7 +20,7 @@ fn verified_process(pid: u32, created: u64) -> Option<OwnedHandle> {
     .then_some(process)
 }
 
-fn owns_window(pid: u32, hwnd: Handle) -> bool {
+pub(super) fn owns_window(pid: u32, hwnd: Handle) -> bool {
     let mut owner = 0;
     unsafe { GetWindowThreadProcessId(hwnd, &mut owner) != 0 && owner == pid }
 }
@@ -42,6 +42,34 @@ fn icon_message(hwnd: Handle, msg: u32, slot: usize, icon: usize) -> Result<usiz
         "实例窗口未响应图标请求。",
     )?;
     Ok(value)
+}
+
+impl IconCache {
+    pub(super) fn for_dpi(&mut self, dpi: u32, path: &Path) -> Result<[usize; 2]> {
+        Ok([
+            self.load(path, unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) })?,
+            self.load(path, unsafe { GetSystemMetricsForDpi(SM_CXICON, dpi) })?,
+        ])
+    }
+
+    pub(super) fn apply_owned(&mut self, hwnd: Handle, path: &Path, new_group: bool) -> Result<()> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SendNotifyMessageW;
+        // A newly created Electron window may not pump messages until after ShowWindow.
+        // Queue both handles without waiting so we can publish its taskbar group now.
+        // The helper keeps the HICONs alive and rechecks them on show and refresh.
+        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+        for (slot, icon) in self.for_dpi(dpi, path)?.into_iter().enumerate() {
+            if new_group {
+                require(
+                    unsafe { SendNotifyMessageW(hwnd, WM_SETICON, slot, icon as isize) } != 0,
+                    "无法设置实例窗口图标。",
+                )?;
+            } else if icon_message(hwnd, WM_GETICON, slot, 0)? != icon {
+                icon_message(hwnd, WM_SETICON, slot, icon)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -99,8 +127,7 @@ impl IconWindow {
         group: &WindowGroup,
     ) -> Result<()> {
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-        for (slot, metric) in [SM_CXSMICON, SM_CXICON].into_iter().enumerate() {
-            let icon = icons.load(path, unsafe { GetSystemMetricsForDpi(metric, dpi) })?;
+        for (slot, icon) in icons.for_dpi(dpi, path)?.into_iter().enumerate() {
             let current = icon_message(hwnd, WM_GETICON, slot, 0)?;
             if current != icon {
                 let original = self.icons[slot]
@@ -198,7 +225,7 @@ impl WindowIcons {
             let Some(_process) = verified_process(*pid, *ticks) else {
                 continue;
             };
-            for (window, _, _) in windows_for(Some(*pid)) {
+            for (window, _, _) in enumerate(WindowScope::VisibleApp(*pid)) {
                 if !owns_window(*pid, window as Handle) {
                     continue;
                 }
@@ -243,6 +270,74 @@ impl Drop for WindowIcons {
 }
 
 #[cfg(test)]
+fn fixture_profile() -> Profile {
+    serde_json::from_value(serde_json::json!({
+        "id": "e9ac3ff7-e351-473b-aa56-11ffd220228a", "createdAt": "",
+        "name": "Work", "note": "", "app": "chatgpt", "source": "imported",
+        "color": "#bc2940", "root": "C:/Profiles/Work", "proxy": {"mode":"system","url":""}
+    }))
+    .unwrap()
+}
+
+#[cfg(test)]
+pub(super) fn test_early_appearance(
+    events: &AppearanceEvents,
+    hwnd: Handle,
+    tool: Handle,
+) -> Appearance {
+    use windows_sys::Win32::UI::WindowsAndMessaging::WM_SETTEXT;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert!(events.wait_until(deadline));
+    assert!(Instant::now() < deadline, "missed window creation event");
+    let _com = Apartment::new().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let profile = fixture_profile();
+    let path = crate::platform::windows::icon::ensure(temp.path(), &profile).unwrap();
+    let mut appearance = Appearance::default();
+    let manager = Path::new(r"C:\MultiAWE\multi-awe.exe");
+    appearance
+        .apply(std::process::id(), &profile, &path, manager)
+        .unwrap();
+    unsafe {
+        let store = property_store(hwnd).unwrap();
+        assert_eq!(
+            get(&store, 5).unwrap(),
+            crate::identity::taskbar_id(&profile)
+        );
+        assert_eq!(get(&store, 3).unwrap(), format!("{},0", path.display()));
+        assert_eq!(get(&property_store(tool).unwrap(), 5).unwrap(), "");
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        for (slot, expected) in appearance
+            .icons
+            .for_dpi(dpi, &path)
+            .unwrap()
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(icon_message(hwnd, WM_GETICON, slot, 0).unwrap(), expected);
+            assert_eq!(icon_message(tool, WM_GETICON, slot, 0).unwrap(), 0);
+        }
+        let mut text = [0; 32];
+        assert_eq!(GetWindowTextW(hwnd, text.as_mut_ptr(), 32), 0);
+        let title = wide("Focus fixture");
+        let mut result = 0;
+        assert_ne!(
+            SendMessageTimeoutW(
+                hwnd,
+                WM_SETTEXT,
+                0,
+                title.as_ptr() as isize,
+                2,
+                500,
+                &mut result
+            ),
+            0
+        );
+    }
+    appearance
+}
+
+#[cfg(test)]
 pub(super) fn test_independent_window(hwnd: Handle, tool: Handle) {
     let _com = Apartment::new().unwrap();
     let pid = std::process::id();
@@ -250,12 +345,7 @@ pub(super) fn test_independent_window(hwnd: Handle, tool: Handle) {
     let created = unsafe { process::ticks(process.0) }.unwrap().0;
     let old = [0, 1].map(|slot| icon_message(hwnd, WM_GETICON, slot, 0).unwrap());
     let temp = tempfile::tempdir().unwrap();
-    let mut profile: Profile = serde_json::from_value(serde_json::json!({
-        "id": "e9ac3ff7-e351-473b-aa56-11ffd220228a", "createdAt": "",
-        "name": "Work", "note": "", "app": "chatgpt", "source": "imported",
-        "color": "#bc2940", "root": "C:/Profiles/Work", "proxy": {"mode":"system","url":""}
-    }))
-    .unwrap();
+    let mut profile = fixture_profile();
     let manager = Path::new(r"C:\MultiAWE\multi-awe.exe");
     let mut state = WindowIcons::default();
 

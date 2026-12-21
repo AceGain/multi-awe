@@ -284,14 +284,22 @@ pub(crate) fn chatgpt_admin_focus(store: &storage::Storage, id: &str) -> Result<
     Ok(())
 }
 pub fn alive(pid: u32, created: &str) -> bool {
+    live_process(pid, created).is_some()
+}
+
+pub(crate) fn live_process(
+    pid: u32,
+    created: &str,
+) -> Option<crate::platform::windows::ffi::OwnedHandle> {
     use crate::platform::windows::ffi::*;
     unsafe {
         let handle = OwnedHandle(OpenProcess(0x1000 | 0x100000, 0, pid));
-        !handle.0.is_null()
+        (!handle.0.is_null()
             && WaitForSingleObject(handle.0, 0) == 258
             && process::ticks(handle.0).is_some_and(|(ticks, _)| {
                 process::same_creation(&process::created_at(ticks), created)
-            })
+            }))
+        .then_some(handle)
     }
 }
 pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
