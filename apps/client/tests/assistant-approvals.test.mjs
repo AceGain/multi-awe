@@ -33,6 +33,10 @@ async function invoke(command, { request, secret, legacySnapshot, snapshot, revi
   requests.push(request)
   if (request.action === 'snapshot') return { configRevision: manager.config.revision, profiles: [] }
   if (request.action === 'logs') return []
+  if (request.action === 'defaultExportPath') {
+    const target = manager.config.profiles.find(item => item.id === request.id)
+    return target ? `C:/fixture/Downloads/${target.name}.mawemig` : null
+  }
   if (request.action === 'exportInstance') {
     if (request.scope === 'instance' && fullExportError) throw fullExportError
     return { message: '已加密导出。', path: request.path }
@@ -112,6 +116,16 @@ test('authorized calls still collect missing targets and private form inputs', a
   assert.equal(result.output.approval.audit.operation.parameters.path, 'private/export')
   assert.equal(requests.find(request => request.action === 'exportInstance').password, 'secret-password')
   assert.ok(!JSON.stringify(result.output).includes('secret-password'))
+})
+
+test('assistant exports suggest the instance name in Downloads unless a path was specified', async () => {
+  const action = { action: 'exportInstance', target: profile.id }
+  const suggested = await prepare(action)
+  assert.equal(suggested.values.path, 'C:/fixture/Downloads/B.mawemig')
+  const path = 'D:/backup/other.mawemig'
+  const custom = await prepare({ ...action, values: { path } })
+  assert.equal(custom.values.path, path)
+  assert.deepEqual(requests, [{ action: 'defaultExportPath', id: profile.id }])
 })
 
 test('a second approval prompt never retains migration passwords', async () => {

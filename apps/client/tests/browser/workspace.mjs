@@ -161,6 +161,11 @@ function installDesktop(options) {
         case 'chooseDirectory':
           if (options.chooseDirectoryError) throw { code: 'CHOOSE_FAILED', message: options.chooseDirectoryError }
           return 'C:/fixture/chosen'
+        case 'defaultExportPath': {
+          if (options.holdExportPath) await new Promise(resolve => { window.releaseExportPath = resolve })
+          const profile = config.profiles.find(item => item.id === request.id)
+          return profile ? `C:\\Users\\Test\\Downloads\\${profile.name}.mawemig` : null
+        }
         case 'chooseMigrationFile': return 'C:/fixture/test.mawemig'
         case 'checkProxy': return { address: request.proxy.url || null, message: '代理可用' }
         case 'enableIoSampling':

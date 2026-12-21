@@ -8,7 +8,7 @@ import { Card } from '@/components/ui/card'
 import { useListFocus } from '@astryxdesign/core/hooks'
 import { ArrowDown, ArrowUp, FolderOpen } from 'lucide-react'
 import { isAssistantFieldVisible, type AssistantField, type AssistantPlan, type AssistantValue } from '@/services/assistant-actions'
-import { chooseDirectory, native } from '@/services/native'
+import { chooseDirectory, chooseExportFile, native } from '@/services/native'
 import { useTranslate } from '@/i18n'
 
 type Values = Record<string, AssistantValue>
@@ -65,7 +65,8 @@ export default function AssistantActionForm({ plan, busy, error, onSubmit, onCan
     setPickerError('')
     try {
       const path = field.kind === 'directory' ? await chooseDirectory() :
-        await native<string | null>({ action: 'chooseMigrationFile', save: field.kind === 'saveFile' })
+        field.kind === 'saveFile' ? await chooseExportFile(plan.targetId) :
+          await native<string | null>({ action: 'chooseMigrationFile', save: false })
       if (path) setValue(field.name, path)
     } catch (reason) {
       setPickerError(reason instanceof Error ? reason.message : t('assistantAction.pickerFailed'))

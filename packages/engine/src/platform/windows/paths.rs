@@ -284,6 +284,9 @@ fn validate_local_path(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+pub(super) fn invalid_child_char(c: char) -> bool {
+    c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '/' | '\\')
+}
 pub(crate) fn valid_child_name(name: &str) -> bool {
     let stem = name
         .split('.')
@@ -302,9 +305,7 @@ pub(crate) fn valid_child_name(name: &str) -> bool {
         });
     !name.is_empty()
         && !name.ends_with(['.', ' '])
-        && !name.chars().any(|c| {
-            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '/' | '\\')
-        })
+        && !name.chars().any(invalid_child_char)
         && !device
 }
 pub fn overlap(a: &Path, b: &Path) -> bool {

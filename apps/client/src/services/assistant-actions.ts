@@ -8,7 +8,7 @@ import {
   type DesktopApprovalResponse, type DesktopOperation,
 } from '@multi-awe/shared/assistant'
 import * as v from 'valibot'
-import { desktop, native, NativeError, nativeMessage, type NativeMessage } from '@/services/native'
+import { defaultExportPath, desktop, native, NativeError, nativeMessage, type NativeMessage } from '@/services/native'
 import { getManagerStore } from '@/stores/manager'
 import { getPreferencesStore } from '@/stores/preferences'
 import { suggestProfileName } from '@/lib/profile-name'
@@ -483,7 +483,7 @@ async function buildActionPlan(input: AssistantToolInput): Promise<AssistantPlan
           options('scope', t('assistantTool.exportScope'), translatedOptions(exportScopes)),
           { name: 'path', label: t('assistantTool.saveLocation'), kind: 'saveFile', required: true },
         ],
-        values: { scope: prefill?.scope === 'instance' ? 'instance' : 'login', path: prefill?.path ?? '' },
+        values: { scope: prefill?.scope === 'instance' ? 'instance' : 'login', path: prefill?.path?.trim() || await defaultExportPath(profile.id) },
         targetId: profile.id, submitLabel: t('assistantTool.exportButton'),
       })
     }

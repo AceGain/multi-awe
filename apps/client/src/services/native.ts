@@ -32,3 +32,10 @@ export async function native<T>(request: Request): Promise<T> {
 }
 
 export const chooseDirectory = () => native<string | null>({ action: 'chooseDirectory' })
+
+export async function defaultExportPath(id: string) {
+  // The user can still type or browse for a path if Downloads is unavailable.
+  return (await native<string | null>({ action: 'defaultExportPath', id }).catch(() => null)) ?? ''
+}
+
+export const chooseExportFile = (id?: string) => native<string | null>({ action: 'chooseMigrationFile', save: true, id })

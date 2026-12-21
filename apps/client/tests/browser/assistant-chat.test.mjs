@@ -212,11 +212,14 @@ test('assistant export keeps the generated password in the local form', async t 
     fixture: { actionForm: { action: 'exportInstance', target: '11111111-1111-4111-8111-111111111111' } } })
   const chat = page.getByRole('region', { name: 'MultiAWE 助手对话' })
   await chat.getByRole('button', { name: '发送', exact: true }).click()
-  await chat.getByLabel('保存位置', { exact: true }).fill('C:/fixture/new.mawemig')
+  const savePath = chat.getByLabel('保存位置', { exact: true })
+  assert.equal(await savePath.inputValue(), 'C:\\Users\\Test\\Downloads\\测试 A.mawemig')
+  await savePath.fill('C:/fixture/new.mawemig')
   await chat.getByRole('button', { name: '复制密码' }).click()
   await chat.getByRole('checkbox', { name: '我已单独保存迁移密码' }).check()
   await chat.getByRole('button', { name: '导出', exact: true }).click()
   await page.waitForFunction(() => window.testRequests.some(r => r.action === 'exportInstance'))
+  assert.equal(await page.evaluate(() => window.testRequests.find(r => r.action === 'exportInstance').path), 'C:/fixture/new.mawemig')
   await page.waitForFunction(() => window.testTurn.input.type !== 'message')
   assert.ok(await page.evaluate(() =>
     window.testRequests.find(r => r.action === 'exportInstance').password === window.testCopied &&

@@ -7,7 +7,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import ExportPassword, { type ExportPasswordHandle } from './ExportPassword'
 import { FieldHelp, PathField } from './FormFields'
 import type { Profile, Request } from '@multi-awe/shared'
-import { native, nativeMessage, type NativeMessage } from '@/services/native'
+import { chooseExportFile, defaultExportPath, native, nativeMessage, type NativeMessage } from '@/services/native'
 import { translate as t, useTranslate } from '@/i18n'
 
 export type ExportScope = NonNullable<Extract<Request, { action: 'exportInstance' }>['scope']>
@@ -57,11 +57,20 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
+  useEffect(() => {
+    let active = true
+    void defaultExportPath(profile.id).then(path => {
+      if (active && path && !form.getFieldMeta('path')?.isDirty) {
+        form.setFieldValue('path', path, { dontUpdateMeta: true })
+      }
+    })
+    return () => { active = false }
+  }, [form, profile.id])
 
   function changeOpen(open: boolean) { if (!open && !pending.current) close() }
   async function browse() {
     try {
-      const path = await native<string | null>({ action: 'chooseMigrationFile', save: true })
+      const path = await chooseExportFile(profile.id)
       if (mounted.current && !pending.current && path) form.setFieldValue('path', path)
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason))

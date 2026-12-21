@@ -110,8 +110,14 @@ pub enum Request {
     OpenFolder { target: String, id: Option<String> },
     #[serde(rename = "chooseDirectory")]
     ChooseDirectory,
+    #[serde(rename = "defaultExportPath")]
+    DefaultExportPath { id: String },
     #[serde(rename = "chooseMigrationFile")]
-    ChooseMigrationFile { save: bool },
+    ChooseMigrationFile {
+        save: bool,
+        #[ts(optional)]
+        id: Option<String>,
+    },
     #[serde(rename = "exportInstance")]
     ExportInstance {
         id: String,
@@ -341,6 +347,7 @@ impl Engine {
                 | Request::GetSessionMaintenance
                 | Request::RunSessionMaintenance { .. }
                 | Request::ChooseDirectory
+                | Request::DefaultExportPath { .. }
                 | Request::ChooseMigrationFile { .. }
                 | Request::ReorderProfiles { .. }
                 | Request::CheckProxy { .. }
@@ -377,14 +384,26 @@ impl Engine {
         if matches!(request, Request::ChooseDirectory) {
             return Ok(json!(platform::windows::shortcut::choose_directory()?));
         }
-        if let Request::ChooseMigrationFile { save } = request {
-            let locale = self
-                .storage
-                .read()
+        if let Request::DefaultExportPath { id } = request {
+            let config = self.storage.read()?;
+            let profile = profiles::get(&config, id)?;
+            return Ok(json!(platform::windows::shortcut::default_export_path(
+                &profile.name
+            )));
+        }
+        if let Request::ChooseMigrationFile { save, id } = request {
+            let config = self.storage.read().ok();
+            let locale = config
+                .as_ref()
                 .map(|c| c.settings.locale)
                 .unwrap_or_default();
+            let name = id.as_deref().and_then(|id| {
+                profiles::get(config.as_ref()?, id)
+                    .ok()
+                    .map(|profile| profile.name.as_str())
+            });
             return Ok(json!(platform::windows::shortcut::choose_migration_file(
-                *save, locale
+                *save, locale, name
             )?));
         }
         if let Request::CheckProxy { proxy, app } = request {

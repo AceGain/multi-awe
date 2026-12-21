@@ -172,10 +172,14 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
   await dialog.getByText('请使用新文件名，不能覆盖已有文件。', { exact: true }).waitFor()
   await assertFieldLayout(dialog, 'export-path', '选择保存位置')
   await assertFieldLayout(dialog, 'export-password')
+  assert.equal(await savePath.inputValue(), 'C:\\Users\\Test\\Downloads\\测试 A.mawemig')
+  await savePath.clear()
   await submit.click()
   assert.equal(await savePath.getAttribute('aria-invalid'), 'true')
   await assertFieldLayout(dialog, 'export-path', '选择保存位置')
   await dialog.getByRole('button', { name: '选择保存位置' }).click()
+  assert.deepEqual(await page.evaluate(() => window.testRequests.find(r => r.action === 'chooseMigrationFile')),
+    { action: 'chooseMigrationFile', save: true, id })
   await password.fill('短')
   await confirmation.fill('不一致')
   await submit.click()
@@ -189,6 +193,17 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
   const requests = await page.evaluate(() => window.testRequests.filter(request => request.action === 'exportInstance'))
   assert.deepEqual(requests, [{ action: 'exportInstance', id, path: 'C:/fixture/test.mawemig', password: '这是用于导出测试的样例密码🔑🔑', scope: 'instance' }])
   await page.getByText('实例已加密导出', { exact: true }).waitFor()
+})
+
+test('下载目录返回较晚时保留用户手动选择的导出路径', async t => {
+  const page = await openWorkspace(t, { path, holdExportPath: true })
+  await page.getByRole('button', { name: '导出', exact: true }).click()
+  const savePath = page.locator('#export-path')
+  await page.waitForFunction(() => !!window.releaseExportPath)
+  await savePath.fill('D:/backup/custom.mawemig')
+  await page.evaluate(() => window.releaseExportPath())
+  await page.getByRole('radio', { name: '凭证和资料', exact: true }).click()
+  assert.equal(await savePath.inputValue(), 'D:/backup/custom.mawemig')
 })
 
 test('完整导出缺少凭证时保留表单并显示错误原因', async t => {
@@ -298,7 +313,6 @@ test('自动密码默认隐藏，确认保存后才可导出，失败重试必�
   const shown = dialog.locator('#export-generated')
   const submit = dialog.getByRole('button', { name: '加密导出' })
   const saved = dialog.getByRole('checkbox', { name: '我已单独保存迁移密码' })
-  await dialog.getByRole('button', { name: '选择保存位置' }).click()
   assert.doesNotMatch(await shown.innerText(), /K7MW/)
   await submit.click()
   await dialog.getByText(/请先查看或复制密码/).waitFor()
@@ -309,6 +323,8 @@ test('自动密码默认隐藏，确认保存后才可导出，失败重试必�
   await saved.check()
   await submit.click()
   await dialog.getByText('模拟失败').waitFor()
+  assert.equal(await page.evaluate(() => window.testRequests.find(r => r.action === 'exportInstance').path),
+    'C:\\Users\\Test\\Downloads\\测试 A.mawemig')
   assert.equal(await page.evaluate(() => window.testRequests.find(r => r.action === 'exportInstance').password), copied)
   assert.equal(await saved.isChecked(), false)
   await dialog.getByRole('button', { name: '显示密码' }).click()

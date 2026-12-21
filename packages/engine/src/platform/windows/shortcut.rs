@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::{
     Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
     UI::Shell::{
-        FOLDERID_Desktop, FOLDERID_UserPinned, SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify,
-        SHGetKnownFolderPath,
+        FOLDERID_Desktop, FOLDERID_Downloads, FOLDERID_UserPinned, SHCNE_UPDATEITEM, SHCNF_PATHW,
+        SHChangeNotify, SHGetKnownFolderItem, SHGetKnownFolderPath,
     },
 };
 const SHELL_LINK: Guid = Guid::new(0x00021401, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
@@ -465,20 +465,69 @@ pub fn choose_directory() -> Result<Option<String>> {
             dialog.method(20);
         let mut item = std::ptr::null_mut();
         hr(get(dialog.0, &mut item))?;
-        let item = Com(item as _);
+        shell_item_path(Com(item.cast())).map(Some)
+    }
+}
+
+fn shell_item_path(item: Com) -> Result<String> {
+    unsafe {
         let display: unsafe extern "system" fn(*mut *mut usize, u32, *mut *mut u16) -> i32 =
             item.method(5);
         let mut path = std::ptr::null_mut();
         hr(display(item.0, 0x80058000, &mut path))?;
         let value = string(path);
         CoTaskMemFree(path as _);
-        Ok(Some(value))
+        Ok(value)
+    }
+}
+
+fn export_file_name(name: &str) -> String {
+    let stem = name
+        .trim()
+        .trim_end_matches(['.', ' '])
+        .replace(super::paths::invalid_child_char, "_");
+    if stem.is_empty() {
+        return "MultiAWE.mawemig".into();
+    }
+    // Windows reserves device names even when they have a file extension.
+    let prefix = if super::paths::valid_child_name(&stem) {
+        ""
+    } else {
+        "_"
+    };
+    format!("{prefix}{stem}.mawemig")
+}
+
+pub(crate) fn default_export_path(name: &str) -> Option<PathBuf> {
+    Some(
+        known_folder(&FOLDERID_Downloads)
+            .ok()?
+            .join(export_file_name(name)),
+    )
+}
+
+fn set_downloads_folder(dialog: &Com) -> Result<()> {
+    const SHELL_ITEM: windows_sys::core::GUID =
+        windows_sys::core::GUID::from_u128(0x43826d1e_e718_42ee_bc55_a1e261c37bfe);
+    unsafe {
+        let mut item = std::ptr::null_mut();
+        hr(SHGetKnownFolderItem(
+            &FOLDERID_Downloads,
+            0,
+            std::ptr::null_mut(),
+            &SHELL_ITEM,
+            &mut item,
+        ))?;
+        let folder = Com(item.cast());
+        // SetFolder overrides the last location remembered by the shell.
+        let set_folder: unsafe extern "system" fn(*mut *mut usize, *mut *mut usize) -> i32 =
+            dialog.method(12);
+        hr(set_folder(dialog.0, folder.0))
     }
 }
 
 /// Both IFileOpenDialog and IFileSaveDialog inherit IFileDialog's first 27 methods.
-pub fn choose_migration_file(save: bool, locale: Locale) -> Result<Option<String>> {
-    let _com = Apartment::new()?;
+fn migration_dialog(save: bool, locale: Locale, profile_name: Option<&str>) -> Result<Com> {
     unsafe {
         let (class, iid) = if save {
             (
@@ -558,8 +607,22 @@ pub fn choose_migration_file(save: bool, locale: Locale) -> Result<Option<String
         )?;
         set_text(22, "mawemig")?;
         if save {
-            set_text(15, "ChatGPT-instance.mawemig")?;
+            // Still allow choosing another directory if Downloads is unavailable.
+            let _ = set_downloads_folder(&dialog);
+            set_text(15, &export_file_name(profile_name.unwrap_or("MultiAWE")))?;
         }
+        Ok(dialog)
+    }
+}
+
+pub fn choose_migration_file(
+    save: bool,
+    locale: Locale,
+    profile_name: Option<&str>,
+) -> Result<Option<String>> {
+    let _com = Apartment::new()?;
+    let dialog = migration_dialog(save, locale, profile_name)?;
+    unsafe {
         let show: unsafe extern "system" fn(*mut *mut usize, Handle) -> i32 = dialog.method(3);
         let result = show(dialog.0, std::ptr::null_mut());
         if result as u32 == 0x800704c7 {
@@ -570,20 +633,52 @@ pub fn choose_migration_file(save: bool, locale: Locale) -> Result<Option<String
             dialog.method(20);
         let mut item = std::ptr::null_mut();
         hr(get(dialog.0, &mut item))?;
-        let item = Com(item as _);
-        let display: unsafe extern "system" fn(*mut *mut usize, u32, *mut *mut u16) -> i32 =
-            item.method(5);
-        let mut path = std::ptr::null_mut();
-        hr(display(item.0, 0x80058000, &mut path))?;
-        let result = string(path);
-        CoTaskMemFree(path as _);
-        Ok(Some(result))
+        shell_item_path(Com(item.cast())).map(Some)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_file_uses_a_single_valid_windows_filename() {
+        for (name, expected) in [
+            ("ChatGPT-C", "ChatGPT-C.mawemig"),
+            ("我的 Claude 2.0", "我的 Claude 2.0.mawemig"),
+            (r"Work:A/B\C?*.", "Work_A_B_C__.mawemig"),
+            ("NUL.txt", "_NUL.txt.mawemig"),
+            ("...", "MultiAWE.mawemig"),
+        ] {
+            let file = export_file_name(name);
+            assert_eq!(file, expected);
+            assert!(super::super::paths::valid_child_name(&file));
+        }
+    }
+
+    #[test]
+    fn export_dialog_matches_the_suggested_download_path() {
+        let _com = Apartment::new().unwrap();
+        let name = "ChatGPT-C";
+        let dialog = migration_dialog(true, Locale::default(), Some(name)).unwrap();
+        unsafe {
+            let get_name: unsafe extern "system" fn(*mut *mut usize, *mut *mut u16) -> i32 =
+                dialog.method(16);
+            let mut filename = std::ptr::null_mut();
+            hr(get_name(dialog.0, &mut filename)).unwrap();
+            let file = string(filename);
+            CoTaskMemFree(filename.cast());
+            assert_eq!(file, "ChatGPT-C.mawemig");
+            if let Some(expected) = default_export_path(name) {
+                let get_folder: unsafe extern "system" fn(*mut *mut usize, *mut Handle) -> i32 =
+                    dialog.method(13);
+                let mut folder = std::ptr::null_mut();
+                hr(get_folder(dialog.0, &mut folder)).unwrap();
+                let directory = shell_item_path(Com(folder.cast())).unwrap();
+                assert_eq!(Path::new(&directory).join(file), expected);
+            }
+        }
+    }
 
     fn read_icon_and_group(path: &Path) -> (PathBuf, String) {
         let _com = Apartment::new().unwrap();
