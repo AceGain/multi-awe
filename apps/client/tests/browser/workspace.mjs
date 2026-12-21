@@ -17,6 +17,8 @@ before(async () => {
     baseUrl = server.resolvedUrls.local[0]
   }
   browser = await chromium.launch({
+    // Exercise native scrollbar hit testing as in the desktop WebView.
+    ignoreDefaultArgs: ['--hide-scrollbars'],
     executablePath: process.env.UI_TEST_BROWSER_PATH,
     channel: process.platform === 'win32' && !process.env.UI_TEST_BROWSER_PATH ? 'msedge' : undefined,
   })

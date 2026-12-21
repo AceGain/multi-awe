@@ -136,6 +136,29 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
     previousWidth.current = defaultWidth
   }, [collapsed, defaultWidth, sidebar])
 
+  const { resize } = sidebar
+  useLayoutEffect(() => {
+    if (collapsed || isMobile) return
+    const handle = document.querySelector<HTMLElement>('.astryx-app-shell-sidenav .astryx-resize-handle')
+    if (!handle) return
+    function highlight(event: PointerEvent) {
+      const el = event.currentTarget as HTMLElement
+      const { top, height } = el.getBoundingClientRect()
+      el.style.setProperty('--resize-position', Math.max(0, Math.min(height, event.clientY - top)) + 'px')
+    }
+    function reset(event: MouseEvent) {
+      // Double-click restores this view's width instead of collapsing the sidebar.
+      event.stopPropagation()
+      resize(defaultWidth)
+    }
+    const controller = new AbortController()
+    const options = { signal: controller.signal, capture: true }
+    handle.addEventListener('pointermove', highlight, options)
+    handle.addEventListener('pointerenter', highlight, options)
+    handle.addEventListener('pointerdown', highlight, options)
+    handle.addEventListener('dblclick', reset, options)
+    return () => controller.abort()
+  }, [collapsed, isMobile, defaultWidth, resize])
   const openSettings = useOpenSettings()
   const leaveSettings = useLeaveSettings()
   const { shortcuts } = usePreferencesStore()
@@ -171,7 +194,7 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
     variant="ghost" size="sm" icon={<Icon icon={PanelLeft} size="sm" />} onClick={() => setCollapsed(!collapsed)} />
   return <SideNav aria-label={t(settings ? 'settings.categories' : 'sidebar.workspaceNavigation')}
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
-    resizable={sidebar}
+    resizable={isMobile ? false : sidebar}
     header={settings && (collapsed ? <VStack align="center" gap={1}>{toggle}{back}</VStack> :
       <HStack align="center" gap={1}><StackItem size="fill">{back}</StackItem>{!isMobile && toggle}</HStack>)}
     footer={settings ? <SettingsFooter section={settingsSectionForPath(pathname)} closeDrawer={closeDrawer} /> : <SideNavSection title={t('settings.title')} isHeaderHidden>

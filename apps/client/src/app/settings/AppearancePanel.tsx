@@ -73,7 +73,7 @@ export default function AppearancePanel() {
             <Text type="supporting" color="secondary">{hint}</Text>
           </VStack>
         </HStack>
-        <VStack isScrollable className="max-w-full">
+        <VStack isScrollable className="scrollable-settings max-w-full">
           <SegmentedControl label={t('appearance.theme')} value={preferences.theme} isDisabled={disabled} onChange={updateTheme}>
             {themes.map(({ value, label, icon: Icon }) =>
               <SegmentedControlItem key={value} value={value} label={t(label)} icon={<Icon size={15} aria-hidden="true" />} />)}

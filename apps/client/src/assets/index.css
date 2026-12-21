@@ -65,7 +65,115 @@ html:has(.desktop-shell) :is([data-slot="dialog-content"], [data-slot="alert-dia
 .workspace-shell .astryx-app-shell-sidenav {
   margin-inline-end: 0;
   height: auto;
-  overflow: hidden;
+  overflow: visible;
+}
+
+/* Keep the Astryx separator's keyboard and pointer handling in the gutter.
+   Clip the navigation itself, leaving its sibling free to span the gap. */
+.workspace-shell .astryx-app-shell-sidenav > :has(> .astryx-resize-handle) {
+  overflow: visible;
+}
+
+.workspace-shell .astryx-app-shell-sidenav .astryx-side-nav {
+  border-radius: var(--pane-inset);
+}
+
+.astryx-app-shell-sidenav .astryx-resize-handle {
+  inset-inline: 100% auto;
+  width: var(--pane-inset);
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.astryx-app-shell-sidenav .astryx-resize-handle > * {
+  opacity: 0;
+  width: 100%;
+}
+
+.astryx-app-shell-sidenav .astryx-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: calc(3 * var(--border-width));
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-accent) 35%, var(--color-background-body));
+  --center: var(--resize-position, 50%);
+  mask-image: linear-gradient(transparent calc(var(--center) - 45%),
+    black calc(var(--center) - 1%) calc(var(--center) + 1%), transparent calc(var(--center) + 45%));
+  opacity: 0;
+}
+
+.astryx-app-shell-sidenav .astryx-resize-handle:is(:hover, :focus-visible, [data-resizing])::after {
+  opacity: 1;
+}
+
+.astryx-app-shell-sidenav .astryx-resize-handle:is(:focus-visible, [data-resizing])::after {
+  background: color-mix(in srgb, var(--color-accent) 85%, var(--color-background-body));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .astryx-app-shell-sidenav .astryx-resize-handle::after {
+    transition: opacity var(--duration-medium) var(--ease-standard), background-color var(--duration-medium) var(--ease-standard);
+  }
+}
+
+@media (forced-colors: active) {
+  .astryx-app-shell-sidenav .astryx-resize-handle::after {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
+
+/* Animate the inherited color on the container. WebView2 paints the native
+   thumb, so the scroll position, hit testing and dragging remain native. */
+@property --scroll-ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@media (forced-colors: none) {
+  :where(#main-content, .astryx-side-nav > div, .astryx-layout-content, .astryx-dialog,
+      .astryx-dropdown-menu, [role="listbox"], textarea, .overflow-auto, .overflow-y-auto,
+      .overflow-x-auto, .scrollable-settings) {
+    --scroll-ink: transparent;
+
+    &:hover, .astryx-side-nav:hover > & {
+      --scroll-ink: color-mix(in srgb, var(--color-text-secondary) 36%, transparent);
+    }
+
+    /* Keep hover animation local even in a long assistant conversation. */
+    & > * { --scroll-ink: initial; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      &:not(:where([popover], .astryx-dialog, textarea)) {
+        transition: --scroll-ink var(--duration-medium) var(--ease-standard);
+      }
+    }
+
+    &::-webkit-scrollbar {
+      width: var(--spacing-3);
+      height: var(--spacing-3);
+    }
+
+    &::-webkit-scrollbar-track, &::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      min-width: var(--spacing-5);
+      min-height: var(--spacing-5);
+      background: var(--scroll-ink) content-box;
+      border: var(--spacing-1) solid transparent;
+      border-radius: var(--radius-full);
+    }
+
+    &::-webkit-scrollbar-thumb:hover, &::-webkit-scrollbar-thumb:active {
+      background-color: color-mix(in srgb, var(--color-text-primary) 68%, transparent);
+      border-width: var(--spacing-0-5);
+    }
+  }
 }
 
 .workspace-content {

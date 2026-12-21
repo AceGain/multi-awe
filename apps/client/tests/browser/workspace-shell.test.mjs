@@ -572,3 +572,82 @@ test('工作区和设置共用两栏留白，收起侧栏或切换抽屉时保�
   await page.getByRole('region', { name: '实例列表' }).waitFor()
   await check(false)
 })
+
+test('分栏线位于栏间，随指针高亮，双击重置当前视图的默认宽度', async t => {
+  const page = await openWorkspace(t)
+  const handle = page.getByRole('separator', { name: '调整侧边栏尺寸' })
+  for (const width of [256, 224]) {
+    const nav = page.locator('nav:visible').first()
+    const before = await nav.boundingBox()
+    const gap = await handle.boundingBox()
+    assert.equal(gap.x, before.x + before.width)
+    assert.equal(gap.width, 8)
+    assert.equal(gap.x + gap.width, (await page.locator('.workspace-content').boundingBox()).x)
+    const x = gap.x + 4
+    await page.mouse.move(x, gap.y + 110)
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.astryx-resize-handle'), '::after').opacity === '1')
+    assert.equal(await handle.evaluate(el => getComputedStyle(el, '::after').width), '3px')
+    await page.mouse.down()
+    await page.mouse.move(x + 60, gap.y + 180, { steps: 4 })
+    assert.equal(await handle.evaluate(el => el.style.getPropertyValue('--resize-position')), '180px')
+    await page.mouse.up()
+    assert.equal((await nav.boundingBox()).width, width + 60)
+    await handle.dblclick()
+    assert.equal((await nav.boundingBox()).width, width)
+    if (width === 256) {
+      await page.keyboard.press('Control+,')
+      await page.locator('.settings-content').waitFor()
+    }
+  }
+  await page.setViewportSize({ width: 720, height: 520 })
+  await page.keyboard.press('Control+b')
+  await page.getByRole('navigation', { name: '设置分类' }).waitFor()
+  assert.equal(await handle.count(), 0)
+})
+
+test('设置页滚动条在进入内容区时显示，拖动滑块保持两栏宽度', async t => {
+  const page = await openWorkspace(t, { path: '/settings', viewport: { width: 948, height: 520 } })
+  await page.getByRole('region', { name: '快捷键', exact: true }).waitFor()
+  const main = page.locator('#main-content')
+  const bounds = await main.boundingBox()
+  const initial = await main.evaluate(el => ({
+    track: el.offsetWidth - el.clientWidth,
+    thumb: getComputedStyle(el, '::-webkit-scrollbar-thumb').borderWidth,
+    ink: getComputedStyle(el).getPropertyValue('--scroll-ink'),
+  }))
+  assert.equal(initial.track, 12)
+  assert.equal(initial.thumb, '4px')
+  const x = bounds.x + bounds.width - 6
+  await page.mouse.move(x - 100, bounds.y + 60)
+  await page.waitForFunction(ink => getComputedStyle(document.getElementById('main-content')).getPropertyValue('--scroll-ink') !== ink, initial.ink)
+  await page.mouse.move(x, bounds.y + 60)
+  await page.mouse.down()
+  await page.mouse.move(x, bounds.y + 135, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForFunction(() => document.getElementById('main-content').scrollTop > 0)
+  assert.deepEqual(await main.boundingBox(), bounds)
+  await page.mouse.move(60, 75)
+  await page.waitForFunction(ink => getComputedStyle(document.getElementById('main-content')).getPropertyValue('--scroll-ink') === ink, initial.ink)
+})
+
+test('长实例列表的导航滚动条与调宽区域互不遮挡', async t => {
+  const profiles = Array.from({ length: 16 }, (_, index) => ({
+    id: '40000000-1111-4111-8111-' + (100000000000 + index),
+    name: '实例 ' + index, app: 'chatgpt', note: '', color: '#be185d', source: 'managed',
+    root: 'C:/fixture/' + index, proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01',
+  }))
+  const page = await openWorkspace(t, { profiles, viewport: { width: 948, height: 525 } })
+  const list = page.locator('nav > div').filter({ has: page.locator('.instance-nav-row') })
+  const bounds = await list.boundingBox()
+  const handle = page.getByRole('separator', { name: '调整侧边栏尺寸' })
+  const gap = await handle.boundingBox()
+  assert.equal(gap.x, bounds.x + bounds.width)
+  assert.equal(await list.evaluate(el => el.offsetWidth - el.clientWidth), 12)
+  await page.mouse.move(gap.x - 6, bounds.y + 48)
+  await page.mouse.down()
+  await page.mouse.move(gap.x - 6, bounds.y + 119, { steps: 5 })
+  await page.mouse.up()
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('nav > div')).some(el => el.scrollTop > 0))
+  assert.deepEqual(await handle.boundingBox(), gap)
+  assert.equal(await page.locator('#main-content').evaluate(el => el.scrollTop), 0)
+})

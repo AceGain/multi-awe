@@ -58,7 +58,7 @@ export default function ProxyFields({ value, onChange, status, id = 'proxy', lab
         <Text weight="semibold">{label}</Text>
         <Text type="supporting" color="secondary">{description}</Text>
       </VStack>
-      <VStack className="max-w-full" isScrollable>{modes}</VStack>
+      <VStack className="scrollable-settings max-w-full" isScrollable>{modes}</VStack>
     </HStack>
     <HStack align="start" wrap="wrap" gap={2}>
       {address && <VStack className="min-w-0 grow basis-60">{address}</VStack>}
