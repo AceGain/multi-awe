@@ -31,7 +31,7 @@ Keep your personal ChatGPT account signed in while you open a second instance fo
 ## Quick start
 
 1. Install the official desktop apps you want to manage on **Windows x64**.
-2. Download `MultiAWE_<version>_x64-setup.exe` from [GitHub Releases](https://github.com/AceGain/multi-awe/releases/latest) and run the installer to install or upgrade MultiAWE.
+2. Download `MultiAWE_<version>_x64-setup.exe` from [GitHub Releases](https://github.com/AceGain/multi-awe/releases/latest), run it, and select **Install** or **Update**.
 3. Open MultiAWE. The default language is Simplified Chinese. To switch to English, go to **设置 → 外观 → 界面语言** and select **English (US)**.
 4. Open **Instances**. On first launch, MultiAWE adds one **source instance** for each app it detects. This instance uses the app’s existing data and sign-in session.
 5. To use another account, select **Add instance** in the sidebar, choose the app, and select **New instance**. Enter a name, check **Start after saving**, and click **Save instance**. Sign in to the other account in the new window.

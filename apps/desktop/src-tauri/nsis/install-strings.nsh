@@ -14,21 +14,13 @@ LangString maOlderPackage ${LANG_ENGLISH} "A newer MultiAWE version is registere
 LangString maOlderPackage ${LANG_SIMPCHINESE} "已登记较新的 MultiAWE。请使用相同版本或更新版本的安装包。"
 LangString maOlderPackage ${LANG_TRADCHINESE} "已登記較新的 MultiAWE。請使用相同版本或更新版本的安裝套件。"
 
-LangString maUpgrade ${LANG_ENGLISH} "Upgrade"
-LangString maUpgrade ${LANG_SIMPCHINESE} "升级"
-LangString maUpgrade ${LANG_TRADCHINESE} "升級"
+LangString maUpdate ${LANG_ENGLISH} "Update"
+LangString maUpdate ${LANG_SIMPCHINESE} "更新"
+LangString maUpdate ${LANG_TRADCHINESE} "更新"
 
-LangString maUpgradeDetail ${LANG_ENGLISH} "Setup closes the manager before unpacking. Your instances keep running."
-LangString maUpgradeDetail ${LANG_SIMPCHINESE} "先退出管理器，再解包升级。已启动的实例继续运行。"
-LangString maUpgradeDetail ${LANG_TRADCHINESE} "先結束管理員，再解壓縮並升級。已啟動的執行個體會持續執行。"
-
-LangString maRepair ${LANG_ENGLISH} "Repair"
-LangString maRepair ${LANG_SIMPCHINESE} "修复"
-LangString maRepair ${LANG_TRADCHINESE} "修復"
-
-LangString maRepairDetail ${LANG_ENGLISH} "Setup closes the manager before reinstalling. Your instances keep running."
-LangString maRepairDetail ${LANG_SIMPCHINESE} "先退出管理器，再重新安装。已启动的实例继续运行。"
-LangString maRepairDetail ${LANG_TRADCHINESE} "先結束管理員，再重新安裝。已啟動的執行個體會持續執行。"
+LangString maUpdateDetail ${LANG_ENGLISH} "Setup closes the manager before updating MultiAWE. Your instances keep running."
+LangString maUpdateDetail ${LANG_SIMPCHINESE} "更新前将关闭 MultiAWE 管理器。已启动的实例会继续运行。"
+LangString maUpdateDetail ${LANG_TRADCHINESE} "更新前將關閉 MultiAWE 管理員。已啟動的執行個體會繼續執行。"
 
 LangString maMigrate ${LANG_ENGLISH} "Migrate"
 LangString maMigrate ${LANG_SIMPCHINESE} "迁移并安装"

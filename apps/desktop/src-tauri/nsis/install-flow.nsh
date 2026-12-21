@@ -77,7 +77,7 @@ Function MultiAweDetectInstall
       SetErrorLevel 2
       Quit
     ${EndIf}
-    StrCpy $InstallKind "upgrade"
+    StrCpy $InstallKind "update"
   ${ElseIf} $UpdateMode = 1
     MessageBox MB_ICONEXCLAMATION "$(maUpdateMissing)" /SD IDOK
     SetErrorLevel 2
@@ -102,9 +102,6 @@ Function MultiAweDetectInstall
       MessageBox MB_ICONEXCLAMATION "$(maOlderPackage)" /SD IDOK
       SetErrorLevel 2
       Quit
-    ${ElseIf} $0 = 0
-    ${AndIf} $InstallKind == "upgrade"
-      StrCpy $InstallKind "repair"
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -115,13 +112,9 @@ Function MultiAweInstallPage
   Pop $0
   ${IfThen} $0 == "error" ${|} Abort ${|}
   ${Switch} $InstallKind
-    ${Case} "upgrade"
-      StrCpy $0 "$(maUpgrade)"
-      StrCpy $1 "$(maUpgradeDetail)"
-      ${Break}
-    ${Case} "repair"
-      StrCpy $0 "$(maRepair)"
-      StrCpy $1 "$(maRepairDetail)"
+    ${Case} "update"
+      StrCpy $0 "$(maUpdate)"
+      StrCpy $1 "$(maUpdateDetail)"
       ${Break}
     ${Case} "msi"
       StrCpy $0 "$(maMigrate)"
@@ -169,8 +162,7 @@ Function MultiAweBrowse
 FunctionEnd
 
 Function ReleasePreviousInstall
-  ${If} $InstallKind == "upgrade"
-  ${OrIf} $InstallKind == "repair"
+  ${If} $InstallKind == "update"
     Call ReleaseInstallDirectory
   ${ElseIf} $InstallKind == "msi"
     StrCpy $MultiAweTarget "$MsiInstallLocation"

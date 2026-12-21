@@ -31,7 +31,7 @@
 ## 快速开始
 
 1. 在 **Windows x64** 上安装你需要管理的官方桌面客户端。
-2. 从 [GitHub Releases](https://github.com/AceGain/multi-awe/releases/latest) 下载 `MultiAWE_<版本>_x64-setup.exe`，运行后选择「安装」或「升级」。
+2. 从 [GitHub Releases](https://github.com/AceGain/multi-awe/releases/latest) 下载 `MultiAWE_<版本>_x64-setup.exe`，运行后选择「安装」或「更新」。
 3. 打开 MultiAWE。首次使用时，已检测到的应用会出现在「实例」页，每款应用对应一个**源实例**，沿用原客户端的资料和登录状态。
 4. 要使用另一个账号，点击侧栏「新增实例」，选择应用和「新建实例」。填写名称，勾选「保存后启动」，点击「保存实例」，然后在新窗口中登录。
 

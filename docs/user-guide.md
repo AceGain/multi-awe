@@ -90,7 +90,7 @@ Claude Desktop 的 MSIX 2.42304.x 版本会忽略独立资料目录。使用此�
 
 MultiAWE 在启动后和持续运行期间每 24 小时检查一次 GitHub 正式版。也可以在「设置 → 常规 → 版本与更新」手动检查。选择「更新并重启」后，应用会下载对应版本的安装包，验证文件和版本签名，再启动安装器。若旧版提示未配置更新地址，请从 [GitHub Releases](https://github.com/AceGain/multi-awe/releases/latest) 下载最新安装包，手动覆盖安装一次。
 
-安装器会识别原安装位置。点击「升级」后，安装器先退出 MultiAWE 管理器和占用程序文件的后台助手，再解包升级。已打开的应用实例可以继续使用。卸载入口位于 Windows「已安装的应用」。
+安装器会识别原安装位置。使用相同版本或更高版本的安装包时，点击「更新」即可覆盖安装。安装器会先关闭 MultiAWE 管理器和占用程序文件的后台助手，已打开的应用实例可以继续使用。卸载入口位于 Windows「已安装的应用」。
 
 为兼容旧版本，主程序 `multi-awe.exe` 继续使用应用标识 `com.acegain.multigpt`，配置目录为 `%APPDATA%\com.acegain.multigpt`。旧 `multi-gpt.exe` 入口继续转发到 MultiAWE。更名边界与验证见 [MultiAWE 更名说明](multiawe-rename.md)。
 
