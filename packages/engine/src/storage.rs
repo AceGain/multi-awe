@@ -33,6 +33,18 @@ impl Storage {
             .unwrap_or_else(|| self.data.clone())
             .join("MultiAWE/Profiles")
     }
+    pub(crate) fn default_settings(&self) -> Settings {
+        Settings {
+            default_root: self.default_profile_root().to_string_lossy().into_owned(),
+            default_proxy: ProxyConfig {
+                mode: "system".into(),
+                url: String::new(),
+            },
+            close_behavior: "tray".into(),
+            theme: "auto".into(),
+            locale: Locale::default(),
+        }
+    }
     pub fn read(&self) -> Result<Config> {
         let path = self.data.join("config.json");
         if !path.exists() {
@@ -41,16 +53,7 @@ impl Storage {
                 revision: 0,
                 profiles: Vec::new(),
                 sources: Some(SourcePreferences::default()),
-                settings: Settings {
-                    default_root: self.default_profile_root().to_string_lossy().into_owned(),
-                    default_proxy: ProxyConfig {
-                        mode: "system".into(),
-                        url: String::new(),
-                    },
-                    close_behavior: "tray".into(),
-                    theme: "auto".into(),
-                    locale: Locale::default(),
-                },
+                settings: self.default_settings(),
             });
         }
         self.read_config(&path).map_err(|_| Error {

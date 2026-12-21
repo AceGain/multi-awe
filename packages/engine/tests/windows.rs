@@ -30,6 +30,37 @@ fn draft(root: PathBuf) -> ProfileInput {
 }
 
 #[test]
+fn resetting_manager_settings_preserves_existing_profiles_and_sources() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("manager");
+    let storage = storage::Storage::new(data.clone()).unwrap();
+    let engine = Engine::new(data, host()).unwrap();
+    let defaults = storage.read().unwrap().settings;
+    let mut custom = defaults.clone();
+    custom.theme = "dark".into();
+    custom.close_behavior = "exit".into();
+    custom.default_proxy.mode = "direct".into();
+    custom.default_root = temp.path().join("custom").to_string_lossy().into_owned();
+    engine
+        .execute(Request::SaveSettings { settings: custom })
+        .unwrap();
+    engine
+        .execute(Request::SaveProfile {
+            profile: draft(temp.path().join("instance")),
+            id: None,
+        })
+        .unwrap();
+    let before = storage.read().unwrap();
+    assert_ne!(json!(before.settings), json!(defaults));
+    let result = engine.execute(Request::ResetSettings).unwrap();
+    let after = storage.read().unwrap();
+    assert_eq!(json!(after), result);
+    assert_eq!(json!(after.settings), json!(defaults));
+    assert_eq!(json!(after.profiles), json!(before.profiles));
+    assert_eq!(json!(after.sources), json!(before.sources));
+}
+
+#[test]
 fn source_profiles_save_and_edit_proxy_settings_for_every_app() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path().join("manager");

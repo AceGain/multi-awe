@@ -81,6 +81,8 @@ pub enum Request {
     ReorderProfiles { ids: Vec<String> },
     #[serde(rename = "saveSettings")]
     SaveSettings { settings: Settings },
+    #[serde(rename = "resetSettings")]
+    ResetSettings,
     #[serde(rename = "start")]
     Start { id: String },
     #[serde(rename = "focus")]
@@ -529,6 +531,11 @@ impl Engine {
             Request::SaveSettings { settings } => {
                 storage::validate_settings(settings)?;
                 config.settings = settings.clone();
+                self.storage.save(&mut config)?;
+                Ok(json!(config))
+            }
+            Request::ResetSettings => {
+                config.settings = self.storage.default_settings();
                 self.storage.save(&mut config)?;
                 Ok(json!(config))
             }
