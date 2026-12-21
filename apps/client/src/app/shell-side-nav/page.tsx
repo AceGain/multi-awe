@@ -1,17 +1,20 @@
-import { Activity, useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Activity, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Badge } from '@astryxdesign/core/Badge'
 import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import { ContextMenu } from '@astryxdesign/core/ContextMenu'
 import { Divider } from '@astryxdesign/core/Divider'
 import { Icon } from '@astryxdesign/core/Icon'
+import { IconButton } from '@astryxdesign/core/IconButton'
+import { useAppShellMobile } from '@astryxdesign/core/AppShell'
 import { MoreMenu } from '@astryxdesign/core/MoreMenu'
+import { useResizable } from '@astryxdesign/core/Resizable'
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
-import { VStack } from '@astryxdesign/core/Stack'
+import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack'
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router'
 import { appLabels, ProfileAppSchema, type Profile } from '@multi-awe/shared'
-import { ArrowLeft, Bot, Boxes, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
-import SettingsNavigation from '@/app/settings/SettingsNavigation'
+import { ArrowLeft, Bot, Boxes, Crosshair, FolderOpen, Info, PanelLeft, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
+import SettingsNavigation, { SettingsFooter } from '@/app/settings/SettingsNavigation'
 import { settingsSectionForPath } from '@/app/settings/panels'
 import CommandSearchInput from '@/components/CommandSearchInput'
 import InstanceMark, { AppMark } from '@/components/InstanceMark'
@@ -35,7 +38,7 @@ export function SearchCommands({ close }: { close: () => void }) {
   const navigate = useNavigate()
   const openSettings = useOpenSettings()
   const source = useMemo(() => createCommandSource([
-    ...[...links, { id: settingsPaths.appearance, label: 'settings.title' } as const].map(item => ({
+    ...[...links, { id: settingsPaths.general, label: 'settings.title' } as const].map(item => ({
       id: item.id, label: t(item.label), auxiliaryData: { group: t('sidebar.navigation'), keywords: [item.id] } })),
     ...manager.profiles.map(p => ({ id: '/instances/' + encodeURIComponent(p.id), label: p.name,
       auxiliaryData: { group: appLabels[p.app], keywords: [appLabels[p.app], p.note, p.id] } })),
@@ -45,7 +48,7 @@ export function SearchCommands({ close }: { close: () => void }) {
     emptySearchText={t('sidebar.noResults')} onOpenChange={open => { if (!open) close() }}
     onValueChange={id => {
       close()
-      if (id === settingsPaths.appearance) openSettings()
+      if (id === settingsPaths.general) openSettings()
       else void navigate(id)
     }} />
 }
@@ -119,6 +122,20 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
   const { pathname } = useLocation()
   const detail = useMatch('/instances/:id')
   const settings = useMatch('/settings/*')
+  const { isMobile } = useAppShellMobile()
+  const defaultWidth = settings ? 224 : 256
+  const previousWidth = useRef(defaultWidth)
+  const sidebar = useResizable({
+    defaultSize: defaultWidth, minSize: 220, maxSize: 420,
+    collapsible: true, isCollapsed: collapsed, onCollapseChange: setCollapsed,
+  })
+  useLayoutEffect(() => {
+    // Keep an explicitly resized sidebar shared across both views.
+    if (collapsed || defaultWidth === previousWidth.current) return
+    if (sidebar.size === previousWidth.current) sidebar.resize(defaultWidth)
+    previousWidth.current = defaultWidth
+  }, [collapsed, defaultWidth, sidebar])
+
   const openSettings = useOpenSettings()
   const leaveSettings = useLeaveSettings()
   const { shortcuts } = usePreferencesStore()
@@ -146,15 +163,19 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
       </>,
     }
   }
+  const back = <SideNavItem label={t('settings.back')} icon={<Icon icon={ArrowLeft} size="sm" />} onClick={() => {
+    closeDrawer()
+    leaveSettings()
+  }} />
+  const toggle = <IconButton label={t('workspace.toggleSidebar')} tooltip={t('workspace.toggleSidebarShortcut')}
+    variant="ghost" size="sm" icon={<Icon icon={PanelLeft} size="sm" />} onClick={() => setCollapsed(!collapsed)} />
   return <SideNav aria-label={t(settings ? 'settings.categories' : 'sidebar.workspaceNavigation')}
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
-    resizable={{ defaultWidth: 256, minWidth: 220, maxWidth: 420 }}
-    header={settings && <SideNavItem label={t('settings.back')} icon={<Icon icon={ArrowLeft} size="sm" />} onClick={() => {
-      closeDrawer()
-      leaveSettings()
-    }} />}
-    footer={!settings && <SideNavSection title={t('settings.title')} isHeaderHidden>
-      <SideNavItem {...shortcutProps('settings')} href={'#' + settingsPaths.appearance}
+    resizable={sidebar}
+    header={settings && (collapsed ? <VStack align="center" gap={1}>{toggle}{back}</VStack> :
+      <HStack align="center" gap={1}><StackItem size="fill">{back}</StackItem>{!isMobile && toggle}</HStack>)}
+    footer={settings ? <SettingsFooter section={settingsSectionForPath(pathname)} closeDrawer={closeDrawer} /> : <SideNavSection title={t('settings.title')} isHeaderHidden>
+      <SideNavItem {...shortcutProps('settings')} href={'#' + settingsPaths.general}
         icon={<Icon icon={Settings} size="sm" />} onClick={event => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
           event.preventDefault()
@@ -162,7 +183,7 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
           openSettings()
         }} />
     </SideNavSection>}>
-    {settings && <SettingsNavigation section={settingsSectionForPath(pathname)} collapsed={collapsed} closeDrawer={closeDrawer} />}
+    {settings && <SettingsNavigation key={pathname} section={settingsSectionForPath(pathname)} collapsed={collapsed} closeDrawer={closeDrawer} />}
     <Activity mode={settings ? 'hidden' : 'visible'}>
       <SideNavSection title={t('sidebar.navigation')} isHeaderHidden>
         <SideNavItem {...shortcutProps('create')} aria-haspopup="dialog" aria-expanded={createOpen}

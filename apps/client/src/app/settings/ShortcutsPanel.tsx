@@ -1,37 +1,94 @@
 import { useState, type KeyboardEvent } from 'react'
+import { ExclamationCircleIcon, PencilIcon } from '@heroicons/react/24/outline'
+import { AlertDialog } from '@astryxdesign/core/AlertDialog'
 import { Button } from '@astryxdesign/core/Button'
-import { TextInput } from '@astryxdesign/core/TextInput'
-import { useTranslate, type MessageKey } from '@/i18n'
-import { defaultNavigationShortcuts, isReservedShortcut, navigationActions, navigationLabels, shortcutFromEvent, shortcutLabel, type NavigationAction } from '@/lib/navigation-shortcuts'
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
+import { Icon } from '@astryxdesign/core/Icon'
+import { IconButton } from '@astryxdesign/core/IconButton'
+import { Kbd } from '@astryxdesign/core/Kbd'
+import { HStack, VStack } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
+import { Tooltip } from '@astryxdesign/core/Tooltip'
+import { SettingsGroup } from '@/components/SettingsRow'
+import { useTranslate } from '@/i18n'
+import {
+  defaultNavigationShortcuts, shortcutLabels, isReservedShortcut, navigationActions, shortcutFromEvent, shortcutLabel,
+  type NavigationAction,
+} from '@/lib/navigation-shortcuts'
 import { usePreferencesStore } from '@/stores/preferences'
+
+function ShortcutEditor({ action, close }: { action: NavigationAction; close: () => void }) {
+  const t = useTranslate()
+  const { shortcuts, setShortcuts } = usePreferencesStore()
+  const [draft, setDraft] = useState(shortcuts[action])
+  const conflict = isReservedShortcut(draft) || navigationActions.some(other => other !== action && shortcuts[other] === draft)
+  const error = !draft ? 'shortcuts.invalid' : conflict ? 'shortcuts.conflict' : undefined
+  const canSave = !error && draft !== shortcuts[action]
+  const reset = defaultNavigationShortcuts[action]
+  function save() {
+    if (!canSave) return
+    setShortcuts({ ...shortcuts, [action]: draft })
+    close()
+  }
+  function record(event: KeyboardEvent) {
+    if (event.key === 'Tab' || event.key === 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (!event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && ['Enter', ' '].includes(event.key)) {
+      if (event.target instanceof Element && event.target.closest('button')) return
+      event.preventDefault()
+      if (event.key === 'Enter' && !event.repeat) save()
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.repeat || ['Control', 'Alt', 'AltGraph', 'Meta', 'Shift'].includes(event.key)) return
+    setDraft(shortcutFromEvent(event.nativeEvent))
+  }
+  const onOpenChange = (open: boolean) => { if (!open) close() }
+  return <Dialog isOpen onOpenChange={onOpenChange} onKeyDownCapture={record}>
+    <DialogHeader title={t('shortcuts.edit', { command: t(shortcutLabels[action]) })} onOpenChange={onOpenChange} />
+    <VStack padding={4} gap={4}>
+      <VStack gap={3} align="center" paddingBlock={2} aria-live="polite">
+        {draft && <Kbd keys={shortcutLabel(draft)} />}
+        <HStack align="center" gap={1.5} role={error ? 'alert' : undefined}>
+          {error && <Icon icon={ExclamationCircleIcon} size="sm" color="error" />}
+          <Text type="supporting" color={error ? 'primary' : 'secondary'}>{t(error ?? 'shortcuts.record')}</Text>
+        </HStack>
+      </VStack>
+      <HStack justify="between" align="center" wrap="wrap" gap={2}>
+        <Button size="sm" variant="ghost" label={t('shortcuts.restoreOne')} isDisabled={draft === reset}
+          onClick={() => setDraft(reset)} />
+        <HStack gap={2}>
+          <Button size="sm" label={t('common.cancel')} onClick={close} />
+          <Button size="sm" variant="primary" label={t('shortcuts.save')} isDisabled={!canSave} onClick={save} />
+        </HStack>
+      </HStack>
+    </VStack>
+  </Dialog>
+}
 
 export default function ShortcutsPanel() {
   const t = useTranslate()
   const { shortcuts, setShortcuts } = usePreferencesStore()
-  const [error, setError] = useState<MessageKey>()
-
-  function record(action: NavigationAction, event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === 'Tab' || event.key === 'Escape') return
-    event.preventDefault()
-    event.stopPropagation()
-    if (event.repeat || event.nativeEvent.isComposing || ['Alt', 'Shift', 'Meta', 'Control'].includes(event.key)) return
-    const combo = shortcutFromEvent(event.nativeEvent)
-    if (!combo) return setError('shortcuts.invalid')
-    if (isReservedShortcut(combo) || navigationActions.some(id => id !== action && shortcuts[id] === combo)) {
-      return setError('shortcuts.conflict')
-    }
-    setShortcuts({ ...shortcuts, [action]: combo })
-    setError(undefined)
-  }
-
-  return <div className="grid gap-3">
-    {navigationActions.map(action => <TextInput key={action} label={t(navigationLabels[action])} size="sm"
-      isReadOnly value={shortcutLabel(shortcuts[action])} onFocus={() => setError(undefined)}
-      onKeyDown={event => record(action, event)} />)}
-    {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
-    <div><Button size="sm" label={t('shortcuts.reset')} onClick={() => {
-      setShortcuts(defaultNavigationShortcuts)
-      setError(undefined)
-    }} /></div>
-  </div>
+  const [editing, setEditing] = useState<NavigationAction>()
+  const [confirm, setConfirm] = useState(false)
+  const changed = navigationActions.some(action => shortcuts[action] !== defaultNavigationShortcuts[action])
+  return <>
+    <SettingsGroup title={t('shortcuts.title')} target="shortcuts" compact
+      action={<Button size="sm" variant="ghost" label={t('shortcuts.reset')} isDisabled={!changed} onClick={() => setConfirm(true)} />}>
+      {navigationActions.map(action => <HStack key={action} data-setting={'key-' + action} align="center" justify="between" gap={2} wrap="wrap">
+        <Text type="body">{t(shortcutLabels[action])}</Text>
+        <HStack gap={2} align="center" className="ms-auto">
+          <Kbd keys={shortcutLabel(shortcuts[action])} />
+          <Tooltip content={t('shortcuts.editLabel')} placement="start">
+            <IconButton label={t('shortcuts.edit', { command: t(shortcutLabels[action]) })}
+              icon={<Icon icon={PencilIcon} size="sm" />} size="sm" variant="ghost" onClick={() => setEditing(action)} />
+          </Tooltip>
+        </HStack>
+      </HStack>)}
+    </SettingsGroup>
+    {editing && <ShortcutEditor action={editing} close={() => setEditing(undefined)} />}
+    <AlertDialog isOpen={confirm} onOpenChange={setConfirm} title={t('shortcuts.resetConfirm')}
+      description={t('shortcuts.resetHelp')} actionLabel={t('settings.resetAction')} cancelLabel={t('common.cancel')}
+      actionVariant="primary" onAction={() => { setShortcuts(defaultNavigationShortcuts); setConfirm(false) }} />
+  </>
 }

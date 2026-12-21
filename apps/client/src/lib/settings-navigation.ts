@@ -2,11 +2,12 @@ import { useCallback } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 
 export const settingsPaths = {
-  appearance: '/settings',
-  general: '/settings/general',
-  shortcuts: '/settings/shortcuts',
+  general: '/settings',
+  instances: '/settings/instances',
+  environment: '/settings/environment',
   maintenance: '/settings/maintenance',
   agent: '/settings/assistant',
+  updates: '/settings/updates',
 } as const
 
 export type SettingsSection = keyof typeof settingsPaths
@@ -15,13 +16,12 @@ export function useOpenSettings() {
   const { pathname, search, state } = useLocation()
   const navigate = useNavigate()
   const inSettings = !!matchPath('/settings/*', pathname)
-  return useCallback((section: SettingsSection = 'appearance', focusProvider = false) => {
+  return useCallback((section: SettingsSection = 'general', focus?: string) => {
     const next = settingsPaths[section]
-    const query = section === 'agent' && focusProvider ? '?focus=provider' : ''
-    if (next === pathname && query === search) return
-    void navigate({ pathname: next, search: query }, {
+    if (next === pathname && !search && !focus) return
+    void navigate(next, {
       replace: inSettings,
-      state: inSettings ? state : { openedFromWorkspace: true },
+      state: { openedFromWorkspace: !inSettings || state?.openedFromWorkspace === true, settingsFocus: focus },
     })
   }, [inSettings, navigate, pathname, search, state])
 }

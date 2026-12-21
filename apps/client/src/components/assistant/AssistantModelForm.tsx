@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useId, type FormEvent, type Ref } from 'react'
+import { useEffect, useRef, useState, useId, type FormEvent } from 'react'
 import { supportsAssistantReasoning } from '@multi-awe/shared/assistant'
 import { Check, Plug } from 'lucide-react'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -11,6 +11,7 @@ import { useAssistantStore, type AssistantProfile } from '@/stores/assistant'
 import SettingsRow from '../SettingsRow'
 import { FieldHelp } from '../FormFields'
 import AssistantModelPicker, { providerPattern } from './AssistantModelPicker'
+import { useSettingsDraft } from '@/app/settings/SettingsDrafts'
 import { useTranslate } from '@/i18n'
 
 type Protocol = NonNullable<AssistantProfile['api']>
@@ -97,15 +98,16 @@ function toProfile(draft: Draft, savedProfile?: AssistantProfile): AssistantProf
   }
 }
 
-type Props = { providerInputRef?: Ref<HTMLInputElement> }
 type NumericName = 'maxOutputTokens' | typeof runtimeFields[number]['name']
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:@-]*(\/[a-zA-Z0-9][a-zA-Z0-9._:@-]*)*$/
 
-export default function AssistantModelForm({ providerInputRef }: Props) {
+export default function AssistantModelForm() {
   const t = useTranslate()
   const assistant = useAssistantStore()
   const id = useId()
   const [draft, setDraft] = useState(makeDraft)
+  const [baseline, setBaseline] = useState(makeDraft)
+  const [expanded, setExpanded] = useState(false)
   const [ready, setReady] = useState(false)
   const [operation, setOperation] = useState<'save' | 'test'>()
   const pending = useRef(false)
@@ -114,6 +116,12 @@ export default function AssistantModelForm({ providerInputRef }: Props) {
   const [submitted, setSubmitted] = useState(false)
   const loadId = useRef(0)
   const disabled = !!operation || !ready || assistant.profilesSaving || assistant.busy
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline)
+  useSettingsDraft(dirty, !!operation)
+  function accept(value: Draft) {
+    setDraft(value)
+    setBaseline(value)
+  }
   const endpoint = connection(draft)
   const defaultAddress = endpoint.provider === 'openai' ? 'https://api.openai.com/v1'
     : endpoint.provider === 'anthropic' ? 'https://api.anthropic.com/v1' : undefined
@@ -128,7 +136,8 @@ export default function AssistantModelForm({ providerInputRef }: Props) {
     setReady(false)
     await assistant.loadProfiles()
     if (loadId.current !== request) return
-    setDraft(makeDraft(assistant.savedProfile, assistant.initialModel))
+    setExpanded(!assistant.savedProfile)
+    accept(makeDraft(assistant.savedProfile, assistant.initialModel))
     setSubmitted(false)
     setReady(true)
   }
@@ -169,7 +178,7 @@ export default function AssistantModelForm({ providerInputRef }: Props) {
         setNotice(t('model.verified'))
       } else {
         const saved = await assistant.saveModelProfile(profile, key)
-        setDraft(makeDraft(saved))
+        accept(makeDraft(saved))
         setSubmitted(false)
         setNotice(t('model.saved'))
       }
@@ -193,59 +202,72 @@ export default function AssistantModelForm({ providerInputRef }: Props) {
       : <p role="status">{t('model.reading')}</p>}
   </SettingsRow>
 
-  return <form className="grid min-w-0 gap-4" onSubmit={submit}>
-    <SettingsRow title={t('settings.provider')}>
-      {assistant.busy && <p role="status" className="text-sm">{t('assistantSettings.finishChatFirst')}</p>}
-      <TextInput ref={disabled ? undefined : providerInputRef} width="100%" label={t('model.providerName')} value={draft.provider} placeholder={t('model.providerPlaceholder')} {...{ maxLength: 128 }}
-        isDisabled={disabled} onChange={changeProvider}
-        status={submitted && providerError ? { type: 'error', message: providerError } : undefined} />
-      <TextInput width="100%" label={t('model.apiEndpoint')} type="url" value={draft.baseUrl} {...{ maxLength: 2048 }}
-        placeholder={defaultAddress ?? 'https://api.example.com/v1'} labelTooltip={defaultAddress ? t('model.endpointHelp') : undefined}
-        isDisabled={disabled} onChange={value => update('baseUrl', value)} />
-      <RadioList label={t('model.protocol')} value={draft.api} orientation="horizontal" controlClassName="flex-wrap" size="sm"
-        isDisabled={disabled} onChange={value => {
-          const protocol = protocols.find(option => option.value === value)
-          if (protocol) update('api', protocol.value)
-        }}>
-        {protocols.map(option => <RadioListItem key={option.value} {...option} />)}
-      </RadioList>
-      <TextInput width="100%" label={t('model.apiKey')} type="password" autoComplete="new-password" value={draft.apiKey} {...{ maxLength: 8192 }}
-        placeholder={previousConnection ? t('model.keepKey') : t('model.enterKey')}
-        labelTooltip={previousConnection ? undefined : t('model.apiKeyHelp')}
-        isDisabled={disabled} onChange={value => update('apiKey', value)} />
-    </SettingsRow>
-    <SettingsRow title={t('settings.model')}>
-      <div className="grid gap-4 @min-[35rem]/settings:grid-cols-[minmax(0,1fr)_9rem]">
-        <AssistantModelPicker {...endpoint} apiKey={draft.apiKey.trim()} defaultAddress={defaultAddress}
-          modelId={draft.modelId} disabled={disabled} error={submitted ? modelError : undefined} onChange={value => update('modelId', value)} />
-        {numeric('maxOutputTokens', t('model.maxOutputTokens'), t('model.modelDefault'), 1, 200000, 1)}
-      </div>
-      {supportsAssistantReasoning(endpoint) && <Field label={t('assistant.reasoningEffort')} inputID={id + 'effort'} isGroupLabel statusVariant="detached">
-        <SegmentedControl label={t('assistant.reasoningEffort')} id={id + 'effort'} aria-describedby={id + 'effort-help'} value={draft.reasoningEffort ?? 'default'} isDisabled={disabled}
-          onChange={value => { if (value === 'default' || value === 'low' || value === 'medium' || value === 'high') update('reasoningEffort', value === 'default' ? undefined : value) }}>
-          {reasoningOptions.map(({ value, label }) => <SegmentedControlItem key={value} value={value} label={t(label)} />)}
-        </SegmentedControl>
-        <FieldHelp id={id + 'effort-help'}>{t('model.reasoningHelp')}</FieldHelp>
-      </Field>}
-      <div className="grid gap-4 @min-[32rem]/settings:grid-cols-3">
-        {runtimeFields.map(({ name, label, placeholder, min, max, step }) => numeric(name, t(label), t(placeholder), min, max, step))}
-      </div>
-      {!!legacySettings.length && <Banner collapsible={false} status="info" title={t('model.compatibility')} description={t('model.compatibilityHelp')}>
-        <dl className="flex flex-wrap gap-x-4 gap-y-1">
-          {legacySettings.map(({ name, label }) => <div key={name} className="flex gap-1">
-            <dt>{t(label)}</dt><dd className="break-all font-mono">{Array.isArray(draft[name]) ? JSON.stringify(draft[name]) : String(draft[name])}</dd>
-          </div>)}
-        </dl>
-        <Button size="sm" label={t('model.clearCompatibility')} isDisabled={disabled} onClick={clearLegacy} />
-      </Banner>}
-      {failure && <Banner collapsible={false} status="error" title={t('common.operationFailed')} description={failure} />}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {notice && <p className="mr-auto flex items-center gap-1 text-sm text-success" role="status"><Check size={14} />{notice}</p>}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button type="submit" size="sm" variant="primary" className="order-last" label={operation === 'save' ? t('model.saving') : t('model.save')} isDisabled={disabled} />
-          <Button type="submit" size="sm" value="test" label={operation === 'test' ? t('model.testing') : t('model.test')} icon={<Plug size={14} />} isDisabled={disabled} />
+  return <details className="rounded-lg border p-4" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary className="cursor-pointer text-sm font-semibold">
+      {t('settings.providers')}
+      <span className="ms-3 break-all font-normal text-muted-foreground">{assistant.savedProfile?.name}</span>
+      {dirty && <span className="ms-2 text-xs">{t('settings.unsaved')}</span>}
+    </summary>
+    <form className="mt-4 grid min-w-0 gap-4" onSubmit={submit}>
+      <SettingsRow target="provider" title={t('settings.provider')}>
+        {assistant.busy && <p role="status" className="text-sm">{t('assistantSettings.finishChatFirst')}</p>}
+        <TextInput width="100%" label={t('model.providerName')} value={draft.provider} placeholder={t('model.providerPlaceholder')} {...{ maxLength: 128 }}
+          isDisabled={disabled} onChange={changeProvider}
+          status={submitted && providerError ? { type: 'error', message: providerError } : undefined} />
+        <TextInput width="100%" label={t('model.apiEndpoint')} type="url" value={draft.baseUrl} {...{ maxLength: 2048 }}
+          placeholder={defaultAddress ?? 'https://api.example.com/v1'} labelTooltip={defaultAddress ? t('model.endpointHelp') : undefined}
+          isDisabled={disabled} onChange={value => update('baseUrl', value)} />
+        <RadioList label={t('model.protocol')} value={draft.api} orientation="horizontal" controlClassName="flex-wrap" size="sm"
+          isDisabled={disabled} onChange={value => {
+            const protocol = protocols.find(option => option.value === value)
+            if (protocol) update('api', protocol.value)
+          }}>
+          {protocols.map(option => <RadioListItem key={option.value} {...option} />)}
+        </RadioList>
+        <TextInput width="100%" label={t('model.apiKey')} type="password" autoComplete="new-password" value={draft.apiKey} {...{ maxLength: 8192 }}
+          placeholder={previousConnection ? t('model.keepKey') : t('model.enterKey')}
+          labelTooltip={previousConnection ? undefined : t('model.apiKeyHelp')}
+          isDisabled={disabled} onChange={value => update('apiKey', value)} />
+      </SettingsRow>
+      <SettingsRow target="model" title={t('settings.model')}>
+        <div className="grid gap-4 @min-[35rem]/settings:grid-cols-[minmax(0,1fr)_9rem]">
+          <AssistantModelPicker {...endpoint} apiKey={draft.apiKey.trim()} defaultAddress={defaultAddress}
+            modelId={draft.modelId} disabled={disabled} error={submitted ? modelError : undefined} onChange={value => update('modelId', value)} />
+          {numeric('maxOutputTokens', t('model.maxOutputTokens'), t('model.modelDefault'), 1, 200000, 1)}
         </div>
-      </div>
-    </SettingsRow>
-  </form>
+        {supportsAssistantReasoning(endpoint) && <Field label={t('assistant.reasoningEffort')} inputID={id + 'effort'} isGroupLabel statusVariant="detached">
+          <SegmentedControl label={t('assistant.reasoningEffort')} id={id + 'effort'} aria-describedby={id + 'effort-help'} value={draft.reasoningEffort ?? 'default'} isDisabled={disabled}
+            onChange={value => { if (value === 'default' || value === 'low' || value === 'medium' || value === 'high') update('reasoningEffort', value === 'default' ? undefined : value) }}>
+            {reasoningOptions.map(({ value, label }) => <SegmentedControlItem key={value} value={value} label={t(label)} />)}
+          </SegmentedControl>
+          <FieldHelp id={id + 'effort-help'}>{t('model.reasoningHelp')}</FieldHelp>
+        </Field>}
+        <div className="grid gap-4 @min-[32rem]/settings:grid-cols-3">
+          {runtimeFields.map(({ name, label, placeholder, min, max, step }) => numeric(name, t(label), t(placeholder), min, max, step))}
+        </div>
+        {!!legacySettings.length && <Banner collapsible={false} status="info" title={t('model.compatibility')} description={t('model.compatibilityHelp')}>
+          <dl className="flex flex-wrap gap-x-4 gap-y-1">
+            {legacySettings.map(({ name, label }) => <div key={name} className="flex gap-1">
+              <dt>{t(label)}</dt><dd className="break-all font-mono">{Array.isArray(draft[name]) ? JSON.stringify(draft[name]) : String(draft[name])}</dd>
+            </div>)}
+          </dl>
+          <Button size="sm" label={t('model.clearCompatibility')} isDisabled={disabled} onClick={clearLegacy} />
+        </Banner>}
+        {failure && <Banner collapsible={false} status="error" title={t('common.operationFailed')} description={failure} />}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {notice && <p className="mr-auto flex items-center gap-1 text-sm text-success" role="status"><Check size={14} />{notice}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            {dirty && <Button size="sm" label={t('settings.undo')} isDisabled={disabled} onClick={() => {
+              setDraft(baseline)
+              setSubmitted(false)
+              setFailure('')
+              setNotice('')
+            }} />}
+            <Button type="submit" size="sm" variant="primary" className="order-last" label={operation === 'save' ? t('model.saving') : t('model.save')} isDisabled={disabled} />
+            <Button type="submit" size="sm" value="test" label={operation === 'test' ? t('model.testing') : t('model.test')} icon={<Plug size={14} />} isDisabled={disabled} />
+          </div>
+        </div>
+      </SettingsRow>
+    </form>
+  </details>
 }

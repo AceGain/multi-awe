@@ -46,7 +46,7 @@ test('unavailable app disables launch and allows validated folder repair through
   const card = page.locator('[data-profile-id]')
   await card.getByText('未检测到应用').waitFor()
   assert.ok(await button(card, '启动').isDisabled())
-  await page.goto(new URL('/#/settings/general', page.url()).href)
+  await page.goto(new URL('/#/settings/environment', page.url()).href)
   await button(page, '定位安装目录').click()
   const dialog = page.getByRole('alertdialog')
   await dialog.getByText(/C:\/fixture\/chosen/).waitFor()

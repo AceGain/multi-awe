@@ -5,6 +5,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { chooseDirectory } from '@/services/native'
 import { PathField } from '../FormFields'
 import SettingsRow from '../SettingsRow'
+import { useSettingsDraft } from '@/app/settings/SettingsDrafts'
 import { useTranslate } from '@/i18n'
 
 type WorkspaceSettings = { directory: string | null; defaultDirectory: string }
@@ -22,6 +23,7 @@ export default function AssistantWorkspaceSettings() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const busy = loading || browsing || saving
+  useSettingsDraft(!!config && directory !== (config.directory ?? config.defaultDirectory), busy)
   const activeLoad = useRef(0)
   function accept(value: WorkspaceSettings) {
     setConfig(value)
@@ -66,7 +68,7 @@ export default function AssistantWorkspaceSettings() {
     finally { setSaving(false) }
   }
 
-  return <SettingsRow title={t('settings.data')}>
+  return <SettingsRow target="workspace" title={t('settings.data')}>
     {config ? <form className="grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); void save(directory.trim() || null) }}>
       <PathField id="assistant-workspace-directory" label={t('settings.workspace')} value={directory} placeholder={config.defaultDirectory}
         description={t('assistantSettings.workspaceHelp')}

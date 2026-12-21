@@ -95,11 +95,11 @@ function ConversationStatus({ canRecover }: { canRecover: boolean }) {
   if (assistant.providerRestoreError || (assistant.connectionError && !assistant.pending))
     return <ErrorBanner title={assistant.providerRestoreError ? t('assistantSettings.restoreProviderFailed') : t('assistantSettings.connectionFailed')} message={assistant.providerRestoreError || assistant.connectionError}>
       <Button size="sm" onClick={() => assistant.connect(true)} type="button" variant="outline">{assistant.providerRestoreError ? t('settings.reload') : t('assistantSettings.reconnect')}</Button>
-      {assistant.providerRestoreError && <Button size="sm" onClick={() => openSettings('agent', true)} type="button" variant="outline">{t('assistant.editProvider')}</Button>}
+      {assistant.providerRestoreError && <Button size="sm" onClick={() => openSettings('agent', 'provider')} type="button" variant="outline">{t('assistant.editProvider')}</Button>}
     </ErrorBanner>
   if (!assistant.connecting && !assistant.savedProfile && assistant.model?.configured === false)
     return <EmptyState icon={<Settings2 />} title={t('assistant.noProvider')} description={t('assistant.startHelp')}
-      actions={<Button size="sm" onClick={() => openSettings('agent', true)} type="button">{t('assistant.configureProvider')}</Button>} />
+      actions={<Button size="sm" onClick={() => openSettings('agent', 'provider')} type="button">{t('assistant.configureProvider')}</Button>} />
   if (assistant.sessionReady && !assistant.messages.length && !assistant.localIds.length && !canRecover)
     return <EmptyState icon={<Sparkles />} title={t('assistant.emptyTitle')} description={t('assistant.emptyHelp')} />
   return null
@@ -190,7 +190,7 @@ export default function AssistantView() {
   return <section aria-label={t('assistant.conversation')} className="assistant-theme flex min-h-0 min-w-0 flex-1 flex-col">
     {toolbar && createPortal(<>
       <Button aria-label={t('settings.providers')} size="sm" variant="ghost"
-        className="assistant-theme workspace-action" onClick={() => openSettings('agent', true)} type="button"
+        className="assistant-theme workspace-action" onClick={() => openSettings('agent', 'provider')} type="button"
         title={t('settings.providers')}><Settings2 size={16} /><span className="action-label">{t('settings.providers')}</span></Button>
       <Button aria-label={t('assistant.newChat')} size="sm" variant="ghost" className="assistant-theme workspace-action"
         onClick={() => setNewChatOpen(true)} type="button" title={t('assistant.newChat')}

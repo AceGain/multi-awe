@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@astryxdesign/core/Button'
+import { HStack, VStack } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
 import { Field } from '@astryxdesign/core/Field'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
@@ -8,11 +10,12 @@ import { native, nativeMessage, type NativeMessage } from '@/services/native'
 import type { fieldError } from '@/lib/field-error'
 import { useTranslate } from '@/i18n'
 
-export default function ProxyFields({ value, onChange, status, id = 'proxy', label: labelProp, disabled = false, app, sourceInstance }: {
+export default function ProxyFields({ value, onChange, status, id = 'proxy', label: labelProp, description, disabled = false, app, sourceInstance }: {
   app?: ProfileInput['app']
   sourceInstance?: boolean
   id?: string
   label?: string
+  description?: string
   disabled?: boolean
   value: ProxyConfig
   onChange: (value: ProxyConfig) => void
@@ -37,24 +40,39 @@ export default function ProxyFields({ value, onChange, status, id = 'proxy', lab
       setChecking(false)
     }
   }
-  return (
-    <Field label={label} inputID={id} isGroupLabel
-      labelTooltip={t(sourceInstance ? 'proxy.sourceStartupHelp' : 'proxy.startupHelp')}>
-      <div className="flex flex-col items-start gap-2">
-        <SegmentedControl id={id} isDisabled={disabled} label={label} value={value.mode}
-          onChange={mode => update({ ...value, mode: mode as ProxyConfig['mode'] })}>
-          <SegmentedControlItem value="system" label={t('proxy.system')} />
-          <SegmentedControlItem value="manual" label={t('proxy.manual')} />
-          <SegmentedControlItem value="direct" label={t('proxy.direct')} />
-        </SegmentedControl>
-        {value.mode === 'manual' && (
-          <TextInput id={id + '-url'} isDisabled={disabled} label={t('proxy.address')} isLabelHidden width="100%"
-            placeholder="http://127.0.0.1:7890" value={value.url} status={status}
-            onChange={url => update({ ...value, url })} />
-        )}
-        <Button size="sm" label={checking ? t('proxy.checking') : t('proxy.check')} isDisabled={disabled || checking} onClick={checkProxy} />
-        {result && <p role="status">{result}</p>}
-      </div>
-    </Field>
-  )
+  const modes = <SegmentedControl id={id} isDisabled={disabled} label={label} value={value.mode}
+    onChange={mode => update({ ...value, mode: mode as ProxyConfig['mode'] })}>
+    <SegmentedControlItem value="system" label={t('proxy.system')} />
+    <SegmentedControlItem value="manual" label={t('proxy.manual')} />
+    <SegmentedControlItem value="direct" label={t('proxy.direct')} />
+  </SegmentedControl>
+  const address = value.mode === 'manual' && <TextInput id={id + '-url'} isDisabled={disabled} label={t('proxy.address')}
+    isLabelHidden width="100%" placeholder="http://127.0.0.1:7890" value={value.url} status={status}
+    onChange={url => update({ ...value, url })} />
+  const check = <Button size="sm" label={checking ? t('proxy.checking') : t('proxy.check')}
+    isDisabled={disabled || checking} onClick={checkProxy} />
+  const feedback = result && <Text role="status" className="break-all">{result}</Text>
+  if (description) return <VStack gap={3}>
+    <HStack align="center" justify="between" wrap="wrap" gap={3}>
+      <VStack className="grow basis-60" gap={1}>
+        <Text weight="semibold">{label}</Text>
+        <Text type="supporting" color="secondary">{description}</Text>
+      </VStack>
+      <VStack className="max-w-full" isScrollable>{modes}</VStack>
+    </HStack>
+    <HStack align="start" wrap="wrap" gap={2}>
+      {address && <VStack className="min-w-0 grow basis-60">{address}</VStack>}
+      {check}
+    </HStack>
+    {feedback}
+  </VStack>
+  return <Field label={label} inputID={id} isGroupLabel
+    labelTooltip={t(sourceInstance ? 'proxy.sourceStartupHelp' : 'proxy.startupHelp')}>
+    <VStack align="start" gap={2}>
+      {modes}
+      {address}
+      {check}
+      {feedback}
+    </VStack>
+  </Field>
 }

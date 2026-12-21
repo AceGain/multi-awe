@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { HashRouter } from 'react-router'
+import { createHashRouter, RouterProvider } from 'react-router'
 import { InternationalizationProvider } from '@astryxdesign/core/i18n'
 import zhCN from '@astryxdesign/core/locales/zh-CN.generated.js'
 import zhTW from '@astryxdesign/core/locales/zh-TW.generated.js'
@@ -11,11 +11,13 @@ import { usePreferencesStore } from './stores/preferences'
 import App from './App'
 
 const messages = { 'zh-CN': zhCN, 'zh-TW': zhTW }
+const router = createHashRouter([{ path: '*', element: <App /> }])
+
 function Workspace() {
   const { theme, locale } = usePreferencesStore()
   return <InternationalizationProvider locale={locale} messages={messages}>
     <Theme theme={themes[defaultThemeSlug]} mode={theme === 'auto' ? 'system' : theme}>
-      <LayerProvider toast={{ position: 'bottomEnd' }}><HashRouter><App /></HashRouter></LayerProvider>
+      <LayerProvider toast={{ position: 'bottomEnd' }}><RouterProvider router={router} /></LayerProvider>
     </Theme>
   </InternationalizationProvider>
 }

@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useMatch, useNavigate } from 'react-router'
 import { AppShell, useAppShellMobile } from '@astryxdesign/core/AppShell'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { Button } from '@astryxdesign/core/Button'
+import { VStack } from '@astryxdesign/core/Stack'
 import { invoke } from '@tauri-apps/api/core'
 import { PanelLeft } from 'lucide-react'
 import { useManagerStore } from '@/stores/manager'
@@ -31,7 +32,7 @@ function WorkspaceContent({ collapsed, setCollapsed, version, assistant, setting
   const manager = useManagerStore()
   const match = useMatch('/instances/:id')
   const profile = match && manager.profiles.find(p => p.id === match.params.id)
-  const title = assistant ? t('assistant.title') : settings ? t('settings.title')
+  const title = assistant ? t('assistant.title')
     : match ? profile?.name ?? t('instances.detail') : t('instances.title')
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const { isMobile, toggleMobileNav } = useAppShellMobile()
@@ -50,12 +51,23 @@ function WorkspaceContent({ collapsed, setCollapsed, version, assistant, setting
     return () => window.removeEventListener('keydown', shortcut)
   }, [toggle])
 
+  const toggleButton = <IconButton label={t('workspace.toggleSidebar')} tooltip={t('workspace.toggleSidebarShortcut')}
+    size="sm" icon={<PanelLeft size={16} />} onClick={toggle} />
+  if (settings) return <VStack className="workspace-content settings-content" gap={0}>
+    <h1 className="sr-only">{t('settings.title')}</h1>
+    <VStack id="main-content" isScrollable className="min-h-0 flex-1 overscroll-contain">
+      <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+        <SettingsPage mobileToggle={isMobile && toggleButton} />
+      </Suspense>
+    </VStack>
+  </VStack>
+
   const showInstances = !desktop || !!manager.config
   const loading = <p className="py-20 text-center text-muted-foreground" role="status">{t('workspace.readingConfig')}</p>
   const unavailable = manager.loading ? loading : <Button label={t('workspace.reloadConfig')} onClick={() => void manager.load()} />
   return <div className="@container/workspace workspace-content flex min-h-0 min-w-0 flex-col overflow-hidden">
     <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2">
-      <IconButton label={t('workspace.toggleSidebar')} tooltip={t('workspace.toggleSidebarShortcut')} size="sm" icon={<PanelLeft size={16} />} onClick={toggle} />
+      {toggleButton}
       <span aria-hidden="true" className="h-4 border-l" />
       <h1 className="max-w-48 truncate text-sm font-medium" title={title}>{title}</h1>
       {profile && <InstanceStatusBadge {...instanceStatus(manager, profile.id, t)} />}
@@ -67,7 +79,6 @@ function WorkspaceContent({ collapsed, setCollapsed, version, assistant, setting
           <Route path="/instances" element={showInstances ? <InstancesView /> : unavailable} />
           <Route path="/instances/:id" element={showInstances ? <InstanceDetailView /> : unavailable} />
           <Route path="/assistant" element={<AssistantView />} />
-          <Route path="/settings/*" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/instances" replace />} />
         </Routes></Suspense>}
       </div>
@@ -133,7 +144,8 @@ export default function App() {
     if (desktop && trayProfiles) void invoke('set_tray_profiles').catch(manager.report)
   }, [manager, trayProfiles])
   return <>
-    <AppShell height="fill" className={desktop ? 'desktop-shell' : undefined} banner={desktop && <WindowTitleBar />} onClick={event => {
+    <AppShell height="fill" className={['workspace-shell', desktop && 'desktop-shell', settings && 'settings-shell'].filter(Boolean).join(' ')}
+      banner={desktop && <WindowTitleBar />} onClick={event => {
       // AppShell focuses main itself. A fragment navigation would replace the desktop route.
       if (event.target instanceof Element && event.target.closest('a[href="#astryx-app-shell-main"]')) event.preventDefault()
     }} mobileNav={{ isOpen: drawer, onOpenChange: setDrawer, hasToggle: false, breakpoint: 'md' }}

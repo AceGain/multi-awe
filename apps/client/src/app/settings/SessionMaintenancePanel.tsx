@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@astryxdesign/core/Button'
-import { Card } from '@astryxdesign/core/Card'
+import { VStack } from '@astryxdesign/core/Stack'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
 import { CalendarClock, ChevronDown, CircleAlert, CircleCheck, CircleX, Info, LoaderCircle, Play, type LucideIcon } from 'lucide-react'
 import { appLabels, type Locale, type MaintenanceStatus, type Request, type SessionMaintenance, type SessionMaintenanceProfile } from '@multi-awe/shared'
@@ -8,6 +8,7 @@ import { AppMark } from '@/components/InstanceMark'
 import { desktop, native } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
+import { useSettingsDraft } from './SettingsDrafts'
 import { useTranslate, type MessageKey } from '@/i18n'
 
 const info = { icon: Info, color: 'text-(--color-text-info)' }
@@ -127,6 +128,7 @@ export default function SessionMaintenancePanel() {
         setIntervalDraft(undefined)
         setEnabledDraft({})
       }
+      return true
     } catch (reason) {
       if (version === generation.current) setActionError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -137,14 +139,20 @@ export default function SessionMaintenancePanel() {
     }
   }
 
-  if (!desktop) return <p>{t('maintenance.desktopRequired')}</p>
-  if (!snapshot) return readError ? <p role="alert">{readError}</p> : <p role="status">{t('maintenance.loading')}</p>
-  const intervalValue = intervalDraft ?? String(snapshot.intervalDays)
+  const intervalValue = intervalDraft ?? String(snapshot?.intervalDays ?? '')
   const days = Number(intervalValue)
   const valid = Number.isInteger(days) && days >= 1 && days <= 30
-  const isEnabled = (id: string) => enabledDraft[id] ?? snapshot.enabledIds.includes(id)
-  const changed = days !== snapshot.intervalDays || snapshot.profiles.some(({ id }) => isEnabled(id) !== snapshot.enabledIds.includes(id))
-
+  const isEnabled = (id: string) => enabledDraft[id] ?? !!snapshot?.enabledIds.includes(id)
+  const changed = !!snapshot && (days !== snapshot.intervalDays || snapshot.profiles.some(({ id }) => isEnabled(id) !== snapshot.enabledIds.includes(id)))
+  async function save() {
+    if (!snapshot || !valid || pending) return false
+    return !!await change({
+      action: 'setSessionMaintenance', intervalDays: days, enabledIds: snapshot.profiles.map(p => p.id).filter(isEnabled),
+    })
+  }
+  useSettingsDraft(changed, !!pending || !valid, save)
+  if (!desktop) return <p>{t('maintenance.desktopRequired')}</p>
+  if (!snapshot) return readError ? <p role="alert">{readError}</p> : <p role="status">{t('maintenance.loading')}</p>
   const profiles = new Map(manager.profiles.map(profile => [profile.id, profile]))
   const entries = snapshot.profiles.flatMap(item => {
     const profile = profiles.get(item.id)
@@ -152,7 +160,7 @@ export default function SessionMaintenancePanel() {
   })
 
   return <div className="grid min-w-0 gap-6">
-    <Card variant="muted" width="100%" padding={4}>
+    <VStack padding={4} data-setting="maintenance" className="rounded-lg border">
       <div className="grid gap-1.5 text-sm">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <h3 className="flex items-center gap-2 font-semibold">
@@ -166,11 +174,14 @@ export default function SessionMaintenancePanel() {
               disabled={!!pending} value={intervalValue} onChange={event => setIntervalDraft(event.currentTarget.value)} />
             {t('maintenance.days', { days })}
           </label>
-          <div className="ms-auto">
+          <div className="ms-auto flex gap-2">
+            {changed && <Button size="sm" isDisabled={!!pending} label={t('settings.undo')} onClick={() => {
+              setIntervalDraft(undefined)
+              setEnabledDraft({})
+              setActionError('')
+            }} />}
             <Button size="sm" variant="primary" label={pending === 'save' ? t('common.saving') : t('maintenance.saveSchedule')}
-              isDisabled={!valid || !changed || !!pending} onClick={() => void change({
-                action: 'setSessionMaintenance', intervalDays: days, enabledIds: snapshot.profiles.map(p => p.id).filter(isEnabled),
-              })} />
+              isDisabled={!valid || !changed || !!pending} onClick={() => void save()} />
           </div>
         </div>
         {!valid && <div id="maintenance-interval-error" role="alert" className="text-destructive">{t('maintenance.invalidInterval')}</div>}
@@ -179,7 +190,7 @@ export default function SessionMaintenancePanel() {
           {t('maintenance.scheduleHelp')}
         </details>
       </div>
-    </Card>
+    </VStack>
     {(actionError || readError) && <div role="alert" className="text-sm text-destructive">{actionError || readError}</div>}
     {providers.map(({ app, help }) => {
       const group = entries.filter(({ profile }) => profile.app === app)
@@ -191,7 +202,7 @@ export default function SessionMaintenancePanel() {
           </h3>
           <span className="text-xs text-muted-foreground">{t(help)}</span>
         </div>
-        <div className="divide-y divide-border @sm/settings:ms-8">
+        <div className="divide-y divide-border rounded-lg border px-4">
           {group.map(({ item, profile }) => {
             const running = pending === item.id || item.status === 'running'
             return <section key={item.id} aria-label={profile.name}

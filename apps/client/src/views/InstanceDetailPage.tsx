@@ -148,7 +148,7 @@ export default function InstanceDetailPage(props: DetailProps) {
         <div className="flex flex-col gap-3 p-3">
           {props.missing && <div className="flex items-center gap-2 text-sm" role="status">
             {t('sources.unavailable')}
-            <Button size="sm" label={t('instances.openSettings')} href="#/settings/general" />
+            <Button size="sm" label={t('instances.openSettings')} href="#/settings/environment" />
           </div>}
           <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-2 [&>dt]:text-(--color-text-secondary)">
             <dt>{t('instances.appType')}</dt><dd>{appLabels[profile.app]}</dd>

@@ -132,6 +132,12 @@ function installDesktop(options) {
           config.settings = request.settings
           config.revision++
           return structuredClone(config)
+        case 'resetSettings':
+          config.settings = {
+            defaultRoot: 'C:/fixture', defaultProxy: proxy, closeBehavior: 'tray', theme: 'auto', locale: 'zh-CN',
+          }
+          config.revision++
+          return structuredClone(config)
         case 'saveProfile': {
           if (options.holdSave) await new Promise(resolve => { window.releaseProfileSave = resolve })
           if (options.saveErrorOnce) {

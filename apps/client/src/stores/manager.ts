@@ -13,6 +13,7 @@ import {
 } from '@multi-awe/shared'
 import { desktop, native, NativeError, nativeMessage, type NativeMessage } from '@/services/native'
 import { getPreferencesStore } from '@/stores/preferences'
+import { defaultNavigationShortcuts } from '@/lib/navigation-shortcuts'
 import { proxy } from 'valtio/vanilla'
 import { bindStore } from './store'
 import { translate as t } from '@/i18n'
@@ -21,6 +22,7 @@ import { translate as t } from '@/i18n'
 function createManagerStore() {
   const state = proxy({
     config: null as Config | null,
+    settingsResetCount: 0,
     installations: { chatgpt: null, antigravity: null, claude: null } as Record<ProfileInput['app'], Installation | null>,
     sources: [] as Bootstrap['sources'],
     candidates: [] as Bootstrap['candidates'],
@@ -187,6 +189,16 @@ function createManagerStore() {
       return true
     }, errorTarget)
   }
+  async function resetSettings() {
+    return execute('settings', async () => {
+      state.config = parseConfig(await native<Config>({ action: 'resetSettings' }))
+      applyPreferences(state.config.settings)
+      getPreferencesStore().setShortcuts(defaultNavigationShortcuts)
+      state.settingsResetCount++
+      state.notice = t('settings.restored')
+      return true
+    })
+  }
   async function action(
     id: string,
     kind: 'start' | 'focus' | 'stop' | 'forceStop' | 'restart' | 'applyAppearance',
@@ -216,7 +228,7 @@ function createManagerStore() {
   }
   return Object.assign(state, {
     report, clearError, acceptSnapshot, refresh, load, execute, refreshLogs, saveProfile,
-    changeSource, reorderProfiles, saveSettings, action, canFocus, remove, openFolder, runtime, metrics,
+    changeSource, reorderProfiles, saveSettings, resetSettings, action, canFocus, remove, openFolder, runtime, metrics,
   })
 }
 

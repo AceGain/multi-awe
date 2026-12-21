@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { useSettingsDraft } from '@/app/settings/SettingsDrafts'
 import { Button } from '@astryxdesign/core/Button'
 import { FormTextField } from '../FormFields'
 import { desktop } from '@/services/native'
 import { useAssistantStore } from '@/stores/assistant'
-import SettingsRow from '../SettingsRow'
 import AssistantModelForm from './AssistantModelForm'
 import AssistantWorkspaceSettings from './AssistantWorkspaceSettings'
 import { useTranslate } from '@/i18n'
@@ -16,6 +15,7 @@ function WebSearchSettings() {
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
 
+  useSettingsDraft(!!key, saving)
   useEffect(() => {
     void assistant.loadTavilySettings().finally(() => setLoading(false))
   }, [assistant])
@@ -29,11 +29,16 @@ function WebSearchSettings() {
     } finally { setSaving(false) }
   }
 
-  return <SettingsRow title={t('settings.webSearch')}>
-    <form className="grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); if (key.trim()) void save(key.trim()) }}>
+  return <details className="rounded-lg border p-4">
+    <summary className="cursor-pointer text-sm font-semibold">
+      {t('settings.webSearch')}
+      <span className="ms-3 font-normal text-muted-foreground">
+        {key ? t('settings.unsaved') : loading ? t('model.reading') : assistant.tavilyConfigured ? t('assistantSettings.tavilyConfigured') : t('assistantSettings.tavilyMissing')}
+      </span>
+    </summary>
+    <form data-setting="web" className="mt-4 grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); if (key.trim()) void save(key.trim()) }}>
       <FormTextField id="tavily-search-key" label={t('settings.searchWeb')} type="password" autoComplete="off" {...{ maxLength: 2048 }}
         value={key} onChange={setKey} isDisabled={loading || saving}
-        description={loading ? t('model.reading') : assistant.tavilyConfigured ? t('assistantSettings.tavilyConfigured') : t('assistantSettings.tavilyMissing')}
         placeholder={assistant.tavilyConfigured ? t('assistantSettings.replaceKey') : t('assistantSettings.enterTavilyKey')}
         status={assistant.tavilyError ? { type: 'error', message: assistant.tavilyError } : undefined} />
       <div className="flex flex-wrap justify-end gap-2">
@@ -41,31 +46,17 @@ function WebSearchSettings() {
         <Button type="submit" size="sm" variant="primary" label={t('assistantSettings.saveKey')} isDisabled={loading || saving || !key.trim()} />
       </div>
     </form>
-  </SettingsRow>
+  </details>
 }
 
 export default function AssistantSettings() {
   const t = useTranslate()
-  const location = useLocation()
-  const navigate = useNavigate()
-  const [providerInput, setProviderInput] = useState<HTMLInputElement | null>(null)
-  const focusProvider = new URLSearchParams(location.search).get('focus') === 'provider'
-
-  useEffect(() => {
-    if (!focusProvider || (desktop && !providerInput)) return
-    providerInput?.focus()
-    const { pathname, search, hash, state } = location
-    const query = new URLSearchParams(search)
-    query.delete('focus')
-    void navigate({ pathname, search: query.toString(), hash }, { replace: true, state })
-  }, [focusProvider, location, navigate, providerInput])
-
   if (!desktop) return <p>{t('assistantSettings.desktopRequired')}</p>
   return (
     <div className="grid min-w-0 gap-4">
-      <AssistantWorkspaceSettings />
-      <AssistantModelForm providerInputRef={focusProvider ? setProviderInput : undefined} />
+      <AssistantModelForm />
       <WebSearchSettings />
+      <AssistantWorkspaceSettings />
     </div>
   )
 }

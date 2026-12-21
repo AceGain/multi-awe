@@ -48,7 +48,7 @@ export default function AppNotifications({ inlineRecovery }: { inlineRecovery: b
     notify.info(t('updates.phase.available', { version: update.version }), {
       id: 'desktop-update',
       duration: 10000,
-      action: { label: t('updates.title'), onClick: () => latestOpenSettings.current('general') },
+      action: { label: t('updates.title'), onClick: () => latestOpenSettings.current('updates') },
     })
   }, [t, update])
 

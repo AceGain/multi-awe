@@ -53,6 +53,7 @@ pub fn run() {
             migration_password::generate_migration_password,
             commands::startup_arguments,
             commands::exit_manager,
+            commands::open_project_page,
             commands::set_monitor_visible,
             assistant::assistant_endpoint,
             assistant::assistant_provider_request,

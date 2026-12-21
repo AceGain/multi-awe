@@ -32,14 +32,14 @@ Keep your personal ChatGPT account signed in while you open a second instance fo
 
 1. Install the official desktop apps you want to manage on **Windows x64**.
 2. Download `MultiAWE_<version>_x64-setup.exe` from [GitHub Releases](https://github.com/AceGain/multi-awe/releases/latest), run it, and select **Install** or **Update**.
-3. Open MultiAWE. The default language is Simplified Chinese. To switch to English, go to **设置 → 外观 → 界面语言** and select **English (US)**.
+3. Open MultiAWE. The default language is Simplified Chinese. To switch to English, go to **设置 → 常规 → 界面语言** and select **English (US)**.
 4. Open **Instances**. On first launch, MultiAWE adds one **source instance** for each app it detects. This instance uses the app’s existing data and sign-in session.
 5. To use another account, select **Add instance** in the sidebar, choose the app, and select **New instance**. Enter a name, check **Start after saving**, and click **Save instance**. Sign in to the other account in the new window.
 
-If an app is missing, go to **Settings → General → Local environment** and select **Detect again**. If you already have an independent profile or an encrypted migration package, you can [link existing data](docs/user-guide.md#接入历史实例) or [import a package](docs/login-migration.md#导入实例).
+If an app is missing, go to **Settings → Local environment** and select **Detect again**. If you already have an independent profile or an encrypted migration package, you can [link existing data](docs/user-guide.md#接入历史实例) or [import a package](docs/login-migration.md#导入实例).
 
 > [!NOTE]
-> Windows may show “Unknown publisher” because the installer currently lacks an Authenticode signature. Download it from this repository’s release page. In-app updates verify signatures for both the installer and the version. To check for updates, open **Settings → General → Version and updates**. See the [code signing policy](docs/code-signing-policy.md) for details.
+> Windows may show “Unknown publisher” because the installer currently lacks an Authenticode signature. Download it from this repository’s release page. In-app updates verify signatures for both the installer and the version. To check for updates, open **Settings → About and updates**. See the [code signing policy](docs/code-signing-policy.md) for details.
 
 ## Documentation
 

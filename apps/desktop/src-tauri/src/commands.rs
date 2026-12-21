@@ -33,6 +33,33 @@ pub fn exit_manager(app: tauri::AppHandle) {
     app.exit(0)
 }
 #[tauri::command]
+pub fn open_project_page(page: &str) -> Result<(), Error> {
+    use multi_awe_engine::platform::windows::ffi::wide;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    let url = match page {
+        "releases" => "https://github.com/AceGain/multi-awe/releases",
+        "guide" => "https://github.com/AceGain/multi-awe/blob/main/docs/user-guide.md",
+        "privacy" => "https://github.com/AceGain/multi-awe/blob/main/docs/privacy-policy.md",
+        _ => return Err(Error::new("未知的项目页面。")),
+    };
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            wide("open").as_ptr(),
+            wide(url).as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as isize <= 32 {
+        return Err(Error::new("无法打开默认浏览器。"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn set_monitor_visible(app: tauri::AppHandle, visible: bool) {
     app.state::<AppState>().engine.set_visible(visible)
 }

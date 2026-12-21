@@ -26,7 +26,7 @@ export default function InstancesView() {
     if (!missing) return
     notify.warning(t('instances.appNotFound', { app: missing }), { id: 'installation-missing',
       description: t('instances.findAppHelp'), duration: 8000,
-      action: { label: t('instances.openSettings'), onClick: () => openSettings('general') } })
+      action: { label: t('instances.openSettings'), onClick: () => openSettings('environment') } })
     return () => notify.dismiss('installation-missing')
   }, [missing, openSettings, t])
 

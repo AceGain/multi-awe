@@ -79,7 +79,7 @@ MultiAWE Skill 说明怎样识别实例、解释监控状态、选择工具和�
 | 结构化代码编辑、多文件补丁 | `ast_edit`、`apply_patch` |
 | 执行命令、读取后台输出、停止后台进程 | `execute_command`、`get_process_output`、`kill_process` |
 
-文件工具的相对路径和命令的默认工作目录都以助手目录为基准。可在「设置 → 助手 → 助手设置」输入本机绝对路径，或使用目录选择器更改并保存。选择「恢复默认」后，助手目录为默认资料根目录旁边的 `Agent` 文件夹。例如，`%LOCALAPPDATA%\MultiGPT\Profiles` 对应 `%LOCALAPPDATA%\MultiGPT\Agent`。退出并重新启动 MultiAWE 后，助手服务会使用保存的目录。
+文件工具的相对路径和命令的默认工作目录都以助手目录为基准。可在「设置 → 助手 → 助手目录」输入本机绝对路径，或使用目录选择器更改并保存。选择「恢复默认」后，助手目录为默认资料根目录旁边的 `Agent` 文件夹。例如，`%LOCALAPPDATA%\MultiGPT\Profiles` 对应 `%LOCALAPPDATA%\MultiGPT\Agent`。退出并重新启动 MultiAWE 后，助手服务会使用保存的目录。
 
 例如，可以发送「在工作区写入 notes.txt」或「现在几点」。命令由 CMD 执行，调用 PowerShell 时可使用 `powershell.exe -NoProfile -Command "Get-Date"`。文件内容和执行结果会随工具续答发送给当前选定的模型供应商。
 

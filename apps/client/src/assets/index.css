@@ -23,17 +23,79 @@ html:has(.desktop-shell) :is([data-slot="dialog-content"], [data-slot="alert-dia
   top: calc(50% + var(--window-titlebar-height) / 2);
 }
 
+.astryx-app-shell.workspace-shell {
+  --pane-inset: var(--spacing-2);
+  --shell-backdrop: color-mix(in srgb, var(--color-background-body), var(--color-text-info) 9%);
+  background: var(--shell-backdrop);
+}
+
+.dark .astryx-app-shell.workspace-shell {
+  --shell-backdrop: color-mix(in srgb, var(--color-background-body), black 22%);
+}
+
+.settings-shell .astryx-side-nav [aria-current="page"] {
+  position: relative;
+  background: color-mix(in srgb, var(--color-text-info) 10%, transparent);
+}
+
+.settings-shell .astryx-side-nav [aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 25%;
+  height: 50%;
+  width: 0.1875rem;
+  border-radius: var(--radius-element);
+  background: var(--color-text-info);
+}
+
+/* The title bar and gutters share one backdrop. Dialogs and toasts stay in LayerProvider. */
+.workspace-shell :is(.astryx-app-shell-header, .astryx-app-shell-header :has(> .window-titlebar), .astryx-layout-content:has(> .workspace-content)) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.workspace-shell .astryx-app-shell-sidenav,
+.workspace-shell .workspace-content {
+  margin: 0 var(--pane-inset) var(--pane-inset);
+  border-radius: var(--spacing-2);
+  background: var(--color-background-surface);
+}
+
+.workspace-shell .astryx-app-shell-sidenav {
+  margin-inline-end: 0;
+  height: auto;
+  overflow: hidden;
+}
+
 .workspace-content {
-  height: calc(100svh - var(--window-titlebar-height, 0px));
+  overflow: hidden;
+  height: calc(100svh - var(--window-titlebar-height, 0px) - var(--pane-inset));
+}
+
+.settings-shell .astryx-side-nav .astryx-text-input:not(:focus-within) {
+  border-color: color-mix(in srgb, var(--color-text-primary) 38%, transparent);
+}
+
+.settings-content #main-content {
+  scrollbar-gutter: stable;
+  scroll-padding-block: var(--spacing-4);
+}
+
+.settings-content [data-located] {
+  outline: 2px solid var(--color-text-info);
+  outline-offset: -2px;
+  border-radius: var(--radius-element);
+  background: color-mix(in srgb, var(--color-text-info) 6%, transparent);
 }
 
 .window-titlebar {
-  --window-titlebar-surface: light-dark(#f3f3f3, #202020);
+  --window-titlebar-surface: var(--shell-backdrop);
   display: flex;
   align-items: stretch;
   height: var(--window-titlebar-height);
   background: var(--window-titlebar-surface);
-  box-shadow: inset 0 -1px var(--color-border);
+  box-shadow: none;
   color: var(--color-text-primary);
 }
 
@@ -47,11 +109,7 @@ html:has(.desktop-shell) :is([data-slot="dialog-content"], [data-slot="alert-dia
   }
 
   .desktop-shell:has(.window-titlebar[data-acrylic="true"][data-focused="true"]) {
-    /* Reveal the Windows backdrop only in the title bar band. */
-    background: linear-gradient(
-      transparent var(--window-titlebar-height),
-      var(--color-background-body) var(--window-titlebar-height)
-    );
+    background: color-mix(in srgb, var(--shell-backdrop) 70%, transparent);
   }
 
   .astryx-app-shell-header:has(.window-titlebar[data-acrylic="true"][data-focused="true"]),
@@ -60,7 +118,7 @@ html:has(.desktop-shell) :is([data-slot="dialog-content"], [data-slot="alert-dia
   }
 
   .window-titlebar[data-acrylic="true"][data-focused="true"] {
-    background: color-mix(in srgb, var(--window-titlebar-surface) 86%, transparent);
+    background: transparent;
   }
 }
 

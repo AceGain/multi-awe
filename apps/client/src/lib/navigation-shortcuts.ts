@@ -6,6 +6,11 @@ export const navigationLabels = {
   create: 'sidebar.addInstance', search: 'sidebar.search', assistant: 'assistant.title', instances: 'instances.title', settings: 'settings.title',
 } as const
 
+export const shortcutLabels = {
+  search: 'shortcuts.palette', settings: 'shortcuts.settings', create: 'sidebar.addInstance',
+  instances: 'shortcuts.instances', assistant: 'shortcuts.assistant',
+} as const
+
 const primary = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? 'Meta' : 'Control'
 export const defaultNavigationShortcuts: NavigationShortcuts = {
   create: primary + '+N', search: primary + '+K', assistant: primary + '+A', instances: primary + '+I', settings: primary + '+,',
