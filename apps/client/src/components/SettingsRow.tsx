@@ -1,6 +1,7 @@
-import { Children, Fragment, type ReactNode } from 'react'
+import { Children, Fragment, useState, type ReactNode } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { Divider } from '@astryxdesign/core/Divider'
-import { Heading } from '@astryxdesign/core/Text'
+import { Heading, Text } from '@astryxdesign/core/Text'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 
 type SettingsGroupProps = { title: string; children: ReactNode; action?: ReactNode; target?: string; compact?: boolean }
@@ -18,6 +19,36 @@ export function SettingsGroup({ title, children, action, target, compact }: Sett
       </Fragment>)}
     </VStack>
   </VStack>
+}
+
+type ItemProps = { icon: ReactNode; label: string; description?: ReactNode; status?: ReactNode; end?: ReactNode; target?: string }
+
+export function SettingsItem({ icon, label, description, status, end, target }: ItemProps) {
+  return <HStack align="center" gap={3} data-setting={target}>
+    <HStack justify="center" className="w-5 shrink-0 text-muted-foreground" aria-hidden="true">{icon}</HStack>
+    <HStack align="center" wrap="wrap" gap={1} className="min-w-0 flex-1">
+      <VStack gap={0.5} className="min-w-0 grow basis-48">
+        <Text weight="medium" className="wrap-anywhere">{label}</Text>
+        {typeof description === 'string' ? <Text type="supporting" color="secondary" className="wrap-anywhere">{description}</Text> : description}
+      </VStack>
+      {status}
+    </HStack>
+    {end}
+  </HStack>
+}
+
+export function SettingsDisclosure({ children, defaultOpen = false, ...item }: Omit<ItemProps, 'end'> & {
+  children: ReactNode
+  defaultOpen?: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  return <details className="group/setting min-w-0" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="-mx-2 -my-1 cursor-pointer list-none rounded-md px-2 py-1 hover:bg-muted focus-visible:outline-2">
+      <SettingsItem {...item} end={<ChevronDown size={16} aria-hidden="true"
+        className="shrink-0 text-muted-foreground motion-safe:transition-transform group-open/setting:rotate-180" />} />
+    </summary>
+    <VStack className="mt-3 min-w-0 border-t pt-3" gap={3}>{children}</VStack>
+  </details>
 }
 
 export default function SettingsRow({ children, ...props }: SettingsGroupProps) {

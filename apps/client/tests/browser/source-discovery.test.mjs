@@ -40,6 +40,26 @@ test('source detail hides instead of deleting, then restores from the editor wit
   assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => ['setSourceVisible', 'removeProfile'].includes(r.action)).map(r => r.visible)), [false, true])
 })
 
+test('本机环境收起安装路径并保留源实例的确认、隐藏和重新接入操作', async t => {
+  const page = await open(t, { path: '/settings/environment', profiles: [original], sources: [source] })
+  const apps = page.getByRole('region', { name: '应用检测' })
+  const chatgpt = apps.locator('summary').filter({ hasText: 'ChatGPT' })
+  await chatgpt.getByText('已接入', { exact: true }).waitFor()
+  const path = apps.getByText('C:/fixture', { exact: true })
+  assert.equal(await path.isVisible(), false)
+  await chatgpt.press('Enter')
+  await path.waitFor()
+  await button(apps, '隐藏源实例').click()
+  await button(page.getByRole('alertdialog'), '取消').click()
+  assert.equal(await page.evaluate(() => window.testRequests.some(r => r.action === 'setSourceVisible')), false)
+  await button(apps, '隐藏源实例').click()
+  await button(page.getByRole('alertdialog'), '隐藏源实例').click()
+  await chatgpt.getByText('已隐藏源实例').waitFor()
+  await button(apps, '显示源实例').click()
+  await chatgpt.getByText('已接入', { exact: true }).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => r.action === 'setSourceVisible').map(r => r.visible)), [false, true])
+})
+
 test('unavailable app disables launch and allows validated folder repair through settings', async t => {
   const page = await open(t, { profiles: [{ ...original, app: 'antigravity' }],
     sources: [{ ...source, app: 'antigravity', issue: 'invalidRoot', root: 'C:/old' }] })

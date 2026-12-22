@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { RefreshCw } from 'lucide-react'
+import { Check, FileText, Folder, Power, RefreshCw, RotateCcw } from 'lucide-react'
 import { AlertDialog } from '@astryxdesign/core/AlertDialog'
 import { Button } from '@astryxdesign/core/Button'
-import { HStack, VStack } from '@astryxdesign/core/Stack'
+import { HStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { appLabels, defaultLocale, ProfileAppSchema } from '@multi-awe/shared'
 import { SourceOptions } from '@/components/SourceDiscovery'
-import { SettingsGroup } from '@/components/SettingsRow'
+import { AppMark } from '@/components/InstanceMark'
+import { SettingsDisclosure, SettingsGroup, SettingsItem } from '@/components/SettingsRow'
 import { useTranslate } from '@/i18n'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
@@ -35,34 +36,38 @@ export default function EnvironmentPanel() {
       <Button size="sm" label={t('settings.redetect')} icon={<RefreshCw size={14} />} isDisabled={manager.loading} onClick={() => manager.load()} />}>
       {ProfileAppSchema.options.map(app => {
         const installation = manager.installations[app]
-        return <HStack key={app} align="center" justify="between" wrap="wrap" gap={3}>
-          <VStack gap={1} className="min-w-0 grow basis-64">
-            <HStack align="center" justify="between" wrap="wrap" gap={2}>
-              <Text weight="semibold">{appLabels[app]}</Text>
-              <Text type="supporting" color="secondary">
-                {installation ? (installation.version === 'unknown' ? t('settings.unknownVersion') : installation.version) : t('settings.notDetected')}
-                {installation && ' · ' + t(installation.family ? 'sources.package' : 'sources.standalone')}
-              </Text>
-            </HStack>
-            {installation && <Text type="supporting" color="secondary" className="select-text break-all">{installation.path}</Text>}
-          </VStack>
+        const report = manager.sources.find(item => item.app === app)
+        const connected = manager.profiles.some(profile => profile.app === app && profile.source === 'default')
+        const version = installation?.version === 'unknown' ? t('settings.unknownVersion') : installation?.version
+        const item = {
+          icon: <AppMark app={app} branded />,
+          label: appLabels[app],
+          description: installation ? [version, t(installation.family ? 'sources.package' : 'sources.standalone')].filter(Boolean).join(' · ')
+            : t('settings.notDetected'),
+        }
+        if (!installation && !report) return <SettingsItem key={app} {...item} />
+        return <SettingsDisclosure key={app} {...item} defaultOpen={!!report?.issue && report.issue !== 'missing'}
+          status={report && !report.issue && <HStack align="center" gap={1} className="shrink-0">
+            {connected && <Check size={14} aria-hidden="true" className="text-success" />}
+            <Text type="supporting" color="secondary">{t(connected ? 'settings.connected' : report.hidden ? 'sources.hidden' : 'settings.notConnected')}</Text>
+          </HStack>}>
+          {installation && <Text type="supporting" color="secondary" className="select-text break-all">{installation.path}</Text>}
           <SourceOptions app={app} />
-        </HStack>
+        </SettingsDisclosure>
       })}
     </SettingsGroup>}
-    {desktop && <SettingsGroup title={t('settings.managerData')} target="logs">
-      <Text color="secondary" className="select-text break-all">{manager.dataDir}</Text>
-      <HStack wrap="wrap" gap={2}>
-        <Button size="sm" label={t('settings.openConfig')} onClick={() => manager.openFolder('data')} />
-        <Button size="sm" label={t('settings.openLogs')} onClick={() => manager.openFolder('logs')} />
-        <Button size="sm" className="ms-auto" variant="ghost" label={t('settings.quit')} onClick={() => invoke('exit_manager')} />
-      </HStack>
+    {desktop && <SettingsGroup title={t('settings.managerData')}>
+      <SettingsItem icon={<Folder size={18} />} label={t('settings.configFolder')} target="config"
+        description={<Text type="supporting" color="secondary" className="select-text break-all">{manager.dataDir}</Text>}
+        end={<Button size="sm" label={t('settings.open')} aria-label={t('settings.openConfig')} onClick={() => manager.openFolder('data')} />} />
+      <SettingsItem icon={<FileText size={18} />} label={t('settings.logs')} description={t('settings.logsHint')} target="logs"
+        end={<Button size="sm" label={t('settings.open')} aria-label={t('settings.openLogs')} onClick={() => manager.openFolder('logs')} />} />
     </SettingsGroup>}
-    <SettingsGroup title={t('settings.reset')} target="reset">
-      <HStack align="center" wrap="wrap" gap={3}>
-        <Text type="supporting" color="secondary" className="grow basis-72">{t('settings.resetHelp')}</Text>
-        <Button size="sm" label={t('settings.reset')} isDisabled={disabled} onClick={() => setConfirm(true)} />
-      </HStack>
+    <SettingsGroup title={t('settings.managerActions')}>
+      <SettingsItem icon={<RotateCcw size={18} />} label={t('settings.reset')} description={t('settings.resetHint')} target="reset"
+        end={<Button size="sm" label={t('settings.resetAction')} aria-label={t('settings.reset')} isDisabled={disabled} onClick={() => setConfirm(true)} />} />
+      {desktop && <SettingsItem icon={<Power size={18} />} label={t('settings.quit')} description={t('settings.onExitHelp')} target="quit"
+        end={<Button size="sm" label={t('settings.exit')} aria-label={t('settings.quit')} onClick={() => invoke('exit_manager')} />} />}
     </SettingsGroup>
     <AlertDialog isOpen={confirm} onOpenChange={setConfirm} title={t('settings.resetConfirm')}
       description={t('settings.resetHelp')} cancelLabel={t('common.cancel')} actionLabel={t('settings.resetAction')}

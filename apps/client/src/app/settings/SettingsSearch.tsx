@@ -1,6 +1,6 @@
 // Adapted from the Astryx settings-dialog template, © Meta Platforms, Inc. and affiliates.
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Bot, ChevronRight, Clock, Folder, FolderOpen, Globe, Keyboard, Languages, Monitor, Network, Paintbrush, PanelTopClose, Plug, RefreshCw, Search } from 'lucide-react'
+import { Bot, ChevronRight, Clock, Folder, FolderOpen, Globe, Keyboard, Languages, Monitor, Network, Paintbrush, PanelTopClose, Plug, Power, RefreshCw, Search } from 'lucide-react'
 import { Icon } from '@astryxdesign/core/Icon'
 import { ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
@@ -21,7 +21,9 @@ const settings = [
   { id: 'root', panel: 'instances', label: 'settings.defaultRoot', icon: FolderOpen, description: 'settings.searchRoot' },
   { id: 'proxy', panel: 'instances', label: 'settings.proxy', icon: Network, description: 'settings.searchProxy' },
   { id: 'environment', panel: 'environment', label: 'settings.environment', icon: Monitor, description: 'settings.searchEnvironment' },
-  { id: 'logs', panel: 'environment', label: 'settings.managerData', icon: Folder, description: 'settings.openLogs' },
+  { id: 'config', panel: 'environment', label: 'settings.configFolder', icon: Folder, description: 'settings.managerData' },
+  { id: 'logs', panel: 'environment', label: 'settings.logs', icon: Folder, description: 'settings.openLogs' },
+  { id: 'quit', panel: 'environment', label: 'settings.quit', icon: Power, description: 'settings.onExitHelp' },
   { id: 'reset', panel: 'environment', label: 'settings.reset', icon: RefreshCw, description: 'settings.reset' },
   { id: 'updates', panel: 'updates', label: 'updates.title', icon: RefreshCw, description: 'updates.check' },
   { id: 'guide', panel: 'updates', label: 'settings.guide', icon: FolderOpen, description: 'settings.resources' },
@@ -45,7 +47,7 @@ export function useSettingsSearch(onSelectPanel: (panel: SettingsSection, focus:
     })),
   ], { keywords: item => [
     t(panels[item.panel].label), item.description, item.description.replaceAll('+', ' '),
-    ...(item.id === 'logs' ? [t('settings.openConfig')] : []),
+    ...(item.id === 'config' ? [t('settings.openConfig')] : []),
     ...(item.id === 'updates' ? [t('settings.searchUpdates')] : []),
     ...(item.id === 'theme' ? [t('settings.appearance')] : []),
   ] }), [t, shortcuts])

@@ -71,7 +71,7 @@ export function SourceOptions({ app, close }: { app: App; close?: () => void }) 
     </p>}
     {!profile && !report.issue && <p className="text-(--color-text-secondary)">{t('sources.ready', { name })}</p>}
     {report.root && <p className="select-text break-all text-xs">{t('sources.pinned', { path: report.root })}</p>}
-    <div className="flex flex-wrap gap-2">
+    <div className={close ? 'flex flex-wrap gap-2' : 'flex flex-wrap justify-end gap-2'}>
       {close && profile && <Button size="sm" label={t('sources.view')} href={'#/instances/' + profile.id} onClick={close} />}
       {(!close || !autoConnect) && <Button size="sm" isDisabled={busy}
         label={t(toggleLabel)}
