@@ -8,19 +8,71 @@
 
 html:has(.desktop-shell) {
   --window-titlebar-height: 36px;
+  --modal-height: calc(100dvh - 2 * (var(--window-titlebar-height) + var(--spacing-2)));
 }
 
-html:has(.desktop-shell) :is(dialog:modal, [data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"]),
-html:has(.desktop-shell) dialog:modal::backdrop {
-  inset-block-start: var(--window-titlebar-height);
+/* Keep the scrim alive for the exit transition even when React unmounts
+   a dialog immediately. The native and portal overlays still handle input. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 49; /* Just below the assistant's portalled dialogs (z-50). */
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  background-color: rgb(0 0 0 / 30%);
 }
 
-html:has(.desktop-shell) .astryx-drawer:modal {
-  height: calc(100dvh - var(--window-titlebar-height));
+html.dark body::after {
+  background-color: rgb(0 0 0 / 45%);
+}
+
+body:has(dialog:modal, [data-slot="dialog-overlay"][data-state="open"], [data-slot="alert-dialog-overlay"][data-state="open"])::after {
+  visibility: visible;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body::after {
+    transition: opacity 180ms ease, visibility 180ms;
+  }
+}
+
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  body::after {
+    backdrop-filter: blur(var(--spacing-0-5));
+  }
+}
+
+dialog::backdrop,
+:is([data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"]) {
+  inset: 0;
+  background: transparent;
+  backdrop-filter: none;
+}
+
+/* The native title bar hit targets remain active above the WebView.
+   Reserve equal room at both ends so the dialog stays centered. */
+html:has(.desktop-shell) .astryx-dialog:modal {
+  max-height: min(var(--x-maxHeight, 100dvh), var(--modal-height));
 }
 
 html:has(.desktop-shell) :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
-  top: calc(50% + var(--window-titlebar-height) / 2);
+  max-height: var(--modal-height);
+  overflow-y: auto;
+}
+
+html:has(.desktop-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
+  inset-block-start: var(--window-titlebar-height);
+  height: calc(100dvh - var(--window-titlebar-height));
+}
+
+@media (max-height: 35rem) {
+  #instance-export-form {
+    gap: var(--spacing-2);
+    padding-block: var(--spacing-3);
+  }
 }
 
 .astryx-app-shell.workspace-shell {

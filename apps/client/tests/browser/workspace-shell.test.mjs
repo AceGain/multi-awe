@@ -58,6 +58,61 @@ test('桌面标题栏的透明效果遵循窗口焦点和系统偏好', async t 
   assert.equal(await backgroundAlpha(), 255)
 })
 
+test('导出弹窗按整窗居中，遮罩覆盖标题栏并在关闭后消失', async t => {
+  for (const [theme, alpha, width, height] of [['light', 0.3, 1100, 760], ['dark', 0.45, 720, 520]]) {
+    const page = await openWorkspace(t, {
+      path: '/instances/11111111-1111-4111-8111-111111111111', theme, viewport: { width, height },
+    })
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }],
+    })
+    await page.getByRole('button', { name: '导出', exact: true }).click()
+    const dialog = page.locator('dialog:modal')
+    await dialog.waitFor()
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(anim => anim.finished)))
+    await page.waitForFunction(() => getComputedStyle(document.body, '::after').opacity === '1')
+    const scrim = await page.evaluate(() => {
+      const style = getComputedStyle(document.body, '::after')
+      return [style.inset, style.width, style.height, style.backgroundColor, style.backdropFilter, style.pointerEvents]
+    })
+    assert.deepEqual(scrim, ['0px', width + 'px', height + 'px', 'rgba(0, 0, 0, ' + alpha + ')', 'blur(2px)', 'none'])
+    assert.equal(await dialog.evaluate(el => getComputedStyle(el, '::backdrop').backgroundColor), 'rgba(0, 0, 0, 0)')
+    const bounds = await dialog.boundingBox()
+    const title = await page.locator('.window-titlebar').boundingBox()
+    assert.ok(bounds.y >= title.height)
+    assert.ok(Math.abs(bounds.y + bounds.height / 2 - height / 2) < 1)
+    assert.ok(Math.abs(bounds.x + bounds.width / 2 - width / 2) < 1)
+    const saved = await dialog.getByRole('checkbox').boundingBox()
+    const form = await page.locator('#instance-export-form').boundingBox()
+    assert.ok(saved.y + saved.height <= form.y + form.height)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await page.waitForFunction(() => getComputedStyle(document.body, '::after').visibility === 'hidden')
+  }
+})
+
+test('窄窗抽屉避开标题栏，减少透明度和动态效果时使用静态遮罩', async t => {
+  const page = await openWorkspace(t, { viewport: { width: 720, height: 520 } })
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setEmulatedMedia', {
+    features: [
+      { name: 'prefers-reduced-motion', value: 'reduce' },
+      { name: 'prefers-reduced-transparency', value: 'reduce' },
+    ],
+  })
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
+  await page.keyboard.press('Control+b')
+  const drawer = await page.getByRole('dialog').boundingBox()
+  const title = await page.locator('.window-titlebar').boundingBox()
+  assert.equal(drawer.y, title.height)
+  assert.equal(drawer.y + drawer.height, 520)
+  assert.deepEqual(await page.evaluate(() => {
+    const style = getComputedStyle(document.body, '::after')
+    return [style.height, style.backdropFilter, style.transitionDuration, style.opacity]
+  }), ['520px', 'none', '0s', '1'])
+})
+
 test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async t => {
   const page = await openWorkspace(t, { runtimes: [{ id: '11111111-1111-4111-8111-111111111111', state: 'running', visible: true }] })
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
@@ -600,8 +655,9 @@ test('分栏线位于栏间，随指针高亮，双击重置当前视图的默�
     }
   }
   await page.setViewportSize({ width: 720, height: 520 })
+  await page.getByRole('navigation', { name: '设置分类' }).waitFor({ state: 'hidden' })
   await page.keyboard.press('Control+b')
-  await page.getByRole('navigation', { name: '设置分类' }).waitFor()
+  await page.getByRole('dialog').getByRole('group', { name: '设置分类' }).waitFor()
   assert.equal(await handle.count(), 0)
 })
 
