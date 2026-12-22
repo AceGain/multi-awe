@@ -628,6 +628,30 @@ test('工作区和设置共用两栏留白，收起侧栏或切换抽屉时保�
   await check(false)
 })
 
+test('实例列表和详情页的滚动条出现或消失时，卡片左右均留出 12px', async t => {
+  const page = await openWorkspace(t, { viewport: { width: 1100, height: 1000 } })
+  const main = page.locator('#main-content')
+  for (const selector of ['[data-profile-id]', 'section[aria-labelledby="profile-config-heading"]']) {
+    const card = main.locator(selector).first()
+    await card.waitFor()
+    const initial = await card.boundingBox()
+    const panel = await page.locator('.workspace-content').boundingBox()
+    assert.equal(initial.x - panel.x, 12)
+    assert.equal(panel.x + panel.width - initial.x - initial.width, 12)
+    for (const overflow of [false, true, false]) {
+      const scrollable = await main.evaluate((el, short) => {
+        el.style.maxHeight = short ? '200px' : ''
+        return el.scrollHeight > el.clientHeight
+      }, overflow)
+      assert.equal(scrollable, overflow)
+      const current = await card.boundingBox()
+      assert.equal(current.x, initial.x)
+      assert.equal(current.width, initial.width)
+    }
+    if (selector === '[data-profile-id]') await card.getByRole('link').first().click()
+  }
+})
+
 test('分栏线位于栏间，随指针高亮，双击重置当前视图的默认宽度', async t => {
   const page = await openWorkspace(t)
   const handle = page.getByRole('separator', { name: '调整侧边栏尺寸' })

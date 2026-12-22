@@ -74,7 +74,8 @@ function WorkspaceContent({ collapsed, setCollapsed, version, assistant, setting
       <div ref={setToolbar} id="page-actions" className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2" />
     </header>
     <div id="main-content" className={'min-h-0 flex-1 ' + (assistant ? 'flex overflow-hidden' : 'overflow-y-auto overscroll-contain [scrollbar-gutter:stable]')}>
-      <div className={'flex flex-col ' + (assistant ? 'min-w-0 flex-1' : 'gap-3 p-3')}>
+      {/* Count the stable scrollbar gutter toward the end inset, even with overlay scrollbars. */}
+      <div className={'flex flex-col ' + (assistant ? 'min-w-0 flex-1' : 'gap-3 py-3 ps-3 max-w-[calc(100cqi-var(--spacing-3))]')}>
         {toolbar && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><Routes>
           <Route path="/instances" element={showInstances ? <InstancesView /> : unavailable} />
           <Route path="/instances/:id" element={showInstances ? <InstanceDetailView /> : unavailable} />
