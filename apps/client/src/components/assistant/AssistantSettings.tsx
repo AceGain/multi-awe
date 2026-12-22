@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useSettingsDraft } from '@/app/settings/SettingsDrafts'
+import { Globe } from 'lucide-react'
+import { Text } from '@astryxdesign/core/Text'
+import { SettingsDisclosure, SettingsGroup } from '../SettingsRow'
 import { Button } from '@astryxdesign/core/Button'
 import { FormTextField } from '../FormFields'
 import { desktop } from '@/services/native'
@@ -29,34 +32,29 @@ function WebSearchSettings() {
     } finally { setSaving(false) }
   }
 
-  return <details className="rounded-lg border p-4">
-    <summary className="cursor-pointer text-sm font-semibold">
-      {t('settings.webSearch')}
-      <span className="ms-3 font-normal text-muted-foreground">
-        {key ? t('settings.unsaved') : loading ? t('model.reading') : assistant.tavilyConfigured ? t('assistantSettings.tavilyConfigured') : t('assistantSettings.tavilyMissing')}
-      </span>
-    </summary>
-    <form data-setting="web" className="mt-4 grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); if (key.trim()) void save(key.trim()) }}>
+  return <SettingsDisclosure icon={<Globe size={18} />} label={t('settings.webSearch')}
+    description={loading ? t('model.reading') : t(assistant.tavilyConfigured ? 'assistantSettings.tavilyConfigured' : 'assistantSettings.tavilyMissing')}
+    status={key && <Text type="supporting" color="secondary">{t('settings.unsaved')}</Text>}>
+    <form data-setting="web" className="grid min-w-0 grid-cols-1 gap-3" onSubmit={event => { event.preventDefault(); if (key.trim()) void save(key.trim()) }}>
       <FormTextField id="tavily-search-key" label={t('settings.searchWeb')} type="password" autoComplete="off" {...{ maxLength: 2048 }}
         value={key} onChange={setKey} isDisabled={loading || saving}
         placeholder={assistant.tavilyConfigured ? t('assistantSettings.replaceKey') : t('assistantSettings.enterTavilyKey')}
-        status={assistant.tavilyError ? { type: 'error', message: assistant.tavilyError } : undefined} />
-      <div className="flex flex-wrap justify-end gap-2">
-        {assistant.tavilyKeySaved && <Button size="sm" variant="ghost" label={t('assistantSettings.clearKey')} isDisabled={loading || saving} onClick={() => save('')} />}
-        <Button type="submit" size="sm" variant="primary" label={t('assistantSettings.saveKey')} isDisabled={loading || saving || !key.trim()} />
-      </div>
+        status={assistant.tavilyError ? { type: 'error', message: assistant.tavilyError } : undefined}
+        action={<Button type="submit" size="sm" variant="primary" label={t('assistantSettings.saveKey')} isDisabled={loading || saving || !key.trim()} />} />
+      {assistant.tavilyKeySaved && <Button size="sm" className="justify-self-end" variant="ghost" label={t('assistantSettings.clearKey')}
+        isDisabled={loading || saving} onClick={() => save('')} />}
     </form>
-  </details>
+  </SettingsDisclosure>
 }
 
 export default function AssistantSettings() {
   const t = useTranslate()
-  if (!desktop) return <p>{t('assistantSettings.desktopRequired')}</p>
-  return (
-    <div className="grid min-w-0 gap-4">
+  if (!desktop) return <Text>{t('assistantSettings.desktopRequired')}</Text>
+  return <>
+    <SettingsGroup title={t('settings.modelTools')}>
       <AssistantModelForm />
       <WebSearchSettings />
-      <AssistantWorkspaceSettings />
-    </div>
-  )
+    </SettingsGroup>
+    <AssistantWorkspaceSettings />
+  </>
 }

@@ -37,8 +37,9 @@ function useSettingsFocus() {
       const row = main?.querySelector<HTMLElement>('[data-setting="' + CSS.escape(focus) + '"]')
       if (!row) return
       observer.disconnect()
-      const details = row.closest('details')
-      if (details) details.open = true
+      for (let panel = row.closest('details'); panel; panel = panel.parentElement?.closest('details') ?? null) {
+        panel.open = true
+      }
       located = row
       row.tabIndex = -1
       row.dataset.located = ''

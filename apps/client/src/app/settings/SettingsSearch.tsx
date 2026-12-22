@@ -33,6 +33,7 @@ const settings = [
   { id: 'workspace', panel: 'agent', label: 'settings.workspace', icon: Folder, description: 'settings.searchWorkspace' },
   { id: 'provider', panel: 'agent', label: 'settings.provider', icon: Plug, description: 'settings.searchProvider' },
   { id: 'model', panel: 'agent', label: 'settings.model', icon: Bot, description: 'settings.searchModel' },
+  { id: 'runtime', panel: 'agent', label: 'settings.runtime', icon: Clock, description: 'model.timeout' },
   { id: 'web', panel: 'agent', label: 'settings.webSearch', icon: Globe, description: 'settings.searchWeb' },
 ] satisfies { id: string; panel: SettingsSection; label: MessageKey; icon: typeof Search; description: MessageKey }[]
 
@@ -48,6 +49,7 @@ export function useSettingsSearch(onSelectPanel: (panel: SettingsSection, focus:
   ], { keywords: item => [
     t(panels[item.panel].label), item.description, item.description.replaceAll('+', ' '),
     ...(item.id === 'config' ? [t('settings.openConfig')] : []),
+    ...(item.id === 'runtime' ? [t('model.maxRetries'), t('model.maxSteps')] : []),
     ...(item.id === 'updates' ? [t('settings.searchUpdates')] : []),
     ...(item.id === 'theme' ? [t('settings.appearance')] : []),
   ] }), [t, shortcuts])

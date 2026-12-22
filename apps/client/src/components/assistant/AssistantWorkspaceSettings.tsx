@@ -5,6 +5,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { chooseDirectory } from '@/services/native'
 import { PathField } from '../FormFields'
 import SettingsRow from '../SettingsRow'
+import { HStack } from '@astryxdesign/core/Stack'
 import { useSettingsDraft } from '@/app/settings/SettingsDrafts'
 import { useTranslate } from '@/i18n'
 
@@ -23,7 +24,8 @@ export default function AssistantWorkspaceSettings() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const busy = loading || browsing || saving
-  useSettingsDraft(!!config && directory !== (config.directory ?? config.defaultDirectory), busy)
+  const dirty = !!config && directory !== (config.directory ?? config.defaultDirectory)
+  useSettingsDraft(dirty, busy)
   const activeLoad = useRef(0)
   function accept(value: WorkspaceSettings) {
     setConfig(value)
@@ -68,18 +70,19 @@ export default function AssistantWorkspaceSettings() {
     finally { setSaving(false) }
   }
 
-  return <SettingsRow target="workspace" title={t('settings.data')}>
-    {config ? <form className="grid min-w-0 gap-4" onSubmit={event => { event.preventDefault(); void save(directory.trim() || null) }}>
+  return <SettingsRow target="workspace" title={t('settings.filesAndCommands')}>
+    {config ? <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={event => { event.preventDefault(); if (dirty) void save(directory.trim() || null) }}>
       <PathField id="assistant-workspace-directory" label={t('settings.workspace')} value={directory} placeholder={config.defaultDirectory}
         description={t('assistantSettings.workspaceHelp')}
         status={error ? { type: 'error', message: error } : undefined} isDisabled={busy} onChange={change}
         browseLabel={t('assistantSettings.chooseWorkspace')} onBrowse={browse} />
       {notice && <p role="status" className="text-sm text-success">{notice}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button size="sm" variant="ghost" label={t('assistantSettings.resetWorkspace')} isDisabled={busy || !config.directory} onClick={() => save(null)} />
-        <Button size="sm" type="submit" variant="primary" label={saving ? t('common.saving') : t('assistantSettings.saveWorkspace')}
-          isDisabled={busy || directory.trim() === (config.directory ?? config.defaultDirectory)} />
-      </div>
+      {(dirty || config.directory) && <HStack wrap="wrap" gap={2} justify="end">
+        {config.directory && <Button size="sm" variant="ghost" label={t('assistantSettings.resetWorkspace')} isDisabled={busy} onClick={() => save(null)} />}
+        {dirty && <Button size="sm" label={t('settings.undo')} isDisabled={busy} onClick={() => change(config.directory ?? config.defaultDirectory)} />}
+        {dirty && <Button size="sm" type="submit" variant="primary" label={saving ? t('common.saving') : t('assistantSettings.saveWorkspace')}
+          isDisabled={busy || directory.trim() === (config.directory ?? config.defaultDirectory)} />}
+      </HStack>}
     </form> : loading ? <p role="status">{t('assistantSettings.loadingWorkspace')}</p> :
       <Banner role="alert" collapsible={false} status="error" title={t('assistantSettings.workspaceFailed')} description={error}>
         <div className="flex flex-wrap gap-2">
