@@ -91,7 +91,7 @@ fn attach(config: &mut Config, app: &str) {
         ANTIGRAVITY => "Antigravity",
         _ => unreachable!(),
     };
-    let name = unique_name(config, &format!("{label} A"));
+    let name = unique_name(config, &format!("{label} Origin"));
     config.profiles.push(Profile {
         id: uuid::Uuid::new_v4().to_string(),
         created_at: now(),
@@ -276,13 +276,15 @@ mod tests {
         let mut config = engine.storage.read().unwrap();
         config.settings.default_proxy.mode = "direct".into();
         assert!(reconcile(&mut config, &[CHATGPT, CLAUDE]));
+        assert_eq!(config.profiles[0].name, "ChatGPT Origin");
+        assert_eq!(config.profiles[1].name, "Claude Origin");
         assert!(
             config
                 .profiles
                 .iter()
                 .all(|p| p.source == "default" && p.root.is_empty() && p.proxy.mode == "system")
         );
-        config.profiles[0].input.name = "Antigravity A".into();
+        config.profiles[0].input.name = "Antigravity Origin".into();
         config.profiles[0].input.note = "note".into();
         config.profiles[0].input.proxy.mode = "direct".into();
         let original = serde_json::to_value(&config.profiles).unwrap();
@@ -290,7 +292,7 @@ mod tests {
         assert!(!reconcile(&mut config, &[CLAUDE, CHATGPT]));
         assert_eq!(serde_json::to_value(&config.profiles).unwrap(), original);
         assert!(reconcile(&mut config, &[ANTIGRAVITY]));
-        assert_eq!(config.profiles[2].name, "Antigravity A 2");
+        assert_eq!(config.profiles[2].name, "Antigravity Origin 2");
         assert_eq!(config.profiles.len(), 3);
         assert!(
             !Path::new(&config.settings.default_root)

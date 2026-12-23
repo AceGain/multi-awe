@@ -1,8 +1,7 @@
-import { test } from 'node:test'
+import { test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { parseConfig, parsePreferences, parseProfileInput } from '../packages/shared/src/schemas/index.ts'
 import { formatRate, formatUptime } from '../packages/shared/src/format.ts'
-import { assistantToolInputSchema } from '../packages/shared/src/assistant.ts'
 
 test('I/O rates distinguish idle, unavailable and byte units', () => {
   assert.equal(formatRate(0), '0 B/s')
@@ -81,15 +80,4 @@ test('application types are validated and legacy profiles default to ChatGPT', (
   })
   assert.equal(config.profiles[0].app, 'chatgpt')
   assert.equal(config.settings.locale, 'zh-CN')
-})
-
-test('assistant tools use named actions and keep migration passwords in the local form', async () => {
-  const { validate } = assistantToolInputSchema['~standard']
-  const valid = await validate({
-    action: 'exportInstance', target: 'B',
-    values: { scope: 'login', password: 'fixture-password', confirmPassword: 'fixture-password' },
-  })
-  assert.deepEqual(valid.value, { action: 'exportInstance', target: 'B', values: { scope: 'login' } })
-  const invalid = await validate({ action: 'engine_request', values: { command: 'arbitrary' } })
-  assert.ok(invalid.issues?.length)
 })

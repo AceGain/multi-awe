@@ -19,7 +19,7 @@ Windows 对系统跟踪有权限限制。桌面应用启动时默认在后台请
 
 - `cargo test -p multi-awe-engine --lib`：事件解码、线程归属、累计速率、首次采样、空闲、PID 复用、事件丢失，以及管道身份和断线清理。
 - `cargo test -p multi-awe-engine --test windows -- --test-threads=1`：现有 Windows 引擎回归。
-- `pnpm test`：速率格式及既有共享逻辑。
+- `bun run test`：速率格式及既有共享逻辑。
 - `cargo test -p multi-awe-engine --test io_sampling -- ordinary_parent_with_elevated_helper --ignored --nocapture`：会请求 Windows UAC，用临时文件的直接读写及本机 TCP/UDP 回环流量验证普通权限父进程和授权助手，检查实际非零速率、空闲恢复及助手退出。不操作真实应用实例。
 - 在有系统跟踪权限的终端执行 `cargo test -p multi-awe-engine --test io_sampling -- real_disk_and_tcp_udp_rates_and_session_cleanup --ignored --nocapture`：直接采集会话及重建验证。
 

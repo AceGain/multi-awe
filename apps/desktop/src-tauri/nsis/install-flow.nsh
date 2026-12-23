@@ -196,6 +196,20 @@ FunctionEnd
   StrCpy $InstallerPowerShell "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 !macroend
 
+!define MULTIAWE_PATH_SCRIPT "${__FILEDIR__}\..\scripts\cli-path.ps1"
+!macro MultiAweCliPath ACTION
+  !insertmacro MultiAweInstallerShell
+  File "/oname=$PLUGINSDIR\cli-path.ps1" "${MULTIAWE_PATH_SCRIPT}"
+  nsExec::ExecToStack /TIMEOUT=15000 '"$InstallerPowerShell" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\cli-path.ps1" -Action ${ACTION} -InstallDir "$INSTDIR\." -Publisher "${MANUFACTURER}" -Product "${PRODUCTNAME}"'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+    SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=1000
+  ${Else}
+    DetailPrint "CLI PATH: $1"
+  ${EndIf}
+!macroend
+
 !macro MultiAweFiles ACTION DETAIL
   !insertmacro MultiAweInstallerShell
   File "/oname=$PLUGINSDIR\install-files.ps1" "${MULTIAWE_INSTALL_FILES}"

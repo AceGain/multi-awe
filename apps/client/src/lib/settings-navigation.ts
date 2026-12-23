@@ -6,7 +6,6 @@ export const settingsPaths = {
   instances: '/settings/instances',
   environment: '/settings/environment',
   maintenance: '/settings/maintenance',
-  agent: '/settings/assistant',
   updates: '/settings/updates',
 } as const
 

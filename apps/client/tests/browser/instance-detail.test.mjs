@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { openWorkspace } from './workspace.mjs'
+import { test } from './workspace.mjs'
 import { assertFieldLayout } from './field-layout.mjs'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const path = '/instances/' + id
 
-test('配置移除实例后，旧采样不再显示该实例的外观修复操作', async t => {
-  const page = await openWorkspace(t, { path, runtimes: [{
+test('配置移除实例后，旧采样不再显示该实例的外观修复操作', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path, runtimes: [{
     id, state: 'stopped', appearanceOwned: true, appearanceError: '窗口外观设置失败',
   }] })
   const retry = page.getByRole('button', { name: '重新应用外观' })
@@ -26,8 +25,8 @@ test('配置移除实例后，旧采样不再显示该实例的外观修复操�
   await retry.waitFor({ state: 'hidden', timeout: 3000 })
 })
 
-test('关闭再打开快捷方式弹窗会保留正在创建的状态', async t => {
-  const page = await openWorkspace(t, { path })
+test('关闭再打开快捷方式弹窗会保留正在创建的状态', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path })
   const trigger = page.getByRole('button', { name: '快捷方式', exact: true })
   await trigger.click()
   await page.evaluate(() => {
@@ -51,7 +50,7 @@ test('关闭再打开快捷方式弹窗会保留正在创建的状态', async t 
   assert.equal(await page.evaluate(() => window.testRequests.filter(r => r.action === 'shortcut').length), 1)
 })
 
-test('进程树默认展示两级，可逐级展开，折叠和刷新后仍汇总全部用量', async t => {
+test('进程树默认展示两级，可逐级展开，折叠和刷新后仍汇总全部用量', async ({ openWorkspace }) => {
   const main = {
     pid: 450, parentPid: 1, role: 'main', profileId: id, name: 'ChatGPT.exe',
     createdAt: '2026-01-20T15:00:00Z', visible: true, cpuSeconds: 10, cpu: 5, memory: 1048576, disk: null, network: 0,
@@ -61,7 +60,7 @@ test('进程树默认展示两级，可逐级展开，折叠和刷新后仍汇�
   const leaf = { ...child, pid: 454, parentPid: grandchild.pid, name: '四级进程.exe', cpu: 1 }
   const processes = [main, child, grandchild, leaf]
   const helper = { ...main, pid: 452, parentPid: 450, role: 'helper', name: '辅助进程.exe' }
-  const page = await openWorkspace(t, { path, processes: [...processes, helper], sampling: { state: 'permissionRequired', message: '磁盘采样等待授权' } })
+  const page = await openWorkspace({ path, processes: [...processes, helper], sampling: { state: 'permissionRequired', message: '磁盘采样等待授权' } })
   const table = page.getByRole('table', { name: '实例进程' })
   await table.getByText(child.name, { exact: true }).waitFor()
   assert.equal(await table.getByText(helper.name).count(), 0)
@@ -94,8 +93,8 @@ test('进程树默认展示两级，可逐级展开，折叠和刷新后仍汇�
   assert.match(await total.innerText(), /应用进程\s+0/)
 })
 
-test('同名快捷方式须明确替换，改名或取消不会覆盖', async t => {
-  const page = await openWorkspace(t, { path, shortcutExists: true })
+test('同名快捷方式须明确替换，改名或取消不会覆盖', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path, shortcutExists: true })
   const trigger = page.getByRole('button', { name: '快捷方式', exact: true })
   const dialog = page.getByRole('dialog', { name: '创建桌面快捷方式' })
   const field = dialog.getByRole('textbox', { name: '快捷方式名称' })
@@ -121,8 +120,8 @@ test('同名快捷方式须明确替换，改名或取消不会覆盖', async t 
   ])
 })
 
-test('快捷方式创建失败时在弹窗内给出原因并允许改名', async t => {
-  const page = await openWorkspace(t, { path, shortcutError: '名称无效' })
+test('快捷方式创建失败时在弹窗内给出原因并允许改名', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path, shortcutError: '名称无效' })
   await page.getByRole('button', { name: '快捷方式', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '创建桌面快捷方式' })
   await dialog.getByRole('button', { name: '创建快捷方式' }).click()
@@ -133,8 +132,8 @@ test('快捷方式创建失败时在弹窗内给出原因并允许改名', async
   assert.equal(await dialog.getByRole('button', { name: '创建快捷方式' }).isEnabled(), true)
 })
 
-test('只在确认后移除该实例，并返回列表', async t => {
-  const page = await openWorkspace(t, { path })
+test('只在确认后移除该实例，并返回列表', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path })
   const trigger = page.getByRole('button', { name: '移除', exact: true })
   const dialog = page.getByRole('alertdialog', { name: '移除 测试 A 的管理记录？' })
   await trigger.click()
@@ -147,8 +146,8 @@ test('只在确认后移除该实例，并返回列表', async t => {
   assert.deepEqual(await page.evaluate(() => window.testRequests.filter(request => request.action === 'removeProfile').map(request => request.id)), [id])
 })
 
-test('导出会验证路径和两次密码，再向桌面端提交所选范围', async t => {
-  const page = await openWorkspace(t, { path })
+test('导出会验证路径和两次密码，再向桌面端提交所选范围', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path })
   await page.getByRole('button', { name: '导出', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '导出实例' })
   const submit = dialog.getByRole('button', { name: '加密导出' })
@@ -195,8 +194,8 @@ test('导出会验证路径和两次密码，再向桌面端提交所选范围',
   await page.getByText('实例已加密导出', { exact: true }).waitFor()
 })
 
-test('下载目录返回较晚时保留用户手动选择的导出路径', async t => {
-  const page = await openWorkspace(t, { path, holdExportPath: true })
+test('下载目录返回较晚时保留用户手动选择的导出路径', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path, holdExportPath: true })
   await page.getByRole('button', { name: '导出', exact: true }).click()
   const savePath = page.locator('#export-path')
   await page.waitForFunction(() => !!window.releaseExportPath)
@@ -206,10 +205,10 @@ test('下载目录返回较晚时保留用户手动选择的导出路径', async
   assert.equal(await savePath.inputValue(), 'D:/backup/custom.mawemig')
 })
 
-test('完整导出缺少凭证时保留表单并显示错误原因', async t => {
+test('完整导出缺少凭证时保留表单并显示错误原因', async ({ openWorkspace }) => {
   const reason = '未找到可迁移的 Google 登录凭证。'
   const savePath = 'C:/fixture/antigravity-full.mawemig'
-  const page = await openWorkspace(t, {
+  const page = await openWorkspace({
     path, exportError: reason,
     profiles: [{
       id, app: 'antigravity', name: '测试 A', source: 'managed', root: 'C:/fixture/antigravity',
@@ -239,8 +238,8 @@ test('完整导出缺少凭证时保留表单并显示错误原因', async t => 
   assert.equal(await page.getByText('实例已加密导出', { exact: true }).count(), 0)
 })
 
-test('导出时禁止重复提交和关闭，失败后清空密码并允许重试', async t => {
-  const page = await openWorkspace(t, {
+test('导出时禁止重复提交和关闭，失败后清空密码并允许重试', async ({ openWorkspace }) => {
+  const page = await openWorkspace({
     path, viewport: { width: 720, height: 520 }, exportDelay: 750,
     runtimes: [{ id, state: 'running' }],
     exportError: 'Stop the instance before exporting a migration package.', exportErrorKey: 'migration.stopToExport',
@@ -268,8 +267,8 @@ test('导出时禁止重复提交和关闭，失败后清空密码并允许重�
   assert.deepEqual(await page.evaluate(() => window.testRequests.filter(request => request.action === 'exportInstance').map(request => request.scope)), ['login'])
 })
 
-test('停用的 ChatGPT 实例可以原地更新登录状态，失败时可重试', async t => {
-  const page = await openWorkspace(t, { path, holdLoginUpdateOnce: true, loginUpdateErrorOnce: true })
+test('停用的 ChatGPT 实例可以原地更新登录状态，失败时可重试', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path, holdLoginUpdateOnce: true, loginUpdateErrorOnce: true })
   const entry = page.getByRole('button', { name: '更新凭证', exact: true })
   await entry.click()
   const dialog = page.getByRole('dialog', { name: '更新登录状态', exact: true })
@@ -306,8 +305,8 @@ test('停用的 ChatGPT 实例可以原地更新登录状态，失败时可重�
   ])
 })
 
-test('自动密码默认隐藏，确认保存后才可导出，失败重试必须重新确认', async t => {
-  const page = await openWorkspace(t, { path, exportError: '模拟失败' })
+test('自动密码默认隐藏，确认保存后才可导出，失败重试必须重新确认', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path, exportError: '模拟失败' })
   await page.getByRole('button', { name: '导出', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '导出实例' })
   const shown = dialog.locator('#export-generated')
@@ -333,8 +332,8 @@ test('自动密码默认隐藏，确认保存后才可导出，失败重试必�
   assert.doesNotMatch(await shown.innerText(), /K7MW/)
 })
 
-test('随机数生成和复制失败时支持重试或手动记录，切换模式废弃旧密码', async t => {
-  const page = await openWorkspace(t, { path, generationFailsOnce: true, copyFails: true })
+test('随机数生成和复制失败时支持重试或手动记录，切换模式废弃旧密码', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path, generationFailsOnce: true, copyFails: true })
   await page.getByRole('button', { name: '导出', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '导出实例' })
   await dialog.getByRole('button', { name: '重试' }).click()

@@ -56,25 +56,37 @@ jobs:
             throw "Run this workflow on the stable tag v$version."
           }
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Install Bun and the Rust Tauri CLI from mise.toml
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          node-version: '24'
-          package-manager-cache: false
+          version: '2026.11.2'
+          cache: false
 
       - name: Install build dependencies
         run: |
           $packageManager = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).packageManager
-          npm install --global $packageManager
-          if ($LASTEXITCODE -ne 0) { throw 'pnpm installation failed.' }
-          $npmPrefix = npm prefix --global
-          if ($LASTEXITCODE -ne 0) { throw 'Could not locate globally installed npm commands.' }
-          $env:PATH = "$npmPrefix;$env:PATH"
-          $npmPrefix >> $env:GITHUB_PATH
-          pnpm install --frozen-lockfile
+          if ("bun@$(bun --version)" -ne $packageManager) { throw "Expected $packageManager." }
+          bun install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { throw 'Workspace dependency installation failed.' }
           rustup target add x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Rust target setup failed.' }
+          cargo tauri --version
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri CLI unavailable.' }
+
+      - name: Check the workspace without Node.js on PATH
+        run: |
+          $env:PATH = (($env:PATH -split ';') | Where-Object {
+            $_ -and !(Test-Path -LiteralPath (Join-Path $_ 'node.exe'))
+          }) -join ';'
+          if (Get-Command node -ErrorAction SilentlyContinue) { throw 'Found Node.js on PATH.' }
+          bun run typecheck
+          if ($LASTEXITCODE -ne 0) { throw 'Type check failed.' }
+          bun run test
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+          cargo test --workspace --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }
+          bun run test:ui
+          if ($LASTEXITCODE -ne 0) { throw 'Browser tests failed.' }
 
       - name: Generate release notes
         env:
@@ -98,7 +110,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $notes = Join-Path $env:RUNNER_TEMP 'multiawe-release-notes.md'
-          pnpm desktop:release -GitHubRepository $env:GITHUB_REPOSITORY -Tag $env:GITHUB_REF_NAME -SkipAuthenticode -NotesFile $notes
+          & ./apps/desktop/scripts/release-windows.ps1 -GitHubRepository $env:GITHUB_REPOSITORY -Tag $env:GITHUB_REF_NAME -SkipAuthenticode -NotesFile $notes
           if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
 
       - name: Publish the verified installer as the latest release

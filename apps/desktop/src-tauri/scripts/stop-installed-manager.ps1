@@ -17,7 +17,7 @@ public static extern bool QueryFullProcessImageNameW(Microsoft.Win32.SafeHandles
 '@
 }
 
-function Get-ImagePath($row) {
+function Get-RawImagePath($row) {
     if ($row.ExecutablePath) { return $row.ExecutablePath }
     if (!$script:imageQuery) { $script:imageQuery = New-ImageQuery }
     $handle = $script:imageQuery::OpenProcess(0x1000, 0, $row.ProcessId)
@@ -34,20 +34,32 @@ function Get-ImagePath($row) {
     }
 }
 
+function Get-ImagePath($row) {
+    # CreateProcessW from the CLI can preserve a verbatim Windows path in WMI.
+    $image = Get-RawImagePath $row
+    if ($image -match '^\\\\\?\\[A-Za-z]:\\') { return $image.Substring(4) }
+    if ($image -match '^\\\\\?\\UNC\\') { return '\\' + $image.Substring(8) }
+    return $image
+}
+
 function Get-InstalledProcesses {
-    $rows = Get-CimInstance Win32_Process -Filter "Name = 'multi-awe.exe' OR Name = 'multi-gpt.exe' OR Name = 'node.exe'" -Property Name,ProcessId,ExecutablePath,CreationDate
+    $rows = Get-CimInstance Win32_Process -Filter "Name = 'multi-awe.exe' OR Name = 'multi-gpt.exe' OR Name = 'mawe.exe' OR Name = 'assistant.exe' OR Name = 'node.exe'" -Property Name,ProcessId,ExecutablePath,CreationDate
     foreach ($row in $rows) {
         try {
             $image = Get-ImagePath $row
-            if ($image -notin @($managerExe, $nodeExe, $legacyExe)) { continue }
+            if ($image -notin @($managerExe, $assistantExe, $nodeExe, $legacyExe, $cliExe)) { continue }
             $owner = Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid
             $sameUser = $owner.ReturnValue -eq 0 -and $owner.Sid -eq $currentSid
             $role = 'Unknown'
             if ($sameUser -and !$CheckOnly) {
                 $rowWithArgs = Get-CimInstance Win32_Process -Filter "ProcessId = $($row.ProcessId)" -Property CommandLine
                 if (!$rowWithArgs) { continue }
-                if ($image -eq $legacyExe) {
+                if ($image -eq $cliExe) {
+                    $role = 'Client'
+                } elseif ($image -eq $legacyExe) {
                     $role = 'Forwarder'
+                } elseif ($image -eq $assistantExe) {
+                    if ($rowWithArgs.CommandLine -match $assistantCommand) { $role = 'Sidecar' }
                 } elseif ($image -eq $nodeExe) {
                     # The packaged Node runtime can also be used for arbitrary scripts.
                     if ($rowWithArgs.CommandLine -match $sidecarCommand) { $role = 'Sidecar' }
@@ -97,14 +109,17 @@ function Stop-VerifiedProcess($target) {
 try {
     if ($InstallDir -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { throw 'An absolute installation directory is required.' }
     $managerExe = [IO.Path]::GetFullPath([IO.Path]::Combine($InstallDir, 'multi-awe.exe'))
+    $cliExe = [IO.Path]::GetFullPath([IO.Path]::Combine($InstallDir, 'cli\mawe.exe'))
     $legacyExe = [IO.Path]::GetFullPath([IO.Path]::Combine($InstallDir, 'multi-gpt.exe'))
+    $assistantExe = [IO.Path]::GetFullPath([IO.Path]::Combine($InstallDir, 'assistant-runtime\assistant.exe'))
     $nodeExe = [IO.Path]::GetFullPath([IO.Path]::Combine($InstallDir, 'assistant-runtime\node.exe'))
     $entry = [IO.Path]::GetFullPath([IO.Path]::Combine($InstallDir, 'assistant-runtime\server\dist\index.mjs'))
+    $assistantCommand = '^\s*(?:"[^"]+"|[^\s"]+)(?:\s+--provider-request\s+(?:models|test))?\s*$'
     $programArg = '^\s*(?:"[^"]+"|[^\s"]+)\s+'
-    $sidecarCommand = $programArg + '(?:"' + [regex]::Escape($entry) + '"|' + [regex]::Escape($entry) + ')\s*$'
+    $sidecarCommand = $programArg + '(?:"' + [regex]::Escape($entry) + '"|' + [regex]::Escape($entry) + ')(?:\s+--provider-request\s+(?:models|test))?\s*$'
     $collectorCommand = $programArg + '"?--io-sampling-helper"?(?:\s|$)'
     $helperCommand = $programArg + '"?--(?:instance-trays|appearance-helper|chatgpt-admin|package-launch|package-reopen|isolated-launch)"?(?:\s|$)'
-    if (!@(@($managerExe, $nodeExe, $legacyExe) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count) { exit 0 }
+    if (!@(@($managerExe, $assistantExe, $nodeExe, $legacyExe, $cliExe) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count) { exit 0 }
 
     $targets = @(Get-InstalledProcesses)
     if (!$targets.Count) { exit 0 }
@@ -112,8 +127,10 @@ try {
         if (!@($targets | Where-Object SameUser).Count) { throw 'Cannot verify current-user ownership of an installation file holder.' }
         exit 10
     }
+    # Never interrupt an in-flight CLI operation during an upgrade.
+    if (@($targets | Where-Object Role -eq 'Client').Count) { throw 'Wait for the CLI to finish, then retry.' }
     foreach ($target in $targets | Where-Object Role -eq 'Manager') { Stop-VerifiedProcess $target }
-    # The Node assistant exits on stdin EOF, and even an elevated IO sampler exits
+    # The assistant exits on stdin EOF, and even an elevated IO sampler exits
     # when the manager closes its authenticated pipe. Give both time to clean up.
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     do {

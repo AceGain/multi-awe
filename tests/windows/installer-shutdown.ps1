@@ -5,7 +5,9 @@ $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("multiawe-installer-test-" + [
 $children = New-Object 'Collections.Generic.List[Diagnostics.Process]'
 
 function Start-Fixture($image, $arguments) {
-    $proc = Start-Process -FilePath $image -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    $options = @{}
+    if ($arguments) { $options.ArgumentList = $arguments }
+    $proc = Start-Process -FilePath $image @options -WindowStyle Hidden -PassThru
     $children.Add($proc)
     return $proc
 }
@@ -32,23 +34,39 @@ try {
         $runtime = Join-Path $install 'assistant-runtime'
         $null = New-Item -ItemType Directory -Path $runtime -Force
         $managerExe = Join-Path $install 'multi-awe.exe'
+        $assistantExe = Join-Path $runtime 'assistant.exe'
         $nodeExe = Join-Path $runtime 'node.exe'
         $webViewExe = Join-Path $install 'msedgewebview2.exe'
-        foreach ($image in @($managerExe, $nodeExe, $webViewExe)) { Copy-Item -LiteralPath $binary -Destination $image }
+        foreach ($image in @($managerExe, $assistantExe, $nodeExe, $webViewExe)) { Copy-Item -LiteralPath $binary -Destination $image }
         $webView = Start-Fixture $webViewExe '--type=renderer'
         $manager = Start-Fixture $managerExe '--profile fixture'
         $helper = Start-Fixture $managerExe '--appearance-helper'
+        $assistant = Start-Fixture $assistantExe
+        $probe = Start-Fixture $assistantExe '--provider-request models'
         $server = Start-Fixture $nodeExe ('"' + (Join-Path $runtime 'server\dist\index.mjs') + '"')
         Assert-ExitCode 10 $install -CheckOnly
-        if ($manager.HasExited -or $helper.HasExited -or $server.HasExited) { throw 'Read-only check closed an instance.' }
+        if ($manager.HasExited -or $helper.HasExited -or $server.HasExited -or $assistant.HasExited -or $probe.HasExited) { throw 'Read-only check closed an instance.' }
         Assert-ExitCode 0 $install
-        if (!$manager.HasExited -or !$helper.HasExited -or !$server.HasExited) { throw 'An installed file is still in use.' }
+        if (!$manager.HasExited -or !$helper.HasExited -or !$server.HasExited -or !$assistant.HasExited -or !$probe.HasExited) { throw 'An installed file is still in use.' }
         Assert-ExitCode 0 $install -CheckOnly
         if ($peer.HasExited -or $webView.HasExited) { throw 'An unrelated process was affected.' }
     }
     $devNode = Start-Fixture $nodeExe ('"' + (Join-Path $peerDir 'index.mjs') + '"')
     Assert-ExitCode 1 $install
     if ($devNode.HasExited) { throw 'An unrelated Node program was closed.' }
+    $devNode.Kill()
+    $devNode.WaitForExit()
+    $null = New-Item -ItemType Directory -Path (Join-Path $install 'cli')
+    $cliExe = Join-Path $install 'cli\mawe.exe'
+    Copy-Item -LiteralPath $binary -Destination $cliExe
+    $busy = Start-Fixture $cliExe 'instance list --json'
+    $manager = Start-Fixture $managerExe '--cli-background'
+    Assert-ExitCode 1 $install
+    if ($busy.HasExited -or $manager.HasExited) { throw 'An active CLI operation was interrupted.' }
+    $busy.Kill()
+    $busy.WaitForExit()
+    Assert-ExitCode 0 $install
+    if (!$manager.HasExited) { throw 'Manager remained after CLI exit.' }
     Write-Output 'Installer process scope, read-only checks and cleanup passed.'
 } finally {
     foreach ($proc in $children) {

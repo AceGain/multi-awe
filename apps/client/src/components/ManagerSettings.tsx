@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { useForm, useStore } from '@tanstack/react-form'
 import { SettingsSchema, type Settings } from '@multi-awe/shared'
@@ -22,12 +22,17 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
   const manager = useManagerStore()
   const [error, setError] = useState('')
   const persisted = useRef(false)
+  const [original, setOriginal] = useState(settings)
+  const revision = useRef(manager.config?.revision)
   const form = useForm({
-    defaultValues: settings,
+    defaultValues: original,
     validators: { onSubmit: v.config(SettingsSchema, { lang: locale }) },
     onSubmit: async ({ value }) => {
       setError('')
-      try { persisted.current = !!await manager.saveSettings(value, 'caller') }
+      try {
+        persisted.current = !!await manager.saveSettings(value, 'caller', revision.current)
+        if (persisted.current) form.reset(value)
+      }
       catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     },
   })
@@ -40,6 +45,14 @@ export default function ManagerSettings({ settings }: { settings: Settings }) {
   }
 
   const dirty = useStore(form.store, state => !state.isDefaultValue)
+  useEffect(() => {
+    if (dirty) return
+    revision.current = manager.config?.revision
+    if (JSON.stringify(original) !== JSON.stringify(settings)) {
+      setOriginal(settings)
+      form.reset(settings)
+    }
+  }, [dirty, manager.config?.revision, original, settings, form])
   const busy = !!manager.busy.settings
   async function save() {
     persisted.current = false

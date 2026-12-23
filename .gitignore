@@ -1,5 +1,6 @@
 node_modules/
 dist/
+apps/client/dist-test/
 target/
 *.local
 .env
@@ -23,3 +24,6 @@ credentials.json
 !packages/engine/tests/fixtures/antigravity-data-v3-725e43a.mawemig
 !packages/engine/tests/fixtures/claude-data-v3-725e43a.mawemig
 !packages/engine/tests/fixtures/claude-data-v3-7a9c7a9.mawemig
+
+apps/desktop/src-tauri/cli-resources/
+apps/desktop/src-tauri/.cli-*/

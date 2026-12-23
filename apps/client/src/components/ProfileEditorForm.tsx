@@ -21,6 +21,7 @@ import { useTranslate } from '@/i18n'
 type EditorSource = ProfileInput['source'] | 'migration'
 type ImportRequest = Extract<Request, { action: 'importInstance' }>
 export type ProfileEditorProps = {
+  migration?: boolean
   defaults: ProfileInput
   editing: boolean
   lockApp: boolean
@@ -33,11 +34,11 @@ export type ProfileEditorProps = {
   browseRoot: () => Promise<string | null>
 }
 
-export default function ProfileEditorForm({ defaults, editing, lockApp, suggestName, saving, defaultRoot, close, save, importProfile, browseRoot }: ProfileEditorProps) {
+export default function ProfileEditorForm({ migration, defaults, editing, lockApp, suggestName, saving, defaultRoot, close, save, importProfile, browseRoot }: ProfileEditorProps) {
   const t = useTranslate()
   const { locale } = usePreferencesStore()
   const [app, setApp] = useState(defaults.app)
-  const [source, setSource] = useState<EditorSource>(defaults.source)
+  const [source, setSource] = useState<EditorSource>(migration ? 'migration' : defaults.source)
   const manager = useManagerStore()
   const report = manager.sources.find(item => item.app === app)
   const sourceOptions = !editing && source === 'default' && !!report && (report.hidden || !!report.issue

@@ -31,7 +31,7 @@ function Assert-Directory([string] $path) {
 }
 
 function Get-ManagedPath([string] $base, [string] $name) {
-    if ($name -notmatch '^(?:multi-awe\.exe|multi-gpt\.exe|uninstall\.exe|\.multiawe-files\.json|assistant-runtime\\.+)$' -or
+    if ($name -notmatch '^(?:multi-awe\.exe|multi-gpt\.exe|uninstall\.exe|\.multiawe-files\.json|cli\\mawe\.exe|skills\\multiawe\\(?:SKILL\.md|references\\(?:commands|errors|workflows)\.md)|licenses\\(?:multiawe|tauri-installer|astryx|lobe-icons|geist|inter)\.txt|assistant-runtime\\.+)$' -or
             $name -match '[/:*?"<>|\x00-\x1f]|(?:^|\\)(?:\.{1,2}|[^\\]*[. ])(?:\\|$)|\\\\') {
         throw "Unexpected installer file: $name"
     }
@@ -184,7 +184,9 @@ try {
     } elseif ($Action -eq 'Apply') {
         $names = @(Get-Files $payload | ForEach-Object { $_.Substring($payload.Length + 1) })
         if ('multi-awe.exe' -notin $names -or 'uninstall.exe' -notin $names -or
-                'assistant-runtime\node.exe' -notin $names -or 'assistant-runtime\server\dist\index.mjs' -notin $names) {
+                'multi-gpt.exe' -notin $names -or 'cli\mawe.exe' -notin $names -or
+                'skills\multiawe\SKILL.md' -notin $names -or
+                @($names | Where-Object { $_ -like 'assistant-runtime\*' }).Count -gt 0) {
             throw 'The staged installer is incomplete.'
         }
         $current = Get-ManagedPath $root $manifestName

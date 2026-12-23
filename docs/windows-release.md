@@ -30,24 +30,31 @@ Windows 使用一个 NSIS EXE 安装和更新。当前工作流跳过 Windows Au
 | 位置 | 修改内容 |
 |---|---|
 | `package.json` | 根包的 `version`，版本标签以此为准。 |
-| `apps/client/package.json`、`apps/agent/package.json`、`apps/desktop/package.json`、`packages/shared/package.json` | 各工作区包的 `version`。 |
+| `apps/client/package.json`、`apps/desktop/package.json`、`packages/shared/package.json` | 各工作区包的 `version`。 |
 | `apps/desktop/src-tauri/tauri.conf.json` | 桌面产品的 `version`。 |
-| `apps/desktop/src-tauri/Cargo.toml`、`Cargo.lock` | Rust 桌面包 `multi-awe` 的版本。检查锁文件差异仅包含本次预期的变更。 |
+| `apps/desktop/src-tauri/Cargo.toml`、`Cargo.lock` | 同步更新 apps/cli 和 packages/cli-protocol 两个 Cargo 包以及桌面包 `multi-awe` 的版本。检查锁文件差异仅包含本次预期的变更。 |
 
 旧版应用内更新依赖现有的公钥、[更新清单地址](https://github.com/AceGain/multi-awe/releases/latest/download/latest.json)和安装包命名规则。覆盖升级依赖产品名、应用标识及 NSIS 安装记录。如果发版涉及改名、搬迁仓库或改动安装器，在打标签前用已有版本验证这些兼容条件。
 
-本地使用 Windows x64、Rust MSVC 构建工具和 x64 Node.js。`node.exe` 同目录需要有配套的 `LICENSE`。pnpm 版本跟随 `package.json` 的 `packageManager`。
+本地和 CI 均使用 mise 按 `mise.toml` 安装 Bun 和 Rust Tauri CLI。准备 Windows x64 和 Rust MSVC 构建工具。升级 Bun 时同步更新 `package.json` 的 `packageManager`。
 
 ~~~powershell
-pnpm install --frozen-lockfile
-pnpm test
-pnpm desktop:build --target x86_64-pc-windows-msvc --bundles nsis
+mise install
+bun install --frozen-lockfile
+bun run typecheck
+bun run test
+bun run test:ui
+bun run desktop:build --target x86_64-pc-windows-msvc --bundles nsis
+cargo test --workspace --locked
+powershell.exe -NoProfile -File tests/windows/cli.ps1 -Root apps/desktop/src-tauri/cli-resources
 cargo test --locked --release --target x86_64-pc-windows-msvc -p multi-awe --test updater
 ~~~
 
+构建生成 CLI、Skill 和许可文件。发布脚本验证 CLI 版本和命令结构，并在启用 Windows 签名时校验 CLI 签名。隔离安装后可运行 tests/windows/cli.ps1 -Root <安装目录> -WithManager 检查实际通信与审批。
+
 在 Windows Sandbox 或测试机完成本地验收。先从官方 Release 安装上一版。运行候选安装包并选择「更新」，确认版本已变化、沿用原安装目录、测试资料仍可使用。再次运行同版本安装包，确认按钮仍显示「更新」。涉及安装器变更时也测试首次安装、含空格的自定义目录、WebView2 补装、旧 MSI 迁移及从 Windows「已安装的应用」卸载。应用内更新另按[隔离源验证](#用隔离源验证应用内升级)执行，正式下载地址在发布后再验。
 
-全新安装默认使用当前用户的 `%LOCALAPPDATA%\Programs\MultiAWE`，已登记的 EXE 版本沿用原目录。旧 MSI 迁移由用户确认。升级会等待占用程序文件的管理器和助手退出，保存待替换文件与安装注册表记录。若写入中断，下次运行安装包会先恢复原记录。后续升级使用已登记的程序文件清单清理过期文件。
+全新安装默认使用当前用户的 `%LOCALAPPDATA%\Programs\MultiAWE`，已登记的 EXE 版本沿用原目录。旧 MSI 迁移由用户确认。升级会等待占用程序文件的管理器和旧版助手退出，检测到正在执行的 CLI 时提示稍后重试，保存待替换文件与安装注册表记录。若写入中断，下次运行安装包会先恢复原记录。后续升级使用已登记的程序文件清单清理过期文件。
 
 以下脚本覆盖安装器的文件占用、进程退出、回滚及资料隔离。运行之前先完成桌面构建。
 
@@ -96,7 +103,7 @@ try {
 
 1. 用 AceGain 打开 CLI 返回的运行链接，确认任务为 **Publish Windows release**，标签和提交与刚推送的版本相符。
 2. 任务显示 **Waiting** 时，选择 **Review deployments → release → Approve and deploy**。AceGain 自己触发的发版也要执行这一步。
-3. 审批后，Windows 运行器签出版本标签，安装锁定的依赖并生成发布说明。工作流调用 `pnpm desktop:release`，传入目标仓库、版本标签、发布说明和 `-SkipAuthenticode`，然后发布为 **Latest**。构建脚本只在签名步骤向 Tauri CLI 提供私钥。验签测试以 1.10.0 为基线，并确认修改过的安装包或版本无法通过校验。
+3. 审批后，Windows 运行器签出版本标签，安装锁定的依赖并生成发布说明。工作流直接调用 `apps/desktop/scripts/release-windows.ps1`，传入目标仓库、版本标签、发布说明和 `-SkipAuthenticode`，然后发布为 **Latest**。构建脚本只在签名步骤向 Tauri CLI 提供私钥。验签测试以 1.10.0 为基线，并确认修改过的安装包或版本无法通过校验。
 4. 确认运行成功，再打开对应的 GitHub Release。发版工作流会上传下列三个附件。EXE 和 `.sig` 在构建输出的版本子目录内，`latest.json` 在其上一层，Release 页面把三者列为同级附件。
 
 | 发行附件 | 用途 |
@@ -123,7 +130,7 @@ try {
 选两个递增且高于 1.10.0 的测试版本，两者使用同一个测试 HTTPS 地址和测试密钥。先将测试私钥和密码提供给当前进程的 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，并指定测试公钥文件。
 
 ~~~powershell
-pnpm desktop:release -BaseUrl https://test.example.com/multiawe -UpdaterPublicKey C:\release\test.pub -SkipAuthenticode
+bun run desktop:release -BaseUrl https://test.example.com/multiawe -UpdaterPublicKey C:\release\test.pub -SkipAuthenticode
 ~~~
 
 脚本输出到 `dist/publish/<版本>/windows/x64`，其中安装包及签名位于 `<版本>/` 子目录内。先上传当前版本的 EXE 和 `.sig`，再替换测试源上 `windows/x64/latest.json`。安装旧测试版后，重复这个顺序发布新测试版，再从应用内下载、安装并检查重启结果。

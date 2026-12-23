@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { openWorkspace } from './workspace.mjs'
+import { test } from './workspace.mjs'
 
 const original = {
   id: '33333333-3333-4333-8333-333333333333', name: '原版账号', app: 'chatgpt',
@@ -8,25 +7,25 @@ const original = {
 }
 const source = { app: 'chatgpt', pending: false, hidden: false, issue: null, suggestions: [], root: null }
 const button = (page, name) => page.getByRole('button', { name, exact: true })
-async function open(t, options) {
-  const page = await openWorkspace(t, options)
+async function open(openWorkspace, options) {
+  const page = await openWorkspace(options)
   page.setDefaultTimeout(6500)
   return page
 }
 
-test('upgrade review only attaches chosen sources and never starts them', async t => {
-  const page = await open(t, { sources: [{ ...source, pending: true }, { ...source, app: 'claude', pending: true }] })
+test('upgrade review only attaches chosen sources and never starts them', async ({ openWorkspace }) => {
+  const page = await open(openWorkspace, { sources: [{ ...source, pending: true }, { ...source, app: 'claude', pending: true }] })
   const dialog = page.getByRole('alertdialog', { name: '发现尚未接入的源实例' })
   await dialog.getByRole('checkbox', { name: 'Claude' }).click()
   await button(dialog, '接入所选应用').click()
   await dialog.waitFor({ state: 'detached' })
-  await page.locator('[data-profile-id]').filter({ hasText: 'claude A' }).waitFor()
+  await page.locator('[data-profile-id]').filter({ hasText: 'Claude Origin' }).waitFor()
   const requests = await page.evaluate(() => window.testRequests.filter(r => ['start', 'reviewSources', 'saveProfile'].includes(r.action)))
   assert.deepEqual(requests, [{ action: 'reviewSources', selected: ['claude'] }])
 })
 
-test('source detail hides instead of deleting, then restores from the editor with the same ID', async t => {
-  const page = await open(t, { path: '/instances/' + original.id, profiles: [original], sources: [source] })
+test('source detail hides instead of deleting, then restores from the editor with the same ID', async ({ openWorkspace }) => {
+  const page = await open(openWorkspace, { path: '/instances/' + original.id, profiles: [original], sources: [source] })
   await button(page, '隐藏源实例').click()
   const confirmation = page.getByRole('alertdialog')
   await confirmation.getByText(/暂停登录维护/).waitFor()
@@ -40,8 +39,8 @@ test('source detail hides instead of deleting, then restores from the editor wit
   assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => ['setSourceVisible', 'removeProfile'].includes(r.action)).map(r => r.visible)), [false, true])
 })
 
-test('本机环境收起安装路径并保留源实例的确认、隐藏和重新接入操作', async t => {
-  const page = await open(t, { path: '/settings/environment', profiles: [original], sources: [source] })
+test('本机环境收起安装路径并保留源实例的确认、隐藏和重新接入操作', async ({ openWorkspace }) => {
+  const page = await open(openWorkspace, { path: '/settings/environment', profiles: [original], sources: [source] })
   const apps = page.getByRole('region', { name: '应用检测' })
   const chatgpt = apps.locator('summary').filter({ hasText: 'ChatGPT' })
   await chatgpt.getByText('已接入', { exact: true }).waitFor()
@@ -60,8 +59,8 @@ test('本机环境收起安装路径并保留源实例的确认、隐藏和重�
   assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => r.action === 'setSourceVisible').map(r => r.visible)), [false, true])
 })
 
-test('unavailable app disables launch and allows validated folder repair through settings', async t => {
-  const page = await open(t, { profiles: [{ ...original, app: 'antigravity' }],
+test('unavailable app disables launch and allows validated folder repair through settings', async ({ openWorkspace }) => {
+  const page = await open(openWorkspace, { profiles: [{ ...original, app: 'antigravity' }],
     sources: [{ ...source, app: 'antigravity', issue: 'invalidRoot', root: 'C:/old' }] })
   const card = page.locator('[data-profile-id]')
   await card.getByText('未检测到应用').waitFor()
@@ -75,8 +74,8 @@ test('unavailable app disables launch and allows validated folder repair through
   assert.equal(await page.evaluate(() => window.testRequests.some(r => r.action === 'saveSettings')), false)
 })
 
-test('reopening from tray discovers again and an existing source links to details', async t => {
-  const page = await open(t, { profiles: [original], sources: [source] })
+test('reopening from tray discovers again and an existing source links to details', async ({ openWorkspace }) => {
+  const page = await open(openWorkspace, { profiles: [original], sources: [source] })
   await page.locator('[data-profile-id]').waitFor()
   await page.evaluate(() => {
     window.emitDesktopEvent('hidden-to-tray')
@@ -90,8 +89,8 @@ test('reopening from tray discovers again and an existing source links to detail
   await page.waitForURL('**/#/instances/' + original.id)
 })
 
-test('deferring upgrade does not opt in or suppress a source on refresh', async t => {
-  const page = await open(t, { sources: [{ ...source, pending: true }] })
+test('deferring upgrade does not opt in or suppress a source on refresh', async ({ openWorkspace }) => {
+  const page = await open(openWorkspace, { sources: [{ ...source, pending: true }] })
   const dialog = page.getByRole('alertdialog', { name: '发现尚未接入的源实例' })
   await button(dialog, '稍后').click()
   await dialog.waitFor({ state: 'detached' })
@@ -100,8 +99,8 @@ test('deferring upgrade does not opt in or suppress a source on refresh', async 
   assert.equal(await page.evaluate(() => window.testRequests.some(r => ['reviewSources', 'setSourceVisible'].includes(r.action))), false)
 })
 
-test('missing Windows package gives recovery instructions without a raw executable picker', async t => {
-  const page = await open(t, { sources: [{ ...source, issue: 'registration' }] })
+test('missing Windows package gives recovery instructions without a raw executable picker', async ({ openWorkspace }) => {
+  const page = await open(openWorkspace, { sources: [{ ...source, issue: 'registration' }] })
   await button(page, '新增').click()
   const dialog = page.getByRole('dialog', { name: '新增实例' })
   await dialog.getByRole('radio', { name: '源实例' }).click()

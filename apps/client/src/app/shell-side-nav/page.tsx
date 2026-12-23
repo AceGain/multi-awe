@@ -4,16 +4,15 @@ import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import { ContextMenu } from '@astryxdesign/core/ContextMenu'
 import { Divider } from '@astryxdesign/core/Divider'
 import { Icon } from '@astryxdesign/core/Icon'
-import { IconButton } from '@astryxdesign/core/IconButton'
 import { useAppShellMobile } from '@astryxdesign/core/AppShell'
 import { MoreMenu } from '@astryxdesign/core/MoreMenu'
 import { useResizable } from '@astryxdesign/core/Resizable'
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
-import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack'
+import { VStack } from '@astryxdesign/core/Stack'
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router'
 import { appLabels, ProfileAppSchema, type Profile } from '@multi-awe/shared'
-import { ArrowLeft, Bot, Boxes, Crosshair, FolderOpen, Info, PanelLeft, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
+import { ArrowLeft, Boxes, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
 import SettingsNavigation, { SettingsFooter } from '@/app/settings/SettingsNavigation'
 import { settingsSectionForPath } from '@/app/settings/panels'
 import CommandSearchInput from '@/components/CommandSearchInput'
@@ -28,7 +27,6 @@ import { navigationLabels, shortcutLabel, type NavigationAction } from '@/lib/na
 import { settingsPaths, useLeaveSettings, useOpenSettings } from '@/lib/settings-navigation'
 
 const links = [
-  { id: '/assistant', label: 'assistant.title', icon: Bot },
   { id: '/instances', label: 'instances.title', icon: Boxes },
 ] as const
 
@@ -190,13 +188,10 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
     closeDrawer()
     leaveSettings()
   }} />
-  const toggle = <IconButton label={t('workspace.toggleSidebar')} tooltip={t('workspace.toggleSidebarShortcut')}
-    variant="ghost" size="sm" icon={<Icon icon={PanelLeft} size="sm" />} onClick={() => setCollapsed(!collapsed)} />
   return <SideNav aria-label={t(settings ? 'settings.categories' : 'sidebar.workspaceNavigation')}
     collapsible={{ isCollapsed: collapsed, onCollapsedChange: setCollapsed, hasButton: false }}
     resizable={isMobile ? false : sidebar}
-    header={settings && (collapsed ? <VStack align="center" gap={1}>{toggle}{back}</VStack> :
-      <HStack align="center" gap={1}><StackItem size="fill">{back}</StackItem>{!isMobile && toggle}</HStack>)}
+    header={settings && back}
     footer={settings ? <SettingsFooter section={settingsSectionForPath(pathname)} closeDrawer={closeDrawer} /> : <SideNavSection title={t('settings.title')} isHeaderHidden>
       <SideNavItem {...shortcutProps('settings')} href={'#' + settingsPaths.general}
         icon={<Icon icon={Settings} size="sm" />} onClick={event => {
@@ -214,7 +209,7 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
         <SideNavItem {...shortcutProps('search')} aria-haspopup="dialog" aria-expanded={commandOpen}
           icon={<Icon icon={Search} size="sm" />} onClick={search} />
         {links.map(({ id, icon }) => <SideNavItem key={id} href={'#' + id}
-          {...shortcutProps(id === '/instances' ? 'instances' : 'assistant',
+          {...shortcutProps('instances',
             id === '/instances' && <Badge variant="neutral" label={String(manager.profiles.length)} />)}
           isSelected={!!matchPath(id, pathname)} icon={<Icon icon={icon} size="sm" />} onClick={closeDrawer}
           aria-description={id === '/instances' ? t('sidebar.instanceCount', { count: manager.profiles.length }) : undefined} />)}

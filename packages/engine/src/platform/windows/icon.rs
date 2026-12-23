@@ -19,7 +19,9 @@ fn template(app: &str) -> Result<&'static [u8]> {
 }
 
 fn publish(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
-    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    // A taskbar cache name already contains two hashes. Appending a UUID can
+    // exceed MAX_PATH in MoveFileExW even when the final icon fits.
+    let temp = path.with_file_name(format!("{}.tmp", uuid::Uuid::new_v4()));
     let result = write(&temp).and_then(|()| super::paths::replace(&temp, path, None));
     if result.is_err() {
         let _ = fs::remove_file(temp);

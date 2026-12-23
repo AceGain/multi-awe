@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { openWorkspace } from './workspace.mjs'
+import { test } from './workspace.mjs'
 
 const chat = '11111111-1111-4111-8111-111111111111'
 const antigravity = '22222222-2222-4222-8222-222222222222'
 const claude = '33333333-3333-4333-8333-333333333333'
 
-async function openMaintenance(t) {
+async function openMaintenance(openWorkspace) {
   const profiles = [[chat, 'chatgpt', 'Work'], [antigravity, 'antigravity', 'Home'], [claude, 'claude', 'Other']]
     .map(([id, app, name]) => ({
       id, app, name, color: '#be185d', note: '', source: 'managed', root: 'C:/fixture/' + id,
       proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01T00:00:00Z',
     }))
-  const page = await openWorkspace(t, { profiles })
+  const page = await openWorkspace({ profiles })
   await page.evaluate(ids => {
     const state = window.maintenanceFixture = {
       enabledIds: [], intervalDays: 3,
@@ -51,8 +50,8 @@ async function openMaintenance(t) {
   return { page, panel, work, home }
 }
 
-test('maintenance groups instances by app and keeps optional details out of idle rows', async t => {
-  const { page, panel, work, home } = await openMaintenance(t)
+test('maintenance groups instances by app and keeps optional details out of idle rows', async ({ openWorkspace }) => {
+  const { page, panel, work, home } = await openMaintenance(openWorkspace)
   for (const [app, name] of [['ChatGPT', 'Work'], ['Antigravity', 'Home']]) {
     const group = panel.getByRole('region', { name: app, exact: true })
     assert.equal(await group.getByRole('heading', { name: app }).count(), 1)
@@ -76,8 +75,8 @@ test('maintenance groups instances by app and keeps optional details out of idle
   assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth))
 })
 
-test('maintenance defaults to off, validates its interval and keeps unsaved selections while polling', async t => {
-  const { page, panel, work, home } = await openMaintenance(t)
+test('maintenance defaults to off, validates its interval and keeps unsaved selections while polling', async ({ openWorkspace }) => {
+  const { page, panel, work, home } = await openMaintenance(openWorkspace)
   assert.equal(await panel.getByRole('region', { name: 'Other' }).count(), 0)
   assert.equal(await work.getByRole('checkbox').isChecked(), false)
   assert.equal(await home.getByRole('checkbox').isChecked(), false)
@@ -100,8 +99,8 @@ test('maintenance defaults to off, validates its interval and keeps unsaved sele
   ])
 })
 
-test('one-time maintenance shows provider outcomes without enabling a schedule and supports retry', async t => {
-  const { page, panel, work, home } = await openMaintenance(t)
+test('one-time maintenance shows provider outcomes without enabling a schedule and supports retry', async ({ openWorkspace }) => {
+  const { page, panel, work, home } = await openMaintenance(openWorkspace)
   await page.evaluate(() => { window.failNextMaintenance = true })
   await work.getByRole('button', { name: '立即执行' }).click()
   await panel.getByRole('alert').filter({ hasText: '客户端暂不可用' }).waitFor()

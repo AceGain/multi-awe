@@ -6,7 +6,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-html:has(.desktop-shell) {
+html:has(.workspace-shell) {
   --window-titlebar-height: 36px;
   --modal-height: calc(100dvh - 2 * (var(--window-titlebar-height) + var(--spacing-2)));
 }
@@ -17,7 +17,7 @@ body::after {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: 49; /* Just below the assistant's portalled dialogs (z-50). */
+  z-index: 49; /* Just below the portalled dialogs (z-50). */
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
@@ -63,7 +63,7 @@ html:has(.desktop-shell) :is([data-slot="dialog-content"], [data-slot="alert-dia
   overflow-y: auto;
 }
 
-html:has(.desktop-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
+html:has(.workspace-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
   inset-block-start: var(--window-titlebar-height);
   height: calc(100dvh - var(--window-titlebar-height));
 }
@@ -195,7 +195,7 @@ html:has(.desktop-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
       --scroll-ink: color-mix(in srgb, var(--color-text-secondary) 36%, transparent);
     }
 
-    /* Keep hover animation local even in a long assistant conversation. */
+    /* Keep hover animation local to the current item. */
     & > * { --scroll-ink: initial; }
 
     @media (prefers-reduced-motion: no-preference) {
@@ -282,11 +282,10 @@ html:has(.desktop-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
   }
 }
 
-.window-titlebar-drag {
+.window-titlebar-brand {
   display: flex;
-  flex: 1;
   align-items: center;
-  min-width: 0;
+  padding-inline-end: var(--spacing-2);
   font-family: "Segoe UI", var(--font-family-body), sans-serif;
   font-size: 12px;
   font-weight: 400;
@@ -295,6 +294,7 @@ html:has(.desktop-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
 .window-titlebar-controls {
   display: flex;
   align-items: stretch;
+  margin-inline-start: auto;
 }
 
 .window-titlebar button {
@@ -308,8 +308,9 @@ html:has(.desktop-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
   cursor: default;
 }
 
-.window-titlebar button.window-titlebar-menu {
-  width: 36px;
+.window-titlebar :is(button.window-titlebar-menu, button.window-titlebar-toggle) {
+  width: var(--window-titlebar-height);
+  height: var(--window-titlebar-height);
 }
 
 .window-titlebar .window-titlebar-close {

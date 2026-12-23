@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import appIcon from '../../../desktop/src-tauri/icons/32x32.png'
 import { useTranslate } from '@/i18n'
+import { desktop } from '@/services/native'
 
 type WindowButton = 'menu' | 'minimize' | 'maximize' | 'close'
 type Interaction = { button: WindowButton; state: 'hovered' | 'pressed' } | null
@@ -25,7 +26,16 @@ function report(error: unknown) {
   console.warn('Window title bar:', error)
 }
 
-export default function WindowTitleBar() {
+export default function WindowTitleBar({ children }: { children: ReactNode }) {
+  const content = <>
+    <strong className="window-titlebar-brand" data-tauri-drag-region>MultiAWE</strong>
+    {children}
+  </>
+  return desktop ? <DesktopTitleBar>{content}</DesktopTitleBar> :
+    <header className="window-titlebar ps-3">{content}</header>
+}
+
+function DesktopTitleBar({ children }: { children: ReactNode }) {
   const t = useTranslate()
   const [appWindow] = useState(getCurrentWindow)
   const [maximized, setMaximized] = useState(false)
@@ -71,6 +81,8 @@ export default function WindowTitleBar() {
     const bar = titleBar.current
     if (!bar) return
     const buttons = Array.from(bar.querySelectorAll<HTMLButtonElement>('[data-window-button]'))
+    const toggle = bar.querySelector<HTMLElement>('.window-titlebar-toggle')!
+    const brand = bar.querySelector<HTMLElement>('.window-titlebar-brand')!
     let previous = ''
     const updateBounds = () => {
       // The native hit areas use physical pixels, including on scaled displays.
@@ -80,7 +92,8 @@ export default function WindowTitleBar() {
         const { left, right } = button.getBoundingClientRect()
         return [button.dataset.windowButton + 'Width', Math.round(right * scale) - Math.round(left * scale)]
       }))
-      const bounds = { height, ...widths }
+      const { left, right } = toggle.getBoundingClientRect()
+      const bounds = { height, ...widths, sidebar: [Math.round(left * scale), Math.round(right * scale)] }
       const key = JSON.stringify(bounds)
       if (key === previous) return
       previous = key
@@ -88,6 +101,8 @@ export default function WindowTitleBar() {
     }
     const observer = new ResizeObserver(updateBounds)
     observer.observe(bar)
+    observer.observe(brand)
+    observer.observe(toggle)
     buttons.forEach(button => observer.observe(button))
     window.addEventListener('resize', updateBounds)
     updateBounds()
@@ -95,7 +110,7 @@ export default function WindowTitleBar() {
       observer.disconnect()
       window.removeEventListener('resize', updateBounds)
       void invoke('set_titlebar_bounds', {
-        height: 0, menuWidth: 0, minimizeWidth: 0, maximizeWidth: 0, closeWidth: 0,
+        height: 0, menuWidth: 0, minimizeWidth: 0, maximizeWidth: 0, closeWidth: 0, sidebar: [0, 0],
       }).catch(report)
     }
   }, [])
@@ -114,12 +129,15 @@ export default function WindowTitleBar() {
   }
 
   const maximizeLabel = t(maximized ? 'window.restore' : 'window.maximize')
-  return <div ref={titleBar} className="window-titlebar" data-focused={focused} data-acrylic={acrylic || undefined}>
+  return <div ref={titleBar} className="window-titlebar" data-focused={focused} data-acrylic={acrylic || undefined}
+    data-tauri-drag-region onContextMenu={event => {
+      if (event.target instanceof Element && event.target.hasAttribute('data-tauri-drag-region')) openSystemMenu(event)
+    }}>
     <button type="button" className="window-titlebar-menu" {...buttonState('menu')} aria-label={t('window.systemMenu')}
       aria-keyshortcuts="Alt+Space" title={t('window.systemMenu')} onClick={() => openSystemMenu()} onContextMenu={openSystemMenu}>
       <img src={appIcon} alt="" width={16} height={16} draggable={false} />
     </button>
-    <div className="window-titlebar-drag" data-tauri-drag-region="deep" onContextMenu={openSystemMenu}>MultiAWE</div>
+    {children}
     <div className="window-titlebar-controls">
       <button type="button" {...buttonState('minimize')} aria-label={t('window.minimize')} title={t('window.minimize')}
         onClick={() => void appWindow.minimize().catch(report)}>

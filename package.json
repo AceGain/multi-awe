@@ -1,20 +1,27 @@
 {
   "name": "multi-awe",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "license": "MIT",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "bun@1.5.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "trustedDependencies": [],
   "scripts": {
-    "typecheck": "pnpm --filter @multi-awe/shared typecheck && pnpm --filter @multi-awe/agent typecheck && pnpm --filter @multi-awe/client typecheck",
-    "build": "pnpm --filter @multi-awe/shared build && pnpm --filter @multi-awe/agent build && pnpm --filter @multi-awe/client build",
-    "icons:generate": "node apps/client/scripts/generate-instance-icons.mjs",
+    "typecheck": "bun run --cwd packages/shared typecheck && bun run --cwd apps/client typecheck",
+    "build": "bun run --cwd packages/shared build && bun run --cwd apps/client build",
+    "icons:generate": "bun apps/client/scripts/generate-instance-icons.mjs",
     "test:windows": "cargo test -p multi-awe-engine --test windows -- --test-threads=1",
     "test:engine": "cargo test -p multi-awe-engine",
     "test:windows:live": "cargo test -p multi-awe-engine --test live -- --ignored --test-threads=1",
-    "desktop:build": "pnpm --filter @multi-awe/desktop tauri build",
+    "desktop:build": "bun run --cwd apps/desktop build",
     "desktop:release": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/desktop/scripts/release-windows.ps1",
-    "dev": "pnpm --filter @multi-awe/desktop dev",
-    "test": "node --experimental-strip-types --test tests/shared.test.mjs && pnpm --filter @multi-awe/client test && pnpm --filter @multi-awe/agent test",
-    "types:generate": "cargo test -p multi-awe-engine --lib models::bindings::export_types"
+    "dev": "bun run --cwd apps/desktop dev",
+    "test": "bun test ./tests/shared.test.mjs && bun run --cwd apps/client test",
+    "types:generate": "cargo test -p multi-awe-engine --lib models::bindings::export_types",
+    "test:ui": "bun run --cwd apps/client test:ui",
+    "test:cli": "cargo test -p mawe -p mawe-protocol"
   }
 }

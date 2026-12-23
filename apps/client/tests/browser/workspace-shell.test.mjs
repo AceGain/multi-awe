@@ -1,9 +1,29 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { openWorkspace } from './workspace.mjs'
+import { test } from './workspace.mjs'
 
-test('桌面标题栏随系统状态切换还原按钮，工作区保持在可视范围内', async t => {
-  const page = await openWorkspace(t, { viewport: { width: 720, height: 520 } })
+test('工作区和设置共用品牌右侧的标题栏开关，点击区域与原生标题栏对齐', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
+  const bar = page.locator('.window-titlebar')
+  const toggle = page.getByRole('button', { name: '展开或折叠侧栏' })
+  const brand = await bar.getByText('MultiAWE', { exact: true }).boundingBox()
+  const button = await toggle.boundingBox()
+  assert.equal(button.x, brand.x + brand.width)
+  assert.equal(button.y, brand.y)
+  assert.equal(button.height, brand.height)
+  assert.deepEqual(await page.evaluate(() => window.titlebarBounds.sidebar),
+    [Math.round(button.x), Math.round(button.x + button.width)])
+  await toggle.click()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  await page.keyboard.press('Control+,')
+  await page.getByRole('navigation', { name: '设置分类' }).waitFor()
+  assert.deepEqual(await toggle.boundingBox(), button)
+  await toggle.click()
+  await page.getByRole('combobox', { name: '搜索设置' }).waitFor()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+})
+
+test('桌面标题栏随系统状态切换还原按钮，工作区保持在可视范围内', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ viewport: { width: 720, height: 520 } })
   const maximize = page.getByRole('button', { name: '最大化窗口' })
   const restore = page.getByRole('button', { name: '还原窗口' })
   await maximize.press('Enter')
@@ -25,8 +45,8 @@ test('桌面标题栏随系统状态切换还原按钮，工作区保持在可�
   assert.equal(await page.getByRole('dialog', { name: '设置', exact: true }).count(), 0)
 })
 
-test('桌面标题栏的透明效果遵循窗口焦点和系统偏好', async t => {
-  const page = await openWorkspace(t, { theme: 'light', titlebarAcrylic: true })
+test('桌面标题栏的透明效果遵循窗口焦点和系统偏好', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ theme: 'light', titlebarAcrylic: true })
   const cdp = await page.context().newCDPSession(page)
   const emulateTransparency = value => cdp.send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-transparency', value }],
@@ -58,9 +78,9 @@ test('桌面标题栏的透明效果遵循窗口焦点和系统偏好', async t 
   assert.equal(await backgroundAlpha(), 255)
 })
 
-test('导出弹窗按整窗居中，遮罩覆盖标题栏并在关闭后消失', async t => {
+test('导出弹窗按整窗居中，遮罩覆盖标题栏并在关闭后消失', async ({ openWorkspace }) => {
   for (const [theme, alpha, width, height] of [['light', 0.3, 1100, 760], ['dark', 0.45, 720, 520]]) {
-    const page = await openWorkspace(t, {
+    const page = await openWorkspace({
       path: '/instances/11111111-1111-4111-8111-111111111111', theme, viewport: { width, height },
     })
     const cdp = await page.context().newCDPSession(page)
@@ -92,8 +112,8 @@ test('导出弹窗按整窗居中，遮罩覆盖标题栏并在关闭后消失',
   }
 })
 
-test('窄窗抽屉避开标题栏，减少透明度和动态效果时使用静态遮罩', async t => {
-  const page = await openWorkspace(t, { viewport: { width: 720, height: 520 } })
+test('窄窗抽屉避开标题栏，减少透明度和动态效果时使用静态遮罩', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ viewport: { width: 720, height: 520 } })
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setEmulatedMedia', {
     features: [
@@ -113,13 +133,13 @@ test('窄窗抽屉避开标题栏，减少透明度和动态效果时使用静�
   }), ['520px', 'none', '0s', '1'])
 })
 
-test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async t => {
-  const page = await openWorkspace(t, { runtimes: [{ id: '11111111-1111-4111-8111-111111111111', state: 'running', visible: true }] })
+test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ runtimes: [{ id: '11111111-1111-4111-8111-111111111111', state: 'running', visible: true }] })
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   await nav.getByRole('link', { name: '测试 A' }).waitFor()
   for (const [role, name, combo] of [
     ['button', '新增实例', 'Ctrl+N'], ['button', '搜索', 'Ctrl+K'],
-    ['link', '助手', 'Ctrl+A'], ['link', '实例', 'Ctrl+I'], ['link', '设置', 'Ctrl+,'],
+    ['link', '实例', 'Ctrl+I'], ['link', '设置', 'Ctrl+,'],
   ]) {
     const item = nav.getByRole(role, { name, exact: true })
     const hint = item.getByText(combo, { exact: true })
@@ -155,8 +175,8 @@ test('侧栏仅悬浮显示快捷键，实例菜单替换运行状态点', async
   }
 })
 
-test('侧栏的溢出菜单和右键菜单互相切换，操作作用于当前实例', async t => {
-  const page = await openWorkspace(t)
+test('侧栏的溢出菜单和右键菜单互相切换，操作作用于当前实例', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   const firstProfile = nav.getByRole('link', { name: '测试 A', exact: true })
   const secondProfile = nav.getByRole('link', { name: '测试 B', exact: true })
@@ -185,7 +205,7 @@ test('侧栏的溢出菜单和右键菜单互相切换，操作作用于当前�
     request.action === 'openFolder' && request.id === '22222222-2222-4222-8222-222222222222'))
 })
 
-test('长实例名在窄侧栏内截断，状态点和操作按钮保持在行内', async t => {
+test('长实例名在窄侧栏内截断，状态点和操作按钮保持在行内', async ({ openWorkspace }) => {
   const profiles = [
     ['11111111-1111-4111-8111-111111111111', 'chatgpt', 'GPT A'],
     ['22222222-2222-4222-8222-222222222222', 'antigravity', 'AGY Origin'],
@@ -197,7 +217,7 @@ test('长实例名在窄侧栏内截断，状态点和操作按钮保持在行�
     root: 'C:/fixture/' + id, proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01',
   }))
   for (const width of [336, 220]) {
-    const page = await openWorkspace(t, {
+    const page = await openWorkspace({
       profiles,
       path: '/instances/' + profiles[1].id,
       runtimes: profiles.map(profile => ({ id: profile.id, state: 'running', visible: true })),
@@ -249,9 +269,9 @@ test('长实例名在窄侧栏内截断，状态点和操作按钮保持在行�
 })
 
 for (const theme of ['light', 'dark']) {
-  test(`侧栏状态点与实例列表和详情徽章一致（${theme}）`, async t => {
+  test(`侧栏状态点与实例列表和详情徽章一致（${theme}）`, async ({ openWorkspace }) => {
     const id = '11111111-1111-4111-8111-111111111111'
-    const page = await openWorkspace(t, { theme })
+    const page = await openWorkspace({ theme })
     const sidebarRow = page.locator('.instance-nav-row').filter({ has: page.getByRole('link', { name: '测试 A', exact: true }) })
     const link = sidebarRow.getByRole('link')
     const card = page.locator(`[data-profile-id="${id}"]`)
@@ -281,16 +301,14 @@ for (const theme of ['light', 'dark']) {
   })
 }
 
-test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复默认', async t => {
-  const page = await openWorkspace(t)
+test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复默认', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   const settings = page.getByRole('region', { name: '设置', exact: true })
   const categories = page.getByRole('navigation', { name: '设置分类' })
   const back = categories.getByRole('button', { name: '返回工作区', exact: true })
   const shortcuts = settings.getByRole('region', { name: '快捷键', exact: true })
   await page.getByRole('region', { name: '实例列表' }).waitFor()
-  await page.keyboard.press('Control+a')
-  await page.waitForURL('**/#/assistant')
   await page.keyboard.press('Control+i')
   await page.waitForURL('**/#/instances')
   await page.keyboard.press('Control+,')
@@ -322,7 +340,7 @@ test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复�
   await search.fill('不存在的命令')
   await categories.getByText('没有找到匹配的设置').waitFor()
   await search.clear()
-  const bindings = [['新增实例', 'n'], ['搜索实例和页面', 'k'], ['打开助手', 'j'], ['打开实例列表', 'l'], ['打开设置', 's']]
+  const bindings = [['新增实例', 'n'], ['搜索实例和页面', 'k'], ['打开实例列表', 'l'], ['打开设置', 's']]
   for (const [name, key] of bindings) {
     await edit(name).click()
     await dialog.waitFor()
@@ -344,8 +362,6 @@ test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复�
   await page.keyboard.press('Alt+Shift+k')
   await page.getByRole('dialog', { name: '搜索', exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  await page.keyboard.press('Alt+Shift+j')
-  await page.waitForURL('**/#/assistant')
   await page.keyboard.press('Alt+Shift+l')
   await page.waitForURL('**/#/instances')
   await nav.getByRole('button', { name: '搜索', exact: true }).hover()
@@ -361,29 +377,27 @@ test('导航快捷键可重新录制、检测冲突、跨刷新使用和恢复�
   await page.getByRole('dialog', { name: '搜索', exact: true }).waitFor()
 })
 
-test('旧版快捷键配置保留自定义组合并补上设置入口', async t => {
-  const page = await openWorkspace(t, { initialize: () => {
+test('旧版快捷键配置保留自定义组合并补上设置入口', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ initialize: () => {
     localStorage.setItem('multi-awe.navigation-shortcuts', JSON.stringify({
       create: 'Control+I', search: 'Alt+K', assistant: 'Control+1', instances: 'Control+2',
     }))
   } })
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   for (const [role, name, keys] of [
-    ['button', '新增实例', 'Control+I'], ['button', '搜索', 'Alt+K'], ['link', '助手', 'Control+A'],
+    ['button', '新增实例', 'Control+I'], ['button', '搜索', 'Alt+K'],
     ['link', '实例', 'Control+2'], ['link', '设置', 'Control+,'],
   ]) assert.equal(await nav.getByRole(role, { name, exact: true }).getAttribute('aria-keyshortcuts'), keys)
 })
 
-test('助手深链接使用匹配的页面标题、布局和侧栏选中项', async t => {
-  const page = await openWorkspace(t, { path: '/Assistant/', desktop: false })
-  await page.getByRole('region', { name: 'MultiAWE 助手对话' }).waitFor()
-  assert.equal(await page.locator('header h1').innerText(), '助手')
-  assert.equal(await page.getByRole('link', { name: '助手', exact: true }).getAttribute('aria-current'), 'page')
-  assert.equal(await page.locator('#main-content').evaluate(node => getComputedStyle(node).overflowY), 'hidden')
+test('已退役的助手深链接返回实例列表', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path: '/Assistant/', desktop: false })
+  await page.waitForURL('**/#/instances')
+  assert.equal(await page.getByRole('link', { name: '助手', exact: true }).count(), 0)
 })
 
-test('命令搜索按名称、备注匹配重音和全角字符', async t => {
-  const page = await openWorkspace(t, { profiles: [{
+test('命令搜索按名称、备注匹配重音和全角字符', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ profiles: [{
     id: '11111111-1111-4111-8111-111111111111', name: 'Café', app: 'chatgpt', note: '部署Ａ',
     color: '#be185d', source: 'managed', root: 'C:/fixture/cafe', proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01T00:00:00Z',
   }] })
@@ -396,8 +410,8 @@ test('命令搜索按名称、备注匹配重音和全角字符', async t => {
   }
 })
 
-test('侧栏中的编辑器在本机移除对应实例后关闭', async t => {
-  const page = await openWorkspace(t)
+test('侧栏中的编辑器在本机移除对应实例后关闭', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const profile = page.getByRole('navigation', { name: '工作空间导航' }).getByRole('link', { name: '测试 A' })
   await profile.click({ button: 'right' })
   await page.getByRole('menuitem', { name: '编辑配置' }).click()
@@ -411,8 +425,8 @@ test('侧栏中的编辑器在本机移除对应实例后关闭', async t => {
   assert.equal(await page.getByRole('link', { name: '测试 A' }).count(), 0)
 })
 
-test('neutral follows the existing theme setting through navigation and reload', async t => {
-  const page = await openWorkspace(t, { desktop: false })
+test('neutral follows the existing theme setting through navigation and reload', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ desktop: false })
   const list = page.getByRole('region', { name: '实例列表' })
   await list.waitFor()
   assert.equal(await list.getByRole('button', { name: '新建实例' }).isDisabled(), true)
@@ -439,8 +453,9 @@ test('neutral follows the existing theme setting through navigation and reload',
   await page.goBack()
   await page.waitForURL('**/#/instances')
   await list.waitFor()
-  await page.getByRole('link', { name: '助手', exact: true }).click()
-  await page.getByRole('region', { name: 'MultiAWE 助手对话' }).waitFor()
+  await settingsLink.click()
+  await page.waitForURL('**/#/settings')
+  await page.getByRole('heading', { name: '设置', level: 1, exact: true }).waitFor()
   assert.equal(await page.locator('#page-actions').getByRole('button', { name: '新增' }).count(), 0)
   await page.goBack()
   await list.waitFor()
@@ -451,9 +466,9 @@ test('neutral follows the existing theme setting through navigation and reload',
   assert.equal(await page.evaluate(() => localStorage.getItem('multi-gpt.theme')), 'dark')
 })
 
-test('Ctrl+K 通过备注打开实例，Ctrl+B 折叠状态跨刷新保留', async t => {
+test('Ctrl+K 通过备注打开实例，Ctrl+B 折叠状态跨刷新保留', async ({ openWorkspace }) => {
   const id = '11111111-1111-4111-8111-111111111111'
-  const page = await openWorkspace(t, { profiles: [{
+  const page = await openWorkspace({ profiles: [{
     id, name: '测试', app: 'chatgpt', note: '工作账号', color: '#be185d', source: 'managed',
     root: 'C:/fixture/profile', proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01T00:00:00Z',
   }] })
@@ -480,8 +495,8 @@ test('Ctrl+K 通过备注打开实例，Ctrl+B 折叠状态跨刷新保留', asy
   assert.equal(new URL(page.url()).hash, '#/instances/' + id)
 })
 
-test('工作空间与设置共用侧栏宽度，返回实例时保留分组折叠状态', async t => {
-  const page = await openWorkspace(t)
+test('工作空间与设置共用侧栏宽度，返回实例时保留分组折叠状态', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   const handle = page.getByRole('separator', { name: '调整侧边栏尺寸' })
   const bounds = await handle.boundingBox()
@@ -548,8 +563,8 @@ test('工作空间与设置共用侧栏宽度，返回实例时保留分组折�
   await page.waitForFunction(() => window.testRequests.some(r => r.action === 'openFolder'))
 })
 
-test('窄窗口抽屉可导航，实例右键菜单保留资料目录操作', async t => {
-  const page = await openWorkspace(t, { viewport: { width: 720, height: 520 } })
+test('窄窗口抽屉可导航，实例右键菜单保留资料目录操作', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ viewport: { width: 720, height: 520 } })
   await page.getByRole('region', { name: '实例列表' }).waitFor()
   await page.getByRole('button', { name: '展开或折叠侧栏' }).click()
   const drawer = page.getByRole('dialog')
@@ -562,9 +577,9 @@ test('窄窗口抽屉可导航，实例右键菜单保留资料目录操作', as
   await drawer.waitFor({ state: 'hidden' })
 })
 
-test('监控错误通知可重试，停止超时通知可强制结束', async t => {
+test('监控错误通知可重试，停止超时通知可强制结束', async ({ openWorkspace }) => {
   const id = '11111111-1111-4111-8111-111111111111'
-  const page = await openWorkspace(t)
+  const page = await openWorkspace()
   await page.getByRole('region', { name: '实例列表' }).waitFor()
   await page.evaluate(() => window.emitDesktopEvent('runtime-error', { message: '读取采样失败' }))
   await page.getByText('监控暂不可用', { exact: true }).waitFor()
@@ -576,9 +591,9 @@ test('监控错误通知可重试，停止超时通知可强制结束', async t 
   await page.waitForFunction(() => window.testRequests.some(r => r.action === 'forceStop'))
 })
 
-test('桌面快捷方式区分详情和定位，导航后仍响应原生事件', async t => {
+test('桌面快捷方式区分详情和定位，导航后仍响应原生事件', async ({ openWorkspace }) => {
   const id = '11111111-1111-4111-8111-111111111111'
-  const page = await openWorkspace(t, { startupArguments: ['--profile', id, '--details'],
+  const page = await openWorkspace({ startupArguments: ['--profile', id, '--details'],
     runtimes: [{ id, state: 'running', visible: true }] })
   await page.waitForURL('**/#/instances/' + id)
   assert.equal(await page.evaluate(() => window.testRequests.some(r => ['start', 'focus'].includes(r.action))), false)
@@ -589,8 +604,8 @@ test('桌面快捷方式区分详情和定位，导航后仍响应原生事件',
   await page.waitForFunction(() => window.testRequests.some(r => r.action === 'focus'))
 })
 
-test('工作区和设置共用两栏留白，收起侧栏或切换抽屉时保留边距', async t => {
-  const page = await openWorkspace(t)
+test('工作区和设置共用两栏留白，收起侧栏或切换抽屉时保留边距', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   async function check(withNav = true) {
     const { width, height } = page.viewportSize()
     const content = await page.locator('.workspace-content').boundingBox()
@@ -611,8 +626,8 @@ test('工作区和设置共用两栏留白，收起侧栏或切换抽屉时保�
   await page.getByRole('link', { name: '测试 A', exact: true }).click()
   await page.waitForURL('**/#/instances/*')
   await check()
-  await page.getByRole('link', { name: '助手', exact: true }).click()
-  await page.waitForURL('**/#/assistant')
+  await page.keyboard.press('Control+i')
+  await page.waitForURL('**/#/instances')
   await check()
   await page.keyboard.press('Control+b')
   await page.waitForFunction(() => document.querySelector('nav').clientWidth < 150)
@@ -628,8 +643,8 @@ test('工作区和设置共用两栏留白，收起侧栏或切换抽屉时保�
   await check(false)
 })
 
-test('实例列表和详情页的滚动条出现或消失时，卡片左右均留出 12px', async t => {
-  const page = await openWorkspace(t, { viewport: { width: 1100, height: 1000 } })
+test('实例列表和详情页的滚动条出现或消失时，卡片左右均留出 12px', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ viewport: { width: 1100, height: 1000 } })
   const main = page.locator('#main-content')
   for (const selector of ['[data-profile-id]', 'section[aria-labelledby="profile-config-heading"]']) {
     const card = main.locator(selector).first()
@@ -652,8 +667,8 @@ test('实例列表和详情页的滚动条出现或消失时，卡片左右均�
   }
 })
 
-test('分栏线位于栏间，随指针高亮，双击重置当前视图的默认宽度', async t => {
-  const page = await openWorkspace(t)
+test('分栏线位于栏间，随指针高亮，双击重置当前视图的默认宽度', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const handle = page.getByRole('separator', { name: '调整侧边栏尺寸' })
   for (const width of [256, 224]) {
     const nav = page.locator('nav:visible').first()
@@ -685,8 +700,8 @@ test('分栏线位于栏间，随指针高亮，双击重置当前视图的默�
   assert.equal(await handle.count(), 0)
 })
 
-test('设置页滚动条在进入内容区时显示，拖动滑块保持两栏宽度', async t => {
-  const page = await openWorkspace(t, { path: '/settings', viewport: { width: 948, height: 520 } })
+test('设置页滚动条在进入内容区时显示，拖动滑块保持两栏宽度', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path: '/settings', viewport: { width: 948, height: 520 } })
   await page.getByRole('region', { name: '快捷键', exact: true }).waitFor()
   const main = page.locator('#main-content')
   const bounds = await main.boundingBox()
@@ -710,13 +725,13 @@ test('设置页滚动条在进入内容区时显示，拖动滑块保持两栏�
   await page.waitForFunction(ink => getComputedStyle(document.getElementById('main-content')).getPropertyValue('--scroll-ink') === ink, initial.ink)
 })
 
-test('长实例列表的导航滚动条与调宽区域互不遮挡', async t => {
+test('长实例列表的导航滚动条与调宽区域互不遮挡', async ({ openWorkspace }) => {
   const profiles = Array.from({ length: 16 }, (_, index) => ({
     id: '40000000-1111-4111-8111-' + (100000000000 + index),
     name: '实例 ' + index, app: 'chatgpt', note: '', color: '#be185d', source: 'managed',
     root: 'C:/fixture/' + index, proxy: { mode: 'system', url: '' }, createdAt: '2026-01-01',
   }))
-  const page = await openWorkspace(t, { profiles, viewport: { width: 948, height: 525 } })
+  const page = await openWorkspace({ profiles, viewport: { width: 948, height: 525 } })
   const list = page.locator('nav > div').filter({ has: page.locator('.instance-nav-row') })
   const bounds = await list.boundingBox()
   const handle = page.getByRole('separator', { name: '调整侧边栏尺寸' })

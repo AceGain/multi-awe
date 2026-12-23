@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { openWorkspace } from './workspace.mjs'
+import { test } from './workspace.mjs'
 import { assertFieldLayout } from './field-layout.mjs'
 
 function requests(page, action) {
@@ -20,13 +19,14 @@ async function openImport(page) {
   return editor
 }
 
-test('new profile validates its proxy, guards pending saves, and starts after saving', async t => {
-  const page = await openWorkspace(t, { holdSave: true })
+test('new profile validates its proxy, guards pending saves, and starts after saving', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ holdSave: true })
   const editor = await openCreate(page)
   const name = editor.getByRole('textbox', { name: '实例名称' })
   assert.equal(await name.inputValue(), 'ChatGPT 3')
   assert.equal(await name.getAttribute('maxlength'), '40')
   await editor.getByRole('radio', { name: '源实例' }).click()
+  assert.equal(await name.inputValue(), 'ChatGPT Origin')
   assert.equal(await editor.getByRole('textbox', { name: '资料目录' }).count(), 0)
   assert.ok(await editor.getByRole('radio', { name: '跟随系统' }).isChecked())
   await editor.getByRole('radio', { name: '历史实例' }).click()
@@ -59,8 +59,8 @@ test('new profile validates its proxy, guards pending saves, and starts after sa
   assert.equal((await requests(page, 'start')).length, 1)
 })
 
-test('editing locks the directory and cancelling discards changes', async t => {
-  const page = await openWorkspace(t)
+test('editing locks the directory and cancelling discards changes', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   await page.locator('[data-profile-id]').first().getByRole('button', { name: '编辑', exact: true }).click()
   const editor = page.getByRole('dialog', { name: '编辑实例' })
   assert.equal(await editor.getByRole('textbox', { name: '实例名称' }).inputValue(), '测试 A')
@@ -73,15 +73,15 @@ test('editing locks the directory and cancelling discards changes', async t => {
   assert.deepEqual(await requests(page, 'saveProfile'), [])
 })
 
-test('Antigravity uses its own configuration, navigation group, and detail actions', async t => {
-  const page = await openWorkspace(t)
+test('Antigravity uses its own configuration, navigation group, and detail actions', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const editor = await openCreate(page)
   await editor.getByRole('radio', { name: 'Antigravity' }).click()
   assert.ok(await editor.getByRole('radio', { name: '新建实例' }).isChecked())
   const name = editor.getByRole('textbox', { name: '实例名称' })
   assert.equal(await name.inputValue(), 'Antigravity 1')
   await editor.getByRole('radio', { name: '源实例' }).click()
-  assert.equal(await name.inputValue(), 'Antigravity A')
+  assert.equal(await name.inputValue(), 'Antigravity Origin')
   assert.equal(await editor.getByRole('textbox', { name: '资料目录' }).count(), 0)
   const proxy = { mode: 'manual', url: 'http://127.0.0.1:7890' }
   await editor.getByRole('radio', { name: '手动指定' }).click()
@@ -96,11 +96,11 @@ test('Antigravity uses its own configuration, navigation group, and detail actio
   assert.equal(save.profile.app, 'antigravity')
   assert.equal(save.profile.source, 'default')
   assert.deepEqual(save.profile.proxy, proxy)
-  const card = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: /^Antigravity A/ }) })
+  const card = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: /^Antigravity Origin/ }) })
   await card.getByText('手动指定', { exact: true }).waitFor()
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   await nav.getByRole('button', { name: 'Antigravity', exact: true }).waitFor()
-  await nav.getByRole('link', { name: 'Antigravity A' }).click()
+  await nav.getByRole('link', { name: 'Antigravity Origin' }).click()
   const detail = page.getByRole('region', { name: '实例详情' })
   await detail.getByText('由系统默认 Antigravity 管理').waitFor()
   await detail.getByText('手动指定 · ' + proxy.url, { exact: true }).waitFor()
@@ -127,8 +127,8 @@ test('Antigravity uses its own configuration, navigation group, and detail actio
   assert.equal(update.profile.proxy.mode, 'direct')
 })
 
-test('Claude Desktop creates an independent instance with its own historical directory layout', async t => {
-  const page = await openWorkspace(t)
+test('Claude Desktop creates an independent instance with its own historical directory layout', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const editor = await openCreate(page)
   await editor.getByRole('radio', { name: 'Claude' }).click()
   assert.ok(await editor.getByRole('radio', { name: '新建实例' }).isChecked())
@@ -150,8 +150,8 @@ test('Claude Desktop creates an independent instance with its own historical dir
   assert.equal(start.id, new URL(page.url()).hash.split('/').at(-1))
 })
 
-test('directory and save failures stay visible inside the open editor and the draft can be retried', async t => {
-  const page = await openWorkspace(t, {
+test('directory and save failures stay visible inside the open editor and the draft can be retried', async ({ openWorkspace }) => {
+  const page = await openWorkspace({
     chooseDirectoryError: '目录选择失败',
     saveErrorOnce: '无法写入实例配置',
     viewport: { width: 720, height: 520 },
@@ -178,8 +178,8 @@ test('directory and save failures stay visible inside the open editor and the dr
   assert.deepEqual(await requests(page, 'start'), [])
 })
 
-test('import validates file, selection and password, and clears the password after failure', async t => {
-  const page = await openWorkspace(t, {
+test('import validates file, selection and password, and clears the password after failure', async ({ openWorkspace }) => {
+  const page = await openWorkspace({
     importError: '迁移包密码不正确',
     viewport: { width: 720, height: 520 },
   })
@@ -216,8 +216,8 @@ test('import validates file, selection and password, and clears the password aft
   assert.deepEqual(await requests(page, 'start'), [])
 })
 
-test('login-only import opens the instance details and honors the start preference', async t => {
-  const page = await openWorkspace(t)
+test('login-only import opens the instance details and honors the start preference', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const editor = await openImport(page)
   await editor.getByRole('textbox', { name: '实例名称' }).fill('登录迁移测试')
   await editor.getByRole('checkbox', { name: '登录状态' }).check()
@@ -238,8 +238,8 @@ test('login-only import opens the instance details and honors the start preferen
 })
 
 for (const [app, label] of [['antigravity', 'Antigravity'], ['claude', 'Claude']]) {
-  test(`${label} imports and exports encrypted instance data`, async t => {
-    const page = await openWorkspace(t)
+  test(`${label} imports and exports encrypted instance data`, async ({ openWorkspace }) => {
+    const page = await openWorkspace()
     const editor = await openImport(page)
     await editor.getByRole('radio', { name: label, exact: true }).click()
     assert.ok(await editor.getByRole('radio', { name: '导入实例' }).isChecked())
@@ -276,8 +276,8 @@ for (const [app, label] of [['antigravity', 'Antigravity'], ['claude', 'Claude']
     assert.equal(exported.scope, 'instance')
   })
 
-  test(`${label} supports credential-only import, export and updating the existing instance`, async t => {
-    const page = await openWorkspace(t)
+  test(`${label} supports credential-only import, export and updating the existing instance`, async ({ openWorkspace }) => {
+    const page = await openWorkspace()
     const editor = await openImport(page)
     await editor.getByRole('radio', { name: label, exact: true }).click()
     await editor.getByRole('checkbox', { name: '登录状态' }).check()
@@ -317,8 +317,8 @@ for (const [app, label] of [['antigravity', 'Antigravity'], ['claude', 'Claude']
   })
 }
 
-test('a failed automatic start still opens the imported instance and explains the failure', async t => {
-  const page = await openWorkspace(t, { startError: '启动不可用' })
+test('a failed automatic start still opens the imported instance and explains the failure', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ startError: '启动不可用' })
   const editor = await openImport(page)
   await editor.getByRole('checkbox', { name: '实例资料' }).check()
   await editor.getByRole('button', { name: '选择导入文件' }).click()

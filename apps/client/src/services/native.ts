@@ -20,10 +20,10 @@ export function nativeMessage({ message, messageKey }: NativeMessage): string {
   return isMessageKey(messageKey) ? t(messageKey) : message
 }
 
-export async function native<T>(request: Request): Promise<T> {
+export async function native<T>(request: Request, expectedRevision?: number): Promise<T> {
   if (!desktop) throw new NativeError(t('workspace.desktopRequired'))
   try {
-    return await invoke<T>('engine_request', { request })
+    return await invoke<T>('engine_request', { request, expectedRevision })
   } catch (reason) {
     const error = reason as Partial<NativeMessage> & { code?: string; backupAvailable?: boolean }
     const message = nativeMessage({ message: error?.message ?? String(reason), messageKey: error?.messageKey })

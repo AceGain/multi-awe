@@ -26,7 +26,7 @@
 - **独立配置**　为每个独立实例指定资料目录、图标颜色和桌面快捷方式。代理可选跟随系统、HTTP 代理或直连。
 - **加密迁移**　导出登录凭证或完整实例资料，也可以用同一账号的迁移包更新原实例的凭证。
 - **登录维护**　可为 ChatGPT 和 Antigravity 安排定期维护，默认关闭。
-- **内置助手**　配置模型供应商后，可通过对话查询实例状态、选择实例并确认操作。
+- **外部 AI 与自动化**　通过 Rust CLI 和官方 Skill 查询、管理实例，敏感操作在桌面管理器中确认。
 
 ## 快速开始
 
@@ -46,41 +46,47 @@
 | --- | --- |
 | [使用指南](docs/user-guide.md) | 应用检测、资料目录、代理、任务栏图标和登录排障 |
 | [实例迁移](docs/login-migration.md) | 导出、导入、更新凭证及兼容范围 |
-| [助手配置](docs/assistant-v1.md#本地运行) | 模型供应商、工具与操作审批 |
+| [CLI 与外部 AI](docs/cli.md) | 命令行、Skill 安装、审批与旧助手数据 |
 | [隐私政策](docs/privacy-policy.md) | 本机存储、联网行为与数据接收方 |
 
-迁移包可能包含可恢复登录的凭证，请将文件和密码分开保管。使用助手时，对话、附件和工具结果可能发送给你配置的模型供应商。
+迁移包可能包含可恢复登录的凭证，请将文件和密码分开保管。外部工具可读取命令输出，仅向信任的工具授予本机命令执行权限。
 
 ## 本地开发
 
-在 Windows x64 上准备 Git、Node.js 22.13 或更高版本、pnpm 12.16.1、Rust 1.90 或更高版本（MSVC 工具链）、Visual Studio C++ 构建工具和 WebView2。
+在 Windows x64 上准备 Git、[mise](https://mise.jdx.dev/)、Rust 1.90 或更高版本（MSVC 工具链）、Visual Studio C++ 构建工具和 WebView2。
 
 ```powershell
 git clone https://github.com/AceGain/multi-awe.git
 Set-Location multi-awe
-pnpm install --frozen-lockfile
-pnpm dev
+mise install
+bun install --frozen-lockfile
+bun run dev
 ```
 
-`pnpm dev` 会构建助手服务，启动 Vite 并打开 Tauri 桌面窗口。按 `F12` 可打开 WebView2 开发者工具。
+请在终端启用 mise，或在命令前加 `mise exec --`。`mise.toml` 为本项目指定 Bun 1.5.0 和 Rust Tauri CLI 2.12.4。
+
+`bun run dev` 启动 Vite 并打开 Tauri 桌面窗口。按 `F12` 打开 WebView2 开发者工具。
 
 | 根目录命令 | 用途 |
 | --- | --- |
-| `pnpm typecheck` | 检查 TypeScript 类型 |
-| `pnpm test` | 运行共享包、客户端和助手测试 |
-| `pnpm test:engine` | 运行 Rust 引擎测试，默认跳过真实应用用例 |
-| `pnpm --filter @multi-awe/client test:ui` | 通过浏览器和模拟桌面接口测试界面 |
-| `pnpm build` | 检查共享包，构建助手和客户端 |
-| `pnpm desktop:build` | 构建 Windows 安装包 |
+| `bun run typecheck` | 检查 TypeScript 类型 |
+| `bun run test` | 运行共享包和客户端测试 |
+| `bun run test:engine` | 运行 Rust 引擎测试，默认跳过真实应用用例 |
+| `bun run test:ui` | 通过浏览器和模拟桌面接口测试界面 |
+| `bun run build` | 检查共享包并构建客户端 |
+| `bun run test:cli` | 运行 CLI 与协议测试 |
+| `bun run desktop:build` | 构建 Windows 安装包 |
 
-打包时，x64 Node.js 发行包的 `LICENSE` 需与 `node.exe` 位于同一目录。完整流程见 [Windows 构建与发布](docs/windows-release.md)。
+安装包包含管理器、`cli/mawe.exe` 和 `skills/multiawe`。在「设置 → 关于与更新」复制路径。用户无需安装 JavaScript 运行时。完整流程见 [Windows 构建与发布](docs/windows-release.md)。
 
 ### 项目结构
 
 ```text
 apps/client/       React 19、TypeScript、Astryx 和 Vite 客户端
 apps/desktop/      Tauri 桌面窗口、系统集成和安装器
-apps/agent/        基于 Mastra 的本机助手服务
+apps/cli/          Rust 命令行工具 mawe.exe
+packages/cli-protocol/  公共命令与命名管道协议
+skills/multiawe/   外部 AI 使用的官方 Skill
 packages/engine/   Rust 实例管理引擎和 Windows 平台适配
 packages/shared/   通信类型、表单校验和显示工具
 tests/             共享模型测试和 Windows 验证脚本
@@ -89,12 +95,12 @@ tests/             共享模型测试和 Windows 验证脚本
 <details>
 <summary>更多开发命令与设计文档</summary>
 
-- 修改 Rust 通信模型后，运行 `pnpm types:generate` 生成 TypeScript 类型。
-- 升级图标库后，运行 `pnpm icons:generate` 生成 ICO 文件，或用 `pnpm icons:generate --check` 检查现有文件。
-- `pnpm test:windows` 使用隔离目录和模拟进程。以下三条命令分别启动并停止真实的 ChatGPT、Antigravity 和 Claude Desktop，请先安装相应应用。
+- 修改 Rust 通信模型后，运行 `bun run types:generate` 生成 TypeScript 类型。
+- 升级图标库后，运行 `bun run icons:generate` 生成 ICO 文件，或用 `bun run icons:generate --check` 检查现有文件。
+- `bun run test:windows` 使用隔离目录和模拟进程。以下三条命令分别启动并停止真实的 ChatGPT、Antigravity 和 Claude Desktop，请先安装相应应用。
 
 ```powershell
-pnpm test:windows:live
+bun run test:windows:live
 cargo test -p multi-awe-engine --test antigravity_live -- --ignored
 cargo test -p multi-awe-engine --test claude_live -- --ignored
 ```

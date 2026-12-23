@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { openWorkspace } from './workspace.mjs'
+import { test } from './workspace.mjs'
 
 const brands = [
   { app: 'chatgpt', title: 'OpenAI', color: '#19c37d', brandFills: ['currentColor'] },
@@ -14,8 +13,8 @@ const profiles = brands.flatMap(({ app, title, color }) => ['managed', 'imported
   proxy: { mode: 'system', url: '' },
 })))
 
-test('list and sidebar use the original brand marks for source profiles and each independent profile’s chosen color in both themes', async t => {
-  const page = await openWorkspace(t, { profiles, theme: 'auto' })
+test('list and sidebar use the original brand marks for source profiles and each independent profile’s chosen color in both themes', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ profiles, theme: 'auto' })
   const list = page.getByRole('list', { name: '实例', exact: true })
   const nav = page.getByRole('navigation', { name: '工作空间导航' })
   for (const theme of ['light', 'dark']) {
@@ -54,8 +53,8 @@ test('list and sidebar use the original brand marks for source profiles and each
   }
 })
 
-test('Antigravity color marks resolve their own masks and filters in each location', async t => {
-  const page = await openWorkspace(t, { profiles })
+test('Antigravity color marks resolve their own masks and filters in each location', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ profiles })
   const source = profiles.find(profile => profile.app === 'antigravity' && profile.source === 'default')
   const title = page.locator('title', { hasText: 'Antigravity' })
   const listMark = page.locator(`[data-profile-id="${source.id}"]`).locator('svg').filter({ has: title })

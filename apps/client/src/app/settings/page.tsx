@@ -1,6 +1,6 @@
 // Copyright (c) Meta Platforms, Inc. and affiliates.
 // Adapted from the Astryx settings-dialog page template for MultiAWE.
-import { lazy, Suspense, useLayoutEffect, type ReactNode } from 'react'
+import { useLayoutEffect } from 'react'
 import { useLocation } from 'react-router'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
@@ -18,7 +18,6 @@ import UpdatePanel from './UpdatePanel'
 import { panels, settingsSectionForPath } from './panels'
 import { useTranslate } from '@/i18n'
 
-const AssistantSettings = lazy(() => import('@/components/assistant/AssistantSettings'))
 
 // A result can target an asynchronously loaded form or a closed disclosure.
 function useSettingsFocus() {
@@ -60,7 +59,7 @@ function useSettingsFocus() {
   }, [key, focus])
 }
 
-export default function SettingsPage({ mobileToggle }: { mobileToggle: ReactNode }) {
+export default function SettingsPage() {
   const t = useTranslate()
   const manager = useManagerStore()
   const { pathname } = useLocation()
@@ -72,7 +71,7 @@ export default function SettingsPage({ mobileToggle }: { mobileToggle: ReactNode
     className="mx-auto shrink-0 px-4 py-5 sm:px-6 lg:px-9">
     <SettingsDrafts>
       <VStack as="section" key={section} aria-label={t(panel.label)} gap={5} className="@container/settings">
-        <HStack align="center" gap={2}>{mobileToggle}<Heading level={2}>{t(panel.label)}</Heading></HStack>
+        <Heading level={2}>{t(panel.label)}</Heading>
         {failed && <Banner collapsible={false} status="error" title={t('settings.configFailed')} description={manager.error}>
           <HStack gap={2} wrap="wrap">
             <Button size="sm" label={t('settings.reload')} isDisabled={manager.loading} onClick={() => manager.load()} />
@@ -82,14 +81,13 @@ export default function SettingsPage({ mobileToggle }: { mobileToggle: ReactNode
         </Banner>}
         {section === 'general' && <><AppearancePanel /><ShortcutsPanel /></>}
         {section === 'instances' && !failed && (!desktop ? <Text>{t('settings.desktopRequired')}</Text> :
-          manager.config ? <ManagerSettings key={JSON.stringify(manager.config.settings)} settings={manager.config.settings} /> :
+          manager.config ? <ManagerSettings settings={manager.config.settings} /> :
             <Text role="status">{t('workspace.readingConfig')}</Text>)}
         {section === 'environment' && <EnvironmentPanel />}
         {section === 'maintenance' && <>
           <Text color="secondary">{t('settings.maintenanceDescription')}</Text>
           <SessionMaintenancePanel />
         </>}
-        {section === 'agent' && <Suspense fallback={<Text role="status">{t('settings.loadingAssistant')}</Text>}><AssistantSettings /></Suspense>}
         {section === 'updates' && <UpdatePanel />}
       </VStack>
     </SettingsDrafts>

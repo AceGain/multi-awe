@@ -1,10 +1,11 @@
 fn main() {
     if std::env::var("PROFILE").as_deref() == Ok("release") && tauri_build::is_dev() {
         panic!(
-            "Release builds must embed frontend assets. Use `pnpm desktop:build` or enable `--features custom-protocol`."
+            "Release builds must embed frontend assets. Use `bun run desktop:build` or enable `--features custom-protocol`."
         );
     }
     println!("cargo:rerun-if-changed=icons");
+    std::fs::create_dir_all("cli-resources").expect("CLI staging directory");
     tauri_build::build();
     // Tauri links its Common Controls v6 manifest only into application binaries.
     // Integration tests also load TaskDialogIndirect through the desktop runtime.

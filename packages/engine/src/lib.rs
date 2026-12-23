@@ -339,7 +339,14 @@ impl Engine {
         self.io.stop();
     }
     pub fn execute(&self, request: Request) -> Result<Value> {
-        let result = self.execute_inner(&request);
+        self.execute_checked(request, None)
+    }
+    pub fn execute_checked(
+        &self,
+        request: Request,
+        expected_revision: Option<u32>,
+    ) -> Result<Value> {
+        let result = self.execute_inner(&request, expected_revision);
         if !matches!(
             request,
             Request::Bootstrap
@@ -382,7 +389,7 @@ impl Engine {
         }
         result
     }
-    fn execute_inner(&self, request: &Request) -> Result<Value> {
+    fn execute_inner(&self, request: &Request, expected_revision: Option<u32>) -> Result<Value> {
         if matches!(request, Request::ChooseDirectory) {
             return Ok(json!(platform::windows::shortcut::choose_directory()?));
         }
@@ -426,6 +433,13 @@ impl Engine {
             .lock()
             .map_err(|_| Error::new("引擎状态不可用。"))?;
         let _lock = self.storage.lock()?;
+        if let Some(revision) = expected_revision
+            && self.storage.read()?.revision != revision
+        {
+            let mut error = Error::new("配置已更改，请重新载入后再操作。");
+            error.code = "CONFLICT".into();
+            return Err(error);
+        }
         let mut config = if matches!(request, Request::Restore) {
             let restored = self.storage.restore()?;
             if let Err(error) = platform::windows::shortcut::refresh_icons(

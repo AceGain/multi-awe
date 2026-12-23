@@ -4,15 +4,36 @@ use serde_json::Value;
 use std::sync::atomic::Ordering;
 use tauri::Manager;
 #[tauri::command]
-pub async fn engine_request(app: tauri::AppHandle, request: Request) -> Result<Value, Error> {
+pub async fn engine_request(
+    app: tauri::AppHandle,
+    request: Request,
+    expected_revision: Option<u32>,
+) -> Result<Value, Error> {
+    // The first GUI discovery creates the source records. Publishing the pipe
+    // earlier can report an empty inventory to the CLI that started us.
+    static LISTENER: std::sync::Once = std::sync::Once::new();
+    let discovery = matches!(request, Request::DiscoverSources);
+    let response = dispatch(app.clone(), request, expected_revision).await;
+    if discovery {
+        LISTENER.call_once(|| crate::control::start(app));
+    }
+    response
+}
+pub(crate) async fn dispatch(
+    app: tauri::AppHandle,
+    request: Request,
+    expected_revision: Option<u32>,
+) -> Result<Value, Error> {
     let state = app.state::<AppState>();
     if matches!(request, Request::Start { .. } | Request::Restart { .. }) {
         state.companion.ensure_running(|| true);
     }
     let engine = state.engine.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || engine.execute(request))
-        .await
-        .map_err(|e| Error::new(e.to_string()))??;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        engine.execute_checked(request, expected_revision)
+    })
+    .await
+    .map_err(|e| Error::new(e.to_string()))??;
     if let Some(mode) = result
         .pointer("/config/settings/closeBehavior")
         .or_else(|| result.pointer("/settings/closeBehavior"))
@@ -64,8 +85,7 @@ pub fn set_monitor_visible(app: tauri::AppHandle, visible: bool) {
     app.state::<AppState>().engine.set_visible(visible)
 }
 
-#[tauri::command]
-pub(crate) async fn assistant_recent_codex_chats(
+pub(crate) async fn recent_codex_chats(
     app: tauri::AppHandle,
     id: String,
 ) -> Result<Vec<tray_chats::Chat>, Error> {
@@ -86,8 +106,7 @@ pub(crate) async fn assistant_recent_codex_chats(
     .map_err(|error| Error::new(error.to_string()))?
 }
 
-#[tauri::command]
-pub(crate) async fn assistant_open_codex_thread(
+pub(crate) async fn open_codex_thread(
     app: tauri::AppHandle,
     id: String,
     thread_id: Option<String>,

@@ -27,9 +27,12 @@ function Stage-Version([string] $version, [switch] $extraFile) {
     $payload = Join-Path $work 'payload'
     Put (Join-Path $payload 'multi-awe.exe') $version
     Put (Join-Path $payload 'uninstall.exe') $version
-    Put (Join-Path $payload 'assistant-runtime/node.exe') $version
-    Put (Join-Path $payload 'assistant-runtime/server/dist/index.mjs') $version
-    if ($extraFile) { Put (Join-Path $payload 'assistant-runtime/server/obsolete.mjs') $version }
+    Put (Join-Path $payload 'multi-gpt.exe') $version
+    Put (Join-Path $payload 'cli/mawe.exe') $version
+    Put (Join-Path $payload 'skills/multiawe/SKILL.md') $version
+    if ($extraFile) {
+        Put (Join-Path $payload 'licenses/multiawe.txt') $version
+    }
 }
 
 try {
@@ -57,11 +60,28 @@ try {
     Stage-Version '1.8.0' -extraFile
     Run-Installer Apply
     Run-Installer Complete
+    # Simulate the old inventory rather than permitting old payloads in a new installer.
+    $inventory = Join-Path $install '.multiawe-files.json'
+    $files = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($inventory)))
+    foreach ($old in @('assistant.exe', 'node.exe', 'server\dist\index.mjs', 'server\obsolete.mjs')) {
+        $files += "assistant-runtime\$old"
+        Put (Join-Path $install "assistant-runtime\$old") 'old'
+    }
+    Put $inventory (ConvertTo-Json -InputObject $files)
+    Stage-Version '1.8.1'
+    Run-Installer Apply
+    Run-Installer Recover
+    Assert-Content $extra 'old'
     Stage-Version '1.8.1'
     Run-Installer Apply
     Run-Installer Complete
     Run-Installer Recover
     Assert-Content $main '1.8.1'
+    Assert-Content (Join-Path $install 'cli/mawe.exe') '1.8.1'
+    Assert-Content (Join-Path $install 'skills/multiawe/SKILL.md') '1.8.1'
+    foreach ($old in @('assistant.exe', 'node.exe', 'server/dist/index.mjs')) {
+        if (Test-Path -LiteralPath (Join-Path $install "assistant-runtime/$old")) { throw "Stale file: $old" }
+    }
     Assert-Content $profile 'profile sentinel'
     if (Test-Path -LiteralPath $extra) { throw 'The previous inventory file was not retired.' }
 

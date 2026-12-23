@@ -14,7 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
-# pnpm can pass a PowerShell 7 module path to Windows PowerShell 5.1.
+# A PowerShell 7 parent can pass its module path to Windows PowerShell 5.1.
 # Load this host's DPAPI and Authenticode cmdlets before starting a long build.
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1')
 
@@ -69,7 +69,7 @@ try {
     if ($PSBoundParameters.ContainsKey('Tag') -and $Tag -cne $expectedTag) {
         throw "The GitHub release tag must be $expectedTag, found $Tag."
     }
-    foreach ($file in @('apps/client/package.json', 'apps/agent/package.json', 'apps/desktop/package.json',
+    foreach ($file in @('apps/client/package.json', 'apps/desktop/package.json',
             'packages/shared/package.json', 'apps/desktop/src-tauri/tauri.conf.json')) {
         if ((Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).version -ne $version) {
             throw "Version does not match $version in $file."
@@ -89,14 +89,21 @@ try {
     $config = @{ plugins = @{ updater = $updater } }
     if (!$SkipAuthenticode) { $config.bundle = @{ windows = @{ signCommand = $signer } } }
     [IO.File]::WriteAllText($overlay, (ConvertTo-Json -InputObject $config -Depth 7))
-    & pnpm desktop:build --target x86_64-pc-windows-msvc --bundles nsis --config $overlay
+    $previousSigner = $env:MULTIAWE_RELEASE_CLI_SIGN
+    try {
+        $env:MULTIAWE_RELEASE_CLI_SIGN = if (!$SkipAuthenticode) { ConvertTo-Json -InputObject $signer -Compress -Depth 5 }
+        & bun run desktop:build --target x86_64-pc-windows-msvc --bundles nsis --config $overlay
+    } finally { $env:MULTIAWE_RELEASE_CLI_SIGN = $previousSigner }
     if ($LASTEXITCODE -ne 0) { throw "Tauri build failed ($LASTEXITCODE)." }
+
+    $cli = Join-Path $repository 'apps/desktop/src-tauri/cli-resources/cli/mawe.exe'
+    & (Join-Path $repository 'tests/windows/cli.ps1') -Root (Join-Path $repository 'apps/desktop/src-tauri/cli-resources')
 
     $target = Join-Path $metadata.target_directory 'x86_64-pc-windows-msvc/release'
     $name = "MultiAWE_$($version)_x64-setup.exe"
     $installer = Join-Path $target "bundle/nsis/$name"
     if (!$SkipAuthenticode) {
-        foreach ($signed in @($installer, (Join-Path $target 'multi-awe.exe'))) {
+        foreach ($signed in @($installer, $cli, (Join-Path $target 'multi-awe.exe'))) {
             if ((Get-AuthenticodeSignature -LiteralPath $signed).Status -ne 'Valid') {
                 throw "Windows could not verify the signature for $signed."
             }
@@ -111,7 +118,7 @@ try {
             $env:TAURI_SIGNING_PRIVATE_KEY = $privateKey
             $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $password
         }
-        & node apps/desktop/node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $version $installer
+        & cargo tauri signer sign --app-version $version $installer
         if ($LASTEXITCODE -ne 0) { throw 'Tauri update signing failed.' }
     } finally {
         $env:TAURI_SIGNING_PRIVATE_KEY = $null

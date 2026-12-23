@@ -1,3 +1,3 @@
 [workspace]
-members = ["apps/desktop/src-tauri", "packages/engine"]
+members = ["apps/desktop/src-tauri", "packages/engine", "apps/cli", "packages/cli-protocol"]
 resolver = "3"

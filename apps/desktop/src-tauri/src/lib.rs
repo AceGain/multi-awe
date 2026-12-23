@@ -1,7 +1,5 @@
-mod assistant;
-mod assistant_state;
-mod assistant_store;
 mod commands;
+mod control;
 mod lifecycle;
 mod migration_password;
 #[cfg(windows)]
@@ -35,10 +33,13 @@ pub fn run() {
         }
     }
     tauri::Builder::default()
-        .manage(assistant::AssistantServer::default())
+        .manage(control::Control::default())
         .on_menu_event(tray::on_menu_event)
         .on_tray_icon_event(tray::on_tray_event)
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.get(1).is_some_and(|s| s == "--cli-background") {
+                return;
+            }
             lifecycle::show(app);
             let _ = app.emit("launch-request", args);
         }))
@@ -55,21 +56,9 @@ pub fn run() {
             commands::exit_manager,
             commands::open_project_page,
             commands::set_monitor_visible,
-            assistant::assistant_endpoint,
-            assistant::assistant_provider_request,
-            assistant::assistant_workspace_settings,
-            assistant::assistant_workspace_save,
-            assistant_state::assistant_conversation_load,
-            assistant_state::assistant_conversation_save,
-            assistant_store::assistant_profiles_list,
-            assistant_store::assistant_profile_save,
-            assistant_store::assistant_profile_delete,
-            assistant_store::assistant_secret_get,
-            assistant_store::assistant_tavily_key,
-            assistant_store::assistant_secret_set,
-            assistant_store::assistant_secret_delete,
-            commands::assistant_recent_codex_chats,
-            commands::assistant_open_codex_thread,
+            control::cli_paths,
+            control::cli_pending,
+            control::cli_answer,
             tray::set_tray_profiles,
             updates::update_status,
             updates::check_update,
@@ -147,11 +136,18 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(lifecycle::on_window_event)
-        .build(context())
+        .build({
+            let mut ctx = context();
+            if std::env::args().nth(1).as_deref() == Some("--cli-background") {
+                for window in &mut ctx.config_mut().app.windows {
+                    window.visible = false;
+                }
+            }
+            ctx
+        })
         .expect("error while building MultiAWE")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                app.state::<assistant::AssistantServer>().stop();
                 app.state::<AppState>().engine.stop_monitor();
             }
         });

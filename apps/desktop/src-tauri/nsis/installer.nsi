@@ -455,6 +455,13 @@ Section Install
   !insertmacro MultiAweRequireFiles
   StrCpy $StagePrepared 0
 
+  ClearErrors
+  ${GetOptions} $CMDLINE "/ADDPATH" $0
+  ${IfNot} ${Errors}
+    !insertmacro MultiAweCliPath Add
+  ${EndIf}
+  ClearErrors
+
   ; Create start menu shortcut
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     Call CreateOrUpdateStartMenuShortcut
@@ -533,6 +540,12 @@ Section Uninstall
     !insertmacro MultiAweFiles Recover "$(maRestoring)"
     !insertmacro MultiAweRequireFiles
   recovery_done:
+  ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" "ManagedCliPath"
+  ${If} $0 != ""
+  ${AndIf} $UpdateMode <> 1
+    !insertmacro MultiAweCliPath Remove
+  ${EndIf}
+  ClearErrors
 
   ; Remove packaged files. User profiles may share this directory.
   ; Copy main executable

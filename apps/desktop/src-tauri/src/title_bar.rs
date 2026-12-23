@@ -10,7 +10,10 @@ use tauri::{Emitter, WebviewWindow};
 use windows_sys::{
     Win32::{
         Foundation::{ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{ClientToScreen, ScreenToClient},
+        Graphics::Gdi::{
+            ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF,
+            ScreenToClient, SetWindowRgn,
+        },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
@@ -38,6 +41,7 @@ thread_local! {
 struct Size {
     height: i32,
     menu: i32,
+    sidebar: [i32; 2],
     minimize: i32,
     maximize: i32,
     close: i32,
@@ -51,6 +55,7 @@ impl Size {
         Self {
             height: scale(self.height) as i32,
             menu: scale(self.menu) as i32,
+            sidebar: self.sidebar.map(|x| scale(x) as i32),
             minimize: scale(self.minimize) as i32,
             maximize: scale(self.maximize) as i32,
             close: scale(self.close) as i32,
@@ -100,7 +105,23 @@ struct Layout {
 
 impl Layout {
     fn includes(self, point: POINT) -> bool {
-        (0..self.width).contains(&point.x) && (self.top..self.size.height).contains(&point.y)
+        let [left, right] = self.size.sidebar;
+        (0..self.width).contains(&point.x)
+            && (self.top..self.size.height).contains(&point.y)
+            && !(left..right).contains(&point.x)
+    }
+
+    // Let WebView2 handle the sidebar toggle directly, including focus and tooltips.
+    fn native_region(self) -> HRGN {
+        let [left, right] = self.size.sidebar;
+        let height = (self.size.height - self.top).max(0);
+        unsafe {
+            let region = CreateRectRgn(0, 0, self.width, height);
+            let toggle = CreateRectRgn(left, 0, right, height);
+            CombineRgn(region, region, toggle, RGN_DIFF);
+            DeleteObject(toggle);
+            region
+        }
     }
 
     fn button_at(self, x: i32) -> Option<Button> {
@@ -163,11 +184,17 @@ impl TitleBar {
             } else {
                 0
             };
-            self.layout.set(Layout {
+            let layout = Layout {
                 size,
                 width: client.right,
                 top,
-            });
+            };
+            self.layout.set(layout);
+            let region = layout.native_region();
+            // Windows takes ownership of the region only on success.
+            if SetWindowRgn(self.hwnd, region, 0) == 0 {
+                DeleteObject(region);
+            }
             SetWindowPos(
                 self.hwnd,
                 HWND_TOP,
@@ -231,6 +258,7 @@ pub(crate) fn set_titlebar_bounds(
     window: WebviewWindow,
     height: u32,
     menu_width: u32,
+    sidebar: [u32; 2],
     minimize_width: u32,
     maximize_width: u32,
     close_width: u32,
@@ -243,6 +271,7 @@ pub(crate) fn set_titlebar_bounds(
     let size = Size {
         height: dimension(height),
         menu: dimension(menu_width),
+        sidebar: sidebar.map(dimension),
         minimize: dimension(minimize_width),
         maximize: dimension(maximize_width),
         close: dimension(close_width),
@@ -510,6 +539,37 @@ fn show_system_menu_at(hwnd: HWND, point: POINT) {
         );
         if action != 0 {
             PostMessageW(hwnd, WM_SYSCOMMAND, action as WPARAM, 0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Graphics::Gdi::PtInRegion;
+
+    #[test]
+    fn sidebar_clicks_reach_webview_after_dpi_change() {
+        let size = Size {
+            height: 36,
+            sidebar: [96, 132],
+            ..Size::default()
+        }
+        .scaled(144, 96);
+        for top in [0, 6] {
+            let layout = Layout {
+                size,
+                width: 1080,
+                top,
+            };
+            let region = layout.native_region();
+            for (x, native) in [(143, true), (144, false), (197, false), (198, true)] {
+                for y in [top, size.height - 1] {
+                    assert_eq!(layout.includes(POINT { x, y }), native);
+                    assert_eq!(unsafe { PtInRegion(region, x, y - top) } != 0, native);
+                }
+            }
+            unsafe { DeleteObject(region) };
         }
     }
 }

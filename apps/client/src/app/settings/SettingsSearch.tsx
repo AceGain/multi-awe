@@ -1,6 +1,6 @@
 // Adapted from the Astryx settings-dialog template, © Meta Platforms, Inc. and affiliates.
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Bot, ChevronRight, Clock, Folder, FolderOpen, Globe, Keyboard, Languages, Monitor, Network, Paintbrush, PanelTopClose, Plug, Power, RefreshCw, Search } from 'lucide-react'
+import { ChevronRight, Clock, Folder, FolderOpen, Keyboard, Languages, Monitor, Network, Paintbrush, PanelTopClose, Power, RefreshCw, Search } from 'lucide-react'
 import { Icon } from '@astryxdesign/core/Icon'
 import { ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
@@ -30,11 +30,6 @@ const settings = [
   { id: 'privacy', panel: 'updates', label: 'settings.privacy', icon: FolderOpen, description: 'settings.resources' },
   { id: 'releases', panel: 'updates', label: 'settings.releases', icon: FolderOpen, description: 'settings.resources' },
   { id: 'maintenance', panel: 'maintenance', label: 'settings.maintenance', icon: Clock, description: 'settings.searchMaintenance' },
-  { id: 'workspace', panel: 'agent', label: 'settings.workspace', icon: Folder, description: 'settings.searchWorkspace' },
-  { id: 'provider', panel: 'agent', label: 'settings.provider', icon: Plug, description: 'settings.searchProvider' },
-  { id: 'model', panel: 'agent', label: 'settings.model', icon: Bot, description: 'settings.searchModel' },
-  { id: 'runtime', panel: 'agent', label: 'settings.runtime', icon: Clock, description: 'model.timeout' },
-  { id: 'web', panel: 'agent', label: 'settings.webSearch', icon: Globe, description: 'settings.searchWeb' },
 ] satisfies { id: string; panel: SettingsSection; label: MessageKey; icon: typeof Search; description: MessageKey }[]
 
 export function useSettingsSearch(onSelectPanel: (panel: SettingsSection, focus: string) => void) {
@@ -49,7 +44,6 @@ export function useSettingsSearch(onSelectPanel: (panel: SettingsSection, focus:
   ], { keywords: item => [
     t(panels[item.panel].label), item.description, item.description.replaceAll('+', ' '),
     ...(item.id === 'config' ? [t('settings.openConfig')] : []),
-    ...(item.id === 'runtime' ? [t('model.maxRetries'), t('model.maxSteps')] : []),
     ...(item.id === 'updates' ? [t('settings.searchUpdates')] : []),
     ...(item.id === 'theme' ? [t('settings.appearance')] : []),
   ] }), [t, shortcuts])

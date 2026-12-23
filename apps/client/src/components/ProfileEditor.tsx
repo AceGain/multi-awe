@@ -8,6 +8,7 @@ import ProfileEditorForm from './ProfileEditorForm'
 import { useTranslate } from '@/i18n'
 
 export interface EditorOptions {
+  migration?: boolean
   profile?: Profile
   app?: ProfileInput['app']
   source?: ProfileInput['source']
@@ -15,12 +16,13 @@ export interface EditorOptions {
   initialName?: string
 }
 
-export default function ProfileEditor({ profile, app = 'chatgpt', source, initialRoot, initialName, close, imported }: EditorOptions & {
+export default function ProfileEditor({ migration, profile, app = 'chatgpt', source, initialRoot, initialName, close, imported }: EditorOptions & {
   close: () => void
   imported?: (id: string) => void
 }) {
   const t = useTranslate()
   const manager = useManagerStore()
+  const [revision] = useState(manager.config?.revision)
   // Monitoring can update the profile while this draft is open.
   const [defaults] = useState<ProfileInput>(() => profile ? { ...profile, proxy: { ...profile.proxy } } : {
     app,
@@ -30,7 +32,7 @@ export default function ProfileEditor({ profile, app = 'chatgpt', source, initia
   })
 
   async function save(value: ProfileInput, launch: boolean) {
-    const result = await manager.saveProfile(value, profile?.id, 'caller')
+    const result = await manager.saveProfile(value, profile?.id, 'caller', revision)
     if (!result) throw new Error(manager.error || t('profile.saveFailed'))
     if (launch) await manager.action(result.id, 'start')
     close()
@@ -49,7 +51,7 @@ export default function ProfileEditor({ profile, app = 'chatgpt', source, initia
     imported?.(result.profile.id)
     close()
   }
-  return <ProfileEditorForm defaults={defaults} editing={!!profile} saving={!!manager.busy.saveProfile}
+  return <ProfileEditorForm migration={migration} defaults={defaults} editing={!!profile} saving={!!manager.busy.saveProfile}
     lockApp={!!profile || !!initialRoot} suggestName={(app, source) => suggestProfileName(app, source, manager.profiles)}
     defaultRoot={manager.config?.settings.defaultRoot ?? ''} close={close} save={save}
     importProfile={importProfile} browseRoot={chooseDirectory} />

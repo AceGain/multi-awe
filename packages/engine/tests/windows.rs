@@ -987,3 +987,34 @@ fn owned_appearance_helper_recovers_without_restarting_the_instance() {
         "Recovery must not restart or stop the instance"
     );
 }
+
+#[test]
+fn stale_ui_or_cli_write_never_overwrites_a_newer_revision() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = Engine::new(
+        temp.path().join("manager"),
+        std::env::current_exe().unwrap(),
+    )
+    .unwrap();
+    let initial = engine.storage.read().unwrap();
+    let mut newer = initial.settings.clone();
+    newer.theme = "dark".into();
+    engine
+        .execute_checked(
+            Request::SaveSettings { settings: newer },
+            Some(initial.revision),
+        )
+        .unwrap();
+    let err = engine
+        .execute_checked(
+            Request::SaveSettings {
+                settings: initial.settings,
+            },
+            Some(initial.revision),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "CONFLICT");
+    let persisted = engine.storage.read().unwrap();
+    assert_eq!(persisted.settings.theme, "dark");
+    assert_eq!(persisted.revision, initial.revision + 1);
+}

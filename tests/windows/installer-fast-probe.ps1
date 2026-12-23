@@ -21,7 +21,7 @@ function Assert-Probe([bool]$expectFallback) {
 }
 
 try {
-    foreach ($folder in @('nsis', 'scripts', 'other', 'Install With Spaces/assistant-runtime')) {
+    foreach ($folder in @('nsis', 'scripts', 'other', 'Install With Spaces/cli', 'Install With Spaces/assistant-runtime')) {
         $null = New-Item -Path (Join-Path $root $folder) -ItemType Directory -Force
     }
     Copy-Item -LiteralPath $hook -Destination (Join-Path $root 'nsis')
@@ -52,7 +52,7 @@ SectionEnd
     $fixture = Join-Path $root 'other/multi-awe.exe'
     Add-Type -TypeDefinition 'class Fixture { static void Main() { System.Threading.Thread.Sleep(120000); } }' -OutputAssembly $fixture -OutputType ConsoleApplication
     $children += Start-Process -FilePath $fixture -WindowStyle Hidden -PassThru
-    $images = @('multi-awe.exe', 'multi-gpt.exe', 'assistant-runtime/node.exe') | ForEach-Object { Join-Path $install $_ }
+    $images = @('multi-awe.exe', 'multi-gpt.exe', 'cli/mawe.exe', 'assistant-runtime/node.exe', 'assistant-runtime/assistant.exe') | ForEach-Object { Join-Path $install $_ }
     foreach ($image in $images) { Copy-Item -LiteralPath $fixture -Destination $image }
     $before = foreach ($image in $images) { (Get-Item -LiteralPath $image).LastWriteTimeUtc; (Get-FileHash -LiteralPath $image).Hash }
     Assert-Probe $false

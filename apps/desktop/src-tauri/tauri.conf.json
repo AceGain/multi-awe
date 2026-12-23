@@ -1,7 +1,7 @@
 {
-  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "$schema": "https://schema.tauri.app/config/2",
   "productName": "MultiAWE",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "identifier": "com.acegain.multigpt",
   "plugins": {
     "updater": {
@@ -14,8 +14,8 @@
   "build": {
     "frontendDist": "../../client/dist",
     "devUrl": "http://localhost:1420",
-    "beforeDevCommand": "pnpm --filter @multi-awe/agent build && pnpm --filter @multi-awe/client dev",
-    "beforeBuildCommand": "pnpm --filter @multi-awe/desktop assistant:package && pnpm --filter @multi-awe/client build"
+    "beforeDevCommand": "bun run --cwd ../client dev",
+    "beforeBuildCommand": "bun run cli:package && bun run --cwd ../client build"
   },
   "app": {
     "windows": [
@@ -32,14 +32,14 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost http://127.0.0.1:*; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'self'; form-action 'self'",
+      "csp": "default-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'self'; form-action 'self'",
       "devCsp": null
     }
   },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "resources": ["assistant-runtime"],
+    "resources": { "cli-resources/": "" },
     "windows": {
       "allowDowngrades": false,
       "nsis": {

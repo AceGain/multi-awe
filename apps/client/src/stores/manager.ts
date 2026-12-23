@@ -155,13 +155,13 @@ function createManagerStore() {
   async function refreshLogs() {
     state.logs = await native<LogEntry[]>({ action: 'logs' })
   }
-  async function saveProfile(value: ProfileInput, id?: string, errorTarget: 'manager' | 'caller' = 'manager') {
+  async function saveProfile(value: ProfileInput, id?: string, errorTarget: 'manager' | 'caller' = 'manager', revision = state.config?.revision) {
     return execute('saveProfile', async () => {
       const result = await native<{ config: Config; profile: Config['profiles'][number] }>({
         action: 'saveProfile',
         profile: parseProfileInput(value, getPreferencesStore().locale),
         id: id ?? null,
-      })
+      }, revision)
       state.config = parseConfig(result.config)
       state.notice = t('profile.saved')
       await refreshLogs().catch(report)
@@ -172,17 +172,17 @@ function createManagerStore() {
     return execute('reorderProfiles', async () => {
       state.pendingOrder = ids
       try {
-        const saved = parseConfig(await native<Config>({ action: 'reorderProfiles', ids }))
+        const saved = parseConfig(await native<Config>({ action: 'reorderProfiles', ids }, state.config?.revision))
         if (!state.config || saved.revision >= state.config.revision) state.config = saved
       } finally {
         state.pendingOrder = undefined
       }
     })
   }
-  async function saveSettings(value: Settings, errorTarget: 'manager' | 'caller' = 'manager') {
+  async function saveSettings(value: Settings, errorTarget: 'manager' | 'caller' = 'manager', revision = state.config?.revision) {
     return execute('settings', async () => {
       state.config = parseConfig(
-        await native<Config>({ action: 'saveSettings', settings: parseSettings(value, getPreferencesStore().locale) }),
+        await native<Config>({ action: 'saveSettings', settings: parseSettings(value, getPreferencesStore().locale) }, revision),
       )
       applyPreferences(state.config.settings)
       state.notice = t('settings.saved')

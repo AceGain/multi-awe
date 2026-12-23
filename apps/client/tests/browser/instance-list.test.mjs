@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { openWorkspace } from './workspace.mjs'
+import { test } from './workspace.mjs'
 
 const a = '11111111-1111-4111-8111-111111111111'
 const b = '22222222-2222-4222-8222-222222222222'
 
-test('方向键和拖拽排序各保存一次，方向键操作后保留焦点', async t => {
-  const page = await openWorkspace(t)
+test('方向键和拖拽排序各保存一次，方向键操作后保留焦点', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const list = page.getByRole('list', { name: '实例', exact: true })
   const handle = list.getByRole('button', { name: '调整 测试 A 的顺序' })
   await handle.focus()
@@ -36,8 +35,8 @@ test('方向键和拖拽排序各保存一次，方向键操作后保留焦点',
   assert.deepEqual(await list.getByRole('listitem').evaluateAll(items => items.map(item => item.dataset.profileId)), [a, b])
 })
 
-test('排序保存失败时恢复原顺序，并可重新排序', async t => {
-  const page = await openWorkspace(t)
+test('排序保存失败时恢复原顺序，并可重新排序', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
   const list = page.getByRole('list', { name: '实例', exact: true })
   const handle = list.getByRole('button', { name: '调整 测试 A 的顺序' })
   await handle.waitFor()
@@ -67,8 +66,8 @@ test('排序保存失败时恢复原顺序，并可重新排序', async t => {
   assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => r.action === 'reorderProfiles').map(r => r.ids)), [[b, a]])
 })
 
-test('停止后台实例前必须确认，取消操作不发送请求', async t => {
-  const page = await openWorkspace(t, { runtimes: [{ id: a, state: 'running', visible: false }] })
+test('停止后台实例前必须确认，取消操作不发送请求', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ runtimes: [{ id: a, state: 'running', visible: false }] })
   const row = page.locator(`[data-profile-id="${a}"]`)
   await row.getByText('后台运行', { exact: true }).waitFor()
   const stop = row.getByRole('button', { name: '停止', exact: true })
@@ -83,8 +82,8 @@ test('停止后台实例前必须确认，取消操作不发送请求', async t 
   assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => r.action === 'stop')), [{ action: 'stop', id: a }])
 })
 
-test('窄窗口中可按 Escape 取消选择已有资料，再打开编辑器时预填名称和目录', async t => {
-  const page = await openWorkspace(t, { viewport: { width: 720, height: 520 } })
+test('窄窗口中可按 Escape 取消选择已有资料，再打开编辑器时预填名称和目录', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ viewport: { width: 720, height: 520 } })
   const select = page.getByRole('button', { name: '接入已有资料', exact: true })
   await select.click()
   const dialog = page.getByRole('alertdialog', { name: '接入已有资料' })

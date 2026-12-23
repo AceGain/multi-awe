@@ -26,7 +26,7 @@ Keep your personal ChatGPT account signed in while you open a second instance fo
 - **Separate profiles** — Choose a data directory, icon color, and desktop shortcut for each independent instance. Use the system proxy, specify an HTTP proxy, or connect directly.
 - **Encrypted migration** — Export credentials alone or include instance data. You can also refresh an existing instance’s credentials from a package for the same account.
 - **Sign-in maintenance** — Schedule periodic session checks for ChatGPT or launches for Antigravity. This feature is off by default.
-- **Built-in assistant** — Connect a model provider to check instance status and approve actions in chat.
+- **Automation** — Use the bundled Rust CLI and [MultiAWE Skill](skills/multiawe/SKILL.md) with a local AI client or PowerShell. Approve sensitive actions in the desktop app.
 
 ## Quick start
 
@@ -49,41 +49,47 @@ The detailed guides are available in Chinese.
 | --- | --- |
 | [User guide](docs/user-guide.md) | App detection, data directories, proxies, taskbar icons, and sign-in troubleshooting |
 | [Instance migration](docs/login-migration.md) | Exporting and importing profiles, updating credentials, and compatibility |
-| [Assistant setup](docs/assistant-v1.md#本地运行) | Model providers, tools, and approvals |
+| [CLI and external AI](docs/cli.md) | [Commands](skills/multiawe/references/commands.md), workflows and local approvals |
 | [Privacy policy](docs/privacy-policy.md) | Local storage, network requests, and data sharing |
 
-Migration packages can contain credentials that restore access to an account. Store the password separately from the package. When you use the assistant, your configured model provider may receive conversations, attachments, and tool results.
+Store migration passwords separately from their packages. External tools can see command output. Only give local shell access to tools you trust.
 
 ## Local development
 
-On Windows x64, install Git, Node.js 22.13 or later, pnpm 12.16.1, Rust 1.90 or later with the MSVC toolchain, Visual Studio C++ Build Tools, and WebView2.
+On Windows x64, install Git, [mise](https://mise.jdx.dev/), Rust 1.90 or later with the MSVC toolchain, Visual Studio C++ Build Tools, and WebView2.
 
 ```powershell
 git clone https://github.com/AceGain/multi-awe.git
 Set-Location multi-awe
-pnpm install --frozen-lockfile
-pnpm dev
+mise install
+bun install --frozen-lockfile
+bun run dev
 ```
 
-`pnpm dev` builds the assistant service, starts Vite, and opens the Tauri desktop window. Press `F12` to open WebView2 DevTools.
+Activate mise in your shell or prefix commands with `mise exec --`. The project pins Bun 1.5.0 and the Rust Tauri CLI 2.12.4 in `mise.toml`.
+
+`bun run dev` starts Vite and opens the Tauri desktop window. Press `F12` to open WebView2 DevTools.
 
 | Command from the repository root | Purpose |
 | --- | --- |
-| `pnpm typecheck` | Check TypeScript types |
-| `pnpm test` | Run shared package, client, and assistant tests |
-| `pnpm test:engine` | Run Rust engine tests, skipping live app tests by default |
-| `pnpm --filter @multi-awe/client test:ui` | Run browser tests with a simulated desktop API |
-| `pnpm build` | Check the shared package and build the assistant and client |
-| `pnpm desktop:build` | Build the Windows installer |
+| `bun run typecheck` | Check TypeScript types |
+| `bun run test` | Run shared and client tests |
+| `bun run test:engine` | Run Rust engine tests, skipping live app tests by default |
+| `bun run test:ui` | Run browser tests with a simulated desktop API |
+| `bun run build` | Check the shared package and build the client |
+| `bun run test:cli` | Test the Rust command parser and protocol |
+| `bun run desktop:build` | Build the Windows installer |
 
-Packaging requires an x64 Node.js distribution with its `LICENSE` file next to `node.exe`. See the [Windows build and release guide](docs/windows-release.md) for the full process.
+The installer bundles the manager, `cli/mawe.exe` and `skills/multiawe`. Copy their paths from Settings → About and updates. Run `mawe instance list --json` using the installed CLI, or opt into user PATH registration with `/ADDPATH` during installation. End users need no JavaScript runtime. See the [Windows build and release guide](docs/windows-release.md).
 
 ### Project structure
 
 ```text
 apps/client/       React 19, TypeScript, Astryx, and Vite client
 apps/desktop/      Tauri desktop window, system integration, and installer
-apps/agent/        Local assistant service built with Mastra
+apps/cli/          Rust console client (mawe.exe)
+packages/cli-protocol/  Versioned commands and Windows named pipes
+skills/multiawe/   Official Skill for external AI clients
 packages/engine/   Rust instance manager and Windows integration
 packages/shared/   Communication types, form validation, and display utilities
 tests/             Shared model tests and Windows verification scripts
@@ -92,12 +98,12 @@ tests/             Shared model tests and Windows verification scripts
 <details>
 <summary>Additional commands and design documents</summary>
 
-- After changing the Rust communication models, run `pnpm types:generate` to regenerate the TypeScript types.
-- After updating the icon library, run `pnpm icons:generate` to regenerate the ICO files or `pnpm icons:generate --check` to verify the existing files.
-- `pnpm test:windows` uses isolated directories and simulated processes. The three commands below start and stop real instances of ChatGPT, Antigravity, and Claude Desktop, respectively. Install the corresponding app before running each test.
+- After changing the Rust communication models, run `bun run types:generate` to regenerate the TypeScript types.
+- After updating the icon library, run `bun run icons:generate` to regenerate the ICO files or `bun run icons:generate --check` to verify the existing files.
+- `bun run test:windows` uses isolated directories and simulated processes. The three commands below start and stop real instances of ChatGPT, Antigravity, and Claude Desktop, respectively. Install the corresponding app before running each test.
 
 ```powershell
-pnpm test:windows:live
+bun run test:windows:live
 cargo test -p multi-awe-engine --test antigravity_live -- --ignored
 cargo test -p multi-awe-engine --test claude_live -- --ignored
 ```

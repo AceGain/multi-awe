@@ -1,4 +1,4 @@
-use crate::{AppState, assistant::AssistantServer};
+use crate::{AppState, control::Control};
 use serde::Serialize;
 use std::{sync::Mutex, time::Duration};
 use tauri::{AppHandle, Emitter, Manager};
@@ -70,7 +70,7 @@ impl Updates {
 }
 
 pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let configured = app.config().plugins.0.get("updater").is_some();
+    let configured = app.config().plugins.0.contains_key("updater");
     app.manage(Updates {
         operation: tokio::sync::Mutex::new(()),
         release: Mutex::new(Release {
@@ -214,6 +214,8 @@ pub(crate) async fn download_update(app: AppHandle, version: String) -> bool {
 
 #[tauri::command]
 pub(crate) async fn install_update(app: AppHandle, version: String) {
+    let control = app.state::<Control>();
+    let _guard = control.update.write().await;
     let state = app.state::<Updates>();
     let Ok(_operation) = state.operation.try_lock() else {
         return;
@@ -246,10 +248,7 @@ pub(crate) async fn install_update(app: AppHandle, version: String) {
             .storage
             .lock()
             .map_err(|error| error.to_string())
-            .and_then(|_lock| {
-                handle.state::<AssistantServer>().stop();
-                update.install(&payload).map_err(|error| error.to_string())
-            });
+            .and_then(|_lock| update.install(&payload).map_err(|error| error.to_string()));
         engine.start_monitor();
         (payload, result)
     })

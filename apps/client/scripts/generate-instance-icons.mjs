@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,8 +9,6 @@ import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-const requireDesktop = createRequire(new URL('../../desktop/package.json', import.meta.url))
-const tauri = requireDesktop.resolve('@tauri-apps/cli/tauri.js')
 const output = fileURLToPath(new URL('../../../packages/engine/assets/lobe/', import.meta.url))
 const sizes = [16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 128, 256]
 // Preserve the original masks and cache keys used by custom-colored profiles.
@@ -45,7 +42,7 @@ async function renderIcon(temp, { name, mark, color }) {
   const pngDir = join(temp, name)
   const svg = renderToStaticMarkup(createElement(mark, { size: 256, fill: color }))
   await writeFile(source, svg)
-  execFileSync(process.execPath, [tauri, 'icon', source, '--output', pngDir, ...sizes.flatMap(size => ['--png', String(size)])],
+  execFileSync('cargo', ['tauri', 'icon', source, '--output', pngDir, ...sizes.flatMap(size => ['--png', String(size)])],
     { stdio: 'inherit', windowsHide: true })
   const frames = await Promise.all(sizes.map(async size => {
     const png = await readFile(join(pngDir, size + 'x' + size + '.png'))

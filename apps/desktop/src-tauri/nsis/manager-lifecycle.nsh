@@ -57,6 +57,8 @@ Function ${PREFIX}MultiAweReleaseDirectory
   Push $0
   !insertmacro MultiAweCheckImage "multi-awe.exe"
   !insertmacro MultiAweCheckImage "multi-gpt.exe"
+  !insertmacro MultiAweCheckImage "cli\mawe.exe"
+  !insertmacro MultiAweCheckImage "assistant-runtime\assistant.exe"
   !insertmacro MultiAweCheckImage "assistant-runtime\node.exe"
   Pop $0
   Goto done

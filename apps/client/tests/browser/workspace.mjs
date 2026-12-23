@@ -1,32 +1,36 @@
-import { after, before } from 'node:test'
+import { test as base } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 
-let browser
-let server
-let baseUrl
-
-before(async () => {
-  baseUrl = process.env.UI_TEST_URL
-  if (!baseUrl) {
-    server = await preview({
+export const test = base.extend({
+  appUrl: [async ({}, use) => {
+    if (process.env.UI_TEST_URL) return use(process.env.UI_TEST_URL)
+    const server = await preview({
       root: fileURLToPath(new URL('../../', import.meta.url)),
       preview: { host: '127.0.0.1', port: 0 },
     })
-    baseUrl = server.resolvedUrls.local[0]
-  }
-  browser = await chromium.launch({
-    // Exercise native scrollbar hit testing as in the desktop WebView.
-    ignoreDefaultArgs: ['--hide-scrollbars'],
-    executablePath: process.env.UI_TEST_BROWSER_PATH,
-    channel: process.platform === 'win32' && !process.env.UI_TEST_BROWSER_PATH ? 'msedge' : undefined,
-  })
-})
-
-after(async () => {
-  await browser?.close()
-  await server?.close()
+    try { await use(server.resolvedUrls.local[0]) } finally { await server.close() }
+  }, { scope: 'worker' }],
+  openWorkspace: async ({ browser, appUrl }, use) => {
+    const errors = []
+    const contexts = []
+    try {
+      await use(async (options = {}) => {
+        const context = await browser.newContext({ viewport: options.viewport ?? { width: 1100, height: 760 } })
+        contexts.push(context)
+        const { initialize, fixture, ...desktopOptions } = options
+        if (options.desktop !== false) await context.addInitScript(installDesktop, desktopOptions)
+        if (initialize) await context.addInitScript(initialize, fixture)
+        const page = await context.newPage()
+        page.on('pageerror', error => errors.push(error.message))
+        await page.goto(new URL('/#' + (options.path ?? '/instances'), appUrl).href)
+        return page
+      })
+    } finally {
+      await Promise.all(contexts.map(context => context.close()))
+    }
+    if (errors.length) throw new Error(errors.join('\n'))
+  },
 })
 
 // This is the JS boundary of the desktop window. All writes stay in this
@@ -57,8 +61,9 @@ function installDesktop(options) {
       hidden.set(report.app, original)
       config.profiles = config.profiles.filter(p => p !== original)
     } else if (visible && !original && !report.issue) {
+      const labels = { chatgpt: 'ChatGPT', claude: 'Claude', antigravity: 'Antigravity' }
       config.profiles.push(hidden.get(report.app) ?? { ...initialProfiles[0], app: report.app,
-        name: report.app + ' A', source: 'default', root: '', id: crypto.randomUUID() })
+        name: labels[report.app] + ' Origin', source: 'default', root: '', id: crypto.randomUUID() })
     }
     config.revision++
   }
@@ -97,9 +102,12 @@ function installDesktop(options) {
       }
       if (command === 'plugin:app|version') return '1.5.0'
       if (command === 'enable_titlebar_acrylic') return options.titlebarAcrylic ?? false
+      if (command === 'set_titlebar_bounds') { window.titlebarBounds = args; return null }
       if (command === 'plugin:window|is_focused') return true
       if (command === 'plugin:window|is_maximized') return maximized
       if (command === 'plugin:window|toggle_maximize') window.testWindowResize(!maximized)
+      if (command === 'cli_pending') return window.cliPending ?? null
+      if (command === 'cli_answer') { window.cliAnswer = args; window.cliPending = null; return true }
       if (command === 'startup_arguments') return options.startupArguments ?? []
       if (command === 'generate_migration_password') {
         if (options.generationFailsOnce) { options.generationFailsOnce = false; throw new Error('no RNG') }
@@ -216,18 +224,4 @@ function installDesktop(options) {
     maximized = value
     window.emitDesktopEvent('tauri://resize', { width: innerWidth, height: innerHeight })
   }
-}
-
-export async function openWorkspace(t, options = {}) {
-  const context = await browser.newContext({ viewport: options.viewport ?? { width: 1100, height: 760 } })
-  t.after(() => context.close())
-  const { initialize, fixture, ...desktopOptions } = options
-  if (options.desktop !== false) await context.addInitScript(installDesktop, desktopOptions)
-  if (initialize) await context.addInitScript(initialize, fixture)
-  const page = await context.newPage()
-  const errors = []
-  page.on('pageerror', error => errors.push(error.message))
-  t.after(() => { if (errors.length) throw new Error(errors.join('\n')) })
-  await page.goto(new URL('/#' + (options.path ?? '/instances'), baseUrl).href)
-  return page
 }

@@ -1,19 +1,19 @@
-export const navigationActions = ['create', 'search', 'assistant', 'instances', 'settings'] as const
+export const navigationActions = ['create', 'search', 'instances', 'settings'] as const
 export type NavigationAction = typeof navigationActions[number]
 export type NavigationShortcuts = Record<NavigationAction, string>
 
 export const navigationLabels = {
-  create: 'sidebar.addInstance', search: 'sidebar.search', assistant: 'assistant.title', instances: 'instances.title', settings: 'settings.title',
+  create: 'sidebar.addInstance', search: 'sidebar.search', instances: 'instances.title', settings: 'settings.title',
 } as const
 
 export const shortcutLabels = {
   search: 'shortcuts.palette', settings: 'shortcuts.settings', create: 'sidebar.addInstance',
-  instances: 'shortcuts.instances', assistant: 'shortcuts.assistant',
+  instances: 'shortcuts.instances',
 } as const
 
 const primary = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? 'Meta' : 'Control'
 export const defaultNavigationShortcuts: NavigationShortcuts = {
-  create: primary + '+N', search: primary + '+K', assistant: primary + '+A', instances: primary + '+I', settings: primary + '+,',
+  create: primary + '+N', search: primary + '+K', instances: primary + '+I', settings: primary + '+,',
 }
 
 export function shortcutFromEvent(event: KeyboardEvent) {
@@ -40,7 +40,7 @@ export function readNavigationShortcuts(raw: string | null): NavigationShortcuts
   // Older releases stored all four bindings, including unchanged defaults.
   if (values && typeof values === 'object' && !Object.hasOwn(values, 'settings')) {
     values.settings = defaultNavigationShortcuts.settings
-    for (const [action, oldKey] of [['assistant', '1'], ['instances', '2']] as const) {
+    for (const [action, oldKey] of [['instances', '2']] as const) {
       const next = defaultNavigationShortcuts[action]
       if (values[action] === primary + '+' + oldKey && !Object.values(values).includes(next)) values[action] = next
     }
@@ -49,5 +49,5 @@ export function readNavigationShortcuts(raw: string | null): NavigationShortcuts
   const valid = combos.every(combo => typeof combo === 'string' && /Control|Alt|Meta/.test(combo) &&
     /^(Control\+)?(Alt\+)?(Shift\+)?(Meta\+)?[A-Z0-9,]$/.test(combo) && !isReservedShortcut(combo))
   if (!valid || new Set(combos).size !== combos.length) return { ...defaultNavigationShortcuts }
-  return { create: values.create, search: values.search, assistant: values.assistant, instances: values.instances, settings: values.settings }
+  return { create: values.create, search: values.search, instances: values.instances, settings: values.settings }
 }

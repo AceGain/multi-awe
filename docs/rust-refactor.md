@@ -78,14 +78,14 @@ MSIX 安装检测使用 Windows 包管理 API，包上下文启动通过 Windows
 ## 开发
 
 ```sh
-pnpm dev
-pnpm typecheck
-pnpm build
-pnpm types:generate
-pnpm test
-pnpm test:engine
-pnpm test:windows:live
-pnpm desktop:build --debug --no-bundle
+bun run dev
+bun run typecheck
+bun run build
+bun run types:generate
+bun run test
+bun run test:engine
+bun run test:windows:live
+bun run desktop:build --debug --no-bundle
 ```
 
 Rust workspace 位于仓库根目录。构建缓存与可执行文件继续放在 `apps/desktop/src-tauri/target`，保留原开发版程序路径。
