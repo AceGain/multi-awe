@@ -517,6 +517,13 @@ fn process_ownership_and_termination() {
 fn termination_waits_for_exit_without_hiding_access_denied() {
     use multi_awe_engine::platform::windows::ffi::{OwnedHandle, wide};
     use std::{ffi::c_void, os::windows::io::AsRawHandle};
+    use windows_sys::Win32::{
+        Security::{
+            AdjustTokenPrivileges, ImpersonateSelf, LookupPrivilegeValueW, RevertToSelf,
+            SE_DEBUG_NAME, SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+        },
+        System::Threading::{GetCurrentThread, OpenThreadToken},
+    };
     #[link(name = "advapi32")]
     unsafe extern "system" {
         fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -555,6 +562,37 @@ fn termination_waits_for_exit_without_hiding_access_denied() {
     let pid = child.0.id();
     let created =
         unsafe { process::created_at(process::ticks(child.0.as_raw_handle()).unwrap().0) };
+    // Elevated Windows runners can bypass the fixture's DACL via SeDebugPrivilege.
+    // Disable it on a copy of our own token for this test thread only.
+    struct RestoreThreadToken;
+    impl Drop for RestoreThreadToken {
+        fn drop(&mut self) {
+            assert_ne!(unsafe { RevertToSelf() }, 0);
+        }
+    }
+    assert_ne!(unsafe { ImpersonateSelf(SecurityImpersonation) }, 0);
+    let _restore = RestoreThreadToken;
+    unsafe {
+        use std::ptr::{null, null_mut};
+        let mut token = OwnedHandle(null_mut());
+        assert_ne!(
+            OpenThreadToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES, 1, &mut token.0),
+            0
+        );
+        let mut disable = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            ..Default::default()
+        };
+        assert_ne!(
+            LookupPrivilegeValueW(null(), SE_DEBUG_NAME, &mut disable.Privileges[0].Luid),
+            0
+        );
+        // A standard user's token may already lack this privilege.
+        assert_ne!(
+            AdjustTokenPrivileges(token.0, 0, &disable, 0, null_mut(), null_mut()),
+            0
+        );
+    }
     // This DACL belongs only to the disposable fixture. Keep our original full-access child
     // handle for cleanup, but deny new PROCESS_TERMINATE handles while permitting observation.
     unsafe {
