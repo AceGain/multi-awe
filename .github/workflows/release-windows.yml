@@ -83,10 +83,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Type check failed.' }
           bun run test
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
-          cargo test --workspace --locked
-          if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }
+          # test:ui builds apps/client/dist, which Tauri embeds when compiling the Rust tests.
           bun run test:ui
           if ($LASTEXITCODE -ne 0) { throw 'Browser tests failed.' }
+          cargo test --workspace --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }
 
       - name: Generate release notes
         env:
