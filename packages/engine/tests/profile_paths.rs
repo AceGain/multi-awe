@@ -1,4 +1,6 @@
 //! Path isolation regressions. Fixtures never open apps or use real login data.
+#[path = "support/fixture.rs"]
+mod fixture;
 use multi_awe_engine::{Engine, Request, Storage, models::*, platform::windows::paths, storage};
 use std::{fs, path::Path};
 
@@ -279,7 +281,7 @@ fn edit_note(profile: &Profile, note: &str) -> Request {
 #[test]
 fn registered_profile_operations_require_the_original_directories() {
     for (app, backend) in [(CHATGPT, "codex-home"), (ANTIGRAVITY, "home")] {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = fixture::tempdir();
         let engine = Engine::new(
             temp.path().join("manager"),
             temp.path().join("no-helper.exe"),
@@ -332,7 +334,7 @@ fn registered_profile_operations_require_the_original_directories() {
 
 #[test]
 fn an_unavailable_imported_profile_does_not_block_its_sibling() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = fixture::tempdir();
     let engine = Engine::new(
         temp.path().join("manager"),
         temp.path().join("no-helper.exe"),
@@ -407,7 +409,7 @@ fn an_unmapped_drive_is_allowed_only_for_already_registered_profiles() {
 
 #[test]
 fn launch_helper_rechecks_directories_after_a_start_request() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = fixture::tempdir();
     let store = Storage::new(temp.path().join("manager")).unwrap();
     let root = temp.path().join("profile");
     let fixture = profile(&root);

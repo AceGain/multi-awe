@@ -1383,7 +1383,9 @@ mod tests {
             target,
             blob: stored.blob.clone(),
         };
-        assert!(root.starts_with(temp.path().join("isolated-profiles")));
+        // Windows may expose TEMP through an 8.3 alias while the saved path uses long names.
+        let expected = fs::canonicalize(temp.path().join("isolated-profiles")).unwrap();
+        assert_eq!(fs::canonicalize(root).unwrap(), expected.join(&profile.id));
         assert!(root.join("desktop-data").is_dir());
         assert!(root.join("codex-home/secrets/codex_auth.age").is_file());
         assert_eq!(

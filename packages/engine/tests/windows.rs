@@ -1,3 +1,5 @@
+#[path = "support/fixture.rs"]
+mod fixture;
 use multi_awe_engine::{
     Engine, Request,
     models::*,
@@ -665,7 +667,7 @@ fn separate_process_protocol() {
 
 #[test]
 fn fresh_snapshot_failure_log_and_helper_path_guard() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = fixture::tempdir();
     let engine = Engine::new(temp.path().join("manager"), host()).unwrap();
     let first = engine.execute(Request::Snapshot).unwrap();
     std::thread::sleep(Duration::from_millis(15));
@@ -778,7 +780,7 @@ fn imported_subdirectories_must_be_distinct() {
 fn installer_releases_and_restores_only_matching_appearance_helpers() {
     use std::os::windows::io::AsRawHandle;
 
-    let temp = tempfile::tempdir().unwrap();
+    let temp = fixture::tempdir();
     let setup_executable = host();
     let copy = |name: &str| {
         let file = temp.path().join(name);
