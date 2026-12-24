@@ -21,23 +21,8 @@ const resources = [
 export default function UpdatePanel() {
   const t = useTranslate()
   const manager = getManagerStore()
-  const [copied, setCopied] = useState('')
-  async function copyPath(key: 'path' | 'skill') {
-    try {
-      const paths = await invoke<Record<string, string>>('cli_paths')
-      await navigator.clipboard.writeText(paths[key])
-      setCopied(key)
-      setTimeout(() => setCopied(''), 1800)
-    } catch (reason) { manager.report(reason) }
-  }
   return <>
     <SettingsRow target="updates" title={t('updates.title')}><VersionDetails /></SettingsRow>
-    {desktop && <SettingsRow title={t('cli.tools')}>
-      <HStack gap={2} wrap="wrap">
-        {(['path', 'skill'] as const).map(key => <Button key={key} size="sm"
-          label={t(copied === key ? 'cli.copied' : key === 'path' ? 'cli.path' : 'cli.skill')} onClick={() => void copyPath(key)} />)}
-      </HStack>
-    </SettingsRow>}
     <SettingsRow title={t('settings.resources')}>
       {resources.map(([id, label, path]) => <HStack key={id} data-setting={id} align="center" justify="between" gap={2}>
         <Button size="sm" variant="ghost" label={t(label)} icon={<ArrowUpRight size={16} />} onClick={() => {

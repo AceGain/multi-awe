@@ -80,7 +80,7 @@ Activate mise in your shell or prefix commands with `mise exec --`. The project 
 | `bun run test:cli` | Test the Rust command parser and protocol |
 | `bun run desktop:build` | Build the Windows installer |
 
-The installer bundles the manager, `cli/mawe.exe` and `skills/multiawe`. Copy their paths from Settings → About and updates. Run `mawe instance list --json` using the installed CLI, or opt into user PATH registration with `/ADDPATH` during installation. End users need no JavaScript runtime. See the [Windows build and release guide](docs/windows-release.md).
+The installer bundles the manager, `cli/mawe.exe` and `skills/multiawe`. Copy the CLI and Skill paths from **Settings → CLI and Skill**. Run `mawe instance list --json` using the installed CLI, or opt into user PATH registration with `/ADDPATH` during installation. End users need no JavaScript runtime. See the [Windows build and release guide](docs/windows-release.md).
 
 ### Project structure
 
@@ -122,6 +122,6 @@ We welcome [bug reports and suggestions](https://github.com/AceGain/multi-awe/is
 
 ## License and acknowledgments
 
-MultiAWE is released under the [MIT License](LICENSE). It uses the [Astryx settings template](apps/client/public/licenses/astryx.txt), [Lobe Icons](apps/client/public/licenses/lobe-icons.txt), and the [Tauri installer template](apps/desktop/src-tauri/nsis/TAURI-LICENSE-MIT).
+MultiAWE is released under the [MIT License](LICENSE). It uses the [Astryx settings template](apps/client/public/licenses/astryx.txt), [Figtree font](apps/client/public/licenses/figtree.txt), [Lobe Icons](apps/client/public/licenses/lobe-icons.txt), and the [Tauri installer template](apps/desktop/src-tauri/nsis/TAURI-LICENSE-MIT).
 
 MultiAWE is an independent open-source project with no affiliation to the vendors of the apps it manages. Third-party code, fonts, artwork, and trademarks belong to their respective owners.

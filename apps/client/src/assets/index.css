@@ -6,13 +6,19 @@
 
 @custom-variant dark (&:is(.dark *));
 
+.astryx-toast {
+  background-color: var(--color-background-surface);
+  border: var(--border-width) solid var(--color-border);
+  box-shadow: var(--shadow-low);
+}
+
 html:has(.workspace-shell) {
   --window-titlebar-height: 36px;
   --modal-height: calc(100dvh - 2 * (var(--window-titlebar-height) + var(--spacing-2)));
 }
 
 /* Keep the scrim alive for the exit transition even when React unmounts
-   a dialog immediately. The native and portal overlays still handle input. */
+   a dialog immediately. Native dialogs still handle input. */
 body::after {
   content: "";
   position: fixed;
@@ -28,7 +34,7 @@ html.dark body::after {
   background-color: rgb(0 0 0 / 45%);
 }
 
-body:has(dialog:modal, [data-slot="dialog-overlay"][data-state="open"], [data-slot="alert-dialog-overlay"][data-state="open"])::after {
+body:has(dialog:modal)::after {
   visibility: visible;
   opacity: 1;
 }
@@ -45,8 +51,7 @@ body:has(dialog:modal, [data-slot="dialog-overlay"][data-state="open"], [data-sl
   }
 }
 
-dialog::backdrop,
-:is([data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"]) {
+dialog::backdrop {
   inset: 0;
   background: transparent;
   backdrop-filter: none;
@@ -56,11 +61,6 @@ dialog::backdrop,
    Reserve equal room at both ends so the dialog stays centered. */
 html:has(.desktop-shell) .astryx-dialog:modal {
   max-height: min(var(--x-maxHeight, 100dvh), var(--modal-height));
-}
-
-html:has(.desktop-shell) :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
-  max-height: var(--modal-height);
-  overflow-y: auto;
 }
 
 html:has(.workspace-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
@@ -382,16 +382,7 @@ html:has(.workspace-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
 }
 
 @theme inline {
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-card-foreground: var(--card-foreground);
-  --color-input: var(--input);
   --font-sans: var(--font-family-body);
-  --font-heading: var(--font-family-heading);
   --font-mono: var(--font-family-code);
   --color-background: var(--color-background-body);
   --color-foreground: var(--color-text-primary);
@@ -456,24 +447,4 @@ html:has(.workspace-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
   button:not(:disabled), [role="button"]:not(:disabled) {
     cursor: pointer;
   }
-}
-
-@layer components {
-  .typeset-chat {
-    --typeset-flow: 0.75em;
-    overflow-wrap: anywhere;
-  }
-  .typeset-chat > * + *, .typeset-chat :where(blockquote, li) > * + * { margin-block-start: var(--typeset-flow); }
-  .typeset-chat :where(h1, h2, h3, h4, h5, h6) { @apply font-heading font-semibold leading-snug; }
-  .typeset-chat :where(h1) { @apply text-xl; }
-  .typeset-chat :where(h2) { @apply text-lg; }
-  .typeset-chat :where(h3) { @apply text-base; }
-  .typeset-chat :where(ul, ol) { @apply ps-6; }
-  .typeset-chat :where(ul) { @apply list-disc; }
-  .typeset-chat :where(ol) { @apply list-decimal; }
-  .typeset-chat :where(blockquote) { @apply border-s-2 ps-3 text-muted-foreground; }
-  .typeset-chat :where(a) { @apply text-primary underline underline-offset-2; }
-  .typeset-chat :where(code:not([data-slot])) { @apply rounded bg-muted px-1 font-mono text-[0.9em]; }
-  .typeset-chat :where(th, td) { @apply border-b px-2 py-1.5 text-start align-top; }
-  .typeset-chat :where(th) { @apply font-semibold; }
 }

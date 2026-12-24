@@ -577,6 +577,27 @@ test('窄窗口抽屉可导航，实例右键菜单保留资料目录操作', as
   await drawer.waitFor({ state: 'hidden' })
 })
 
+test('已显示的通知跟随系统主题，错误图标与正文颜色不同', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ theme: 'auto' })
+  await page.getByRole('region', { name: '实例列表' }).waitFor()
+  await page.evaluate(() => window.emitDesktopEvent('runtime-error', { message: '读取采样失败' }))
+  const toast = page.locator('.astryx-toast[data-type="error"]')
+  await toast.waitFor()
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme })
+    await page.locator('html.' + colorScheme).waitFor()
+    const surface = await page.locator('.workspace-content').evaluate(el => getComputedStyle(el).backgroundColor)
+    const colors = await toast.evaluate(el => ({
+      background: getComputedStyle(el).backgroundColor,
+      title: getComputedStyle(el.querySelector('strong')).color,
+      icon: getComputedStyle(el.querySelector('svg')).stroke,
+    }))
+    assert.equal(colors.background, surface)
+    assert.notEqual(colors.title, surface)
+    assert.notEqual(colors.icon, colors.title)
+  }
+})
+
 test('监控错误通知可重试，停止超时通知可强制结束', async ({ openWorkspace }) => {
   const id = '11111111-1111-4111-8111-111111111111'
   const page = await openWorkspace()

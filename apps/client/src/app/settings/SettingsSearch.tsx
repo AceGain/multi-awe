@@ -10,7 +10,7 @@ import { navigationActions, shortcutLabels, shortcutLabel } from '@/lib/navigati
 import { usePreferencesStore } from '@/stores/preferences'
 import { createCommandSource } from '@/lib/command-search'
 import type { SettingsSection } from '@/lib/settings-navigation'
-import { panels } from './panels'
+import { cliExamples, cliItems, panels, sectionIds } from './panels'
 import { useTranslate, type MessageKey } from '@/i18n'
 
 const settings = [
@@ -25,6 +25,7 @@ const settings = [
   { id: 'logs', panel: 'environment', label: 'settings.logs', icon: Folder, description: 'settings.openLogs' },
   { id: 'quit', panel: 'environment', label: 'settings.quit', icon: Power, description: 'settings.onExitHelp' },
   { id: 'reset', panel: 'environment', label: 'settings.reset', icon: RefreshCw, description: 'settings.reset' },
+  ...(sectionIds.includes('cli') ? [...cliItems, ...cliExamples] : []),
   { id: 'updates', panel: 'updates', label: 'updates.title', icon: RefreshCw, description: 'updates.check' },
   { id: 'guide', panel: 'updates', label: 'settings.guide', icon: FolderOpen, description: 'settings.resources' },
   { id: 'privacy', panel: 'updates', label: 'settings.privacy', icon: FolderOpen, description: 'settings.resources' },
@@ -42,7 +43,8 @@ export function useSettingsSearch(onSelectPanel: (panel: SettingsSection, focus:
       description: shortcutLabel(shortcuts[action]),
     })),
   ], { keywords: item => [
-    t(panels[item.panel].label), item.description, item.description.replaceAll('+', ' '),
+    t(item.panel === 'cli' ? ('help' in item ? 'cli.usage' : 'cli.locations') : panels[item.panel].label),
+    item.description, item.description.replaceAll('+', ' '),
     ...(item.id === 'config' ? [t('settings.openConfig')] : []),
     ...(item.id === 'updates' ? [t('settings.searchUpdates')] : []),
     ...(item.id === 'theme' ? [t('settings.appearance')] : []),

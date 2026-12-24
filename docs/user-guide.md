@@ -86,7 +86,7 @@ Claude Desktop 的 MSIX 2.42304.x 版本会忽略独立资料目录。使用此�
 
 拖动实例卡片的排序把手，或聚焦把手后按方向键，可调整实例顺序。顺序保存在本机并同步到侧栏。
 
-在「设置 → 关于与更新」复制命令行和 Skill 路径。外部 AI 可通过本机 CLI 操作实例。详见 [CLI 与外部 AI](cli.md)。
+在「设置 → CLI 与 Skill」查看或复制 CLI 可执行文件和 Skill 目录的路径。外部 AI 可通过本机 CLI 操作实例。详见 [CLI 与外部 AI](cli.md)。
 
 ## 更新与卸载
 
@@ -94,6 +94,6 @@ MultiAWE 在启动后和持续运行期间每 24 小时检查一次 GitHub 正�
 
 安装器会识别原安装位置。使用相同版本或更高版本的安装包时，点击「更新」即可覆盖安装。安装器会先关闭 MultiAWE 管理器和占用程序文件的旧版后台助手，已打开的应用实例可以继续使用。卸载入口位于 Windows「已安装的应用」。
 
-为兼容旧版本，主程序 `multi-awe.exe` 继续使用应用标识 `com.acegain.multigpt`，配置目录为 `%APPDATA%\com.acegain.multigpt`。旧 `multi-gpt.exe` 入口继续转发到 MultiAWE。更名边界与验证见 [MultiAWE 更名说明](multiawe-rename.md)。
+桌面程序的启动入口为 `multi-awe.exe`。如果旧快捷方式或脚本仍指向 `multi-gpt.exe`，请将目标改为同目录下的 `multi-awe.exe`。应用标识 `com.acegain.multigpt` 和配置目录 `%APPDATA%\com.acegain.multigpt` 保持不变。详见 [MultiAWE 更名说明](multiawe-rename.md)。
 
 升级后，旧配置和备份中的 OpenCode 实例条目会被跳过，原有资料目录继续保留。

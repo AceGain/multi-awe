@@ -34,8 +34,10 @@ export default function AppNotifications({ inlineRecovery }: { inlineRecovery: b
     const dismiss = toast({
       uniqueID: id, collisionBehavior: 'overwrite', type: kind === 'error' ? 'error' : 'info',
       isAutoHide: Number.isFinite(duration), autoHideDuration: Number.isFinite(duration) ? duration : undefined,
-      body: <div className="flex items-start gap-2"><Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
-        <div><strong>{message}</strong>{description && <p className="whitespace-pre-wrap break-words">{description}</p>}</div></div>,
+      body: <div className="flex items-start gap-2">
+        <Icon size={16} aria-hidden="true" color={`var(--color-icon-${kind})`} className="mt-0.5 shrink-0" />
+        <div><strong>{message}</strong>{description && <p className="text-(--color-text-secondary) whitespace-pre-wrap break-words">{description}</p>}</div>
+      </div>,
       endContent: action && <Button size="sm" label={action.label} onClick={() => { dismiss(); action.onClick() }} />,
       onHide: () => { if (id && active.current.get(id) === dismiss) active.current.delete(id) },
     })

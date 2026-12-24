@@ -77,7 +77,7 @@ bun run dev
 | `bun run test:cli` | 运行 CLI 与协议测试 |
 | `bun run desktop:build` | 构建 Windows 安装包 |
 
-安装包包含管理器、`cli/mawe.exe` 和 `skills/multiawe`。在「设置 → 关于与更新」复制路径。用户无需安装 JavaScript 运行时。完整流程见 [Windows 构建与发布](docs/windows-release.md)。
+安装包包含管理器、`cli/mawe.exe` 和 `skills/multiawe`。在「设置 → CLI 与 Skill」复制 CLI 和 Skill 的路径。用户无需安装 JavaScript 运行时。完整流程见 [Windows 构建与发布](docs/windows-release.md)。
 
 ### 项目结构
 
@@ -119,6 +119,6 @@ cargo test -p multi-awe-engine --test claude_live -- --ignored
 
 ## 许可证与致谢
 
-MultiAWE 采用 [MIT 许可证](LICENSE)。项目使用了 [Astryx 设置模板](apps/client/public/licenses/astryx.txt)、[Lobe Icons](apps/client/public/licenses/lobe-icons.txt) 和 [Tauri 安装模板](apps/desktop/src-tauri/nsis/TAURI-LICENSE-MIT)。
+MultiAWE 采用 [MIT 许可证](LICENSE)。项目使用了 [Astryx 设置模板](apps/client/public/licenses/astryx.txt)、[Figtree 字体](apps/client/public/licenses/figtree.txt)、[Lobe Icons](apps/client/public/licenses/lobe-icons.txt) 和 [Tauri 安装模板](apps/desktop/src-tauri/nsis/TAURI-LICENSE-MIT)。
 
 MultiAWE 是独立开源项目，与所管理应用的厂商没有隶属关系。第三方代码、字体、图形和商标的权利归各自权利人所有。

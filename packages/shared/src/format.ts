@@ -1,4 +1,4 @@
-import type { Locale, ProfileInput, ProfileRuntime, ProxyConfig } from './generated/native'
+import type { Locale, ProfileInput } from './generated/native'
 
 export const appLabels = {
   chatgpt: 'ChatGPT',
@@ -6,20 +6,6 @@ export const appLabels = {
   claude: 'Claude',
 } satisfies Record<ProfileInput['app'], string>
 
-export type RuntimeState = ProfileRuntime['state']
-export const stateLabels: Record<RuntimeState, string> = {
-  stopped: '未运行',
-  starting: '启动中',
-  running: '运行中',
-  stopping: '停止中',
-  error: '启动失败',
-  unknown: '状态待确认',
-}
-export const proxyLabels: Record<ProxyConfig['mode'], string> = {
-  system: '跟随系统',
-  manual: '手动指定',
-  direct: '直连',
-}
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null) return '—'
   return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`

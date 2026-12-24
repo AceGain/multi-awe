@@ -4,7 +4,7 @@
 
 ## 找到命令
 
-在「设置 → 关于与更新 → 命令行与 Skill」复制 CLI 路径。PowerShell 可直接按绝对路径调用。以下示例适用于全新安装的默认位置，升级用户应使用实际位置。
+在「设置 → CLI 与 Skill」复制 CLI 路径。PowerShell 可直接按绝对路径调用。以下示例适用于全新安装的默认位置，升级用户应使用实际位置。
 
 ```powershell
 $mawe = "$env:LOCALAPPDATA\Programs\MultiAWE\cli\mawe.exe"
@@ -49,4 +49,6 @@ $id = $work[0].id
 
 升级保留原实例、资料路径、凭证、代理、快捷方式和 Codex 会话。内置聊天、模型配置及旧聊天 API 已下线。将所需的旧聊天记录在升级前另行留存，外部 AI 不会自动继承记录、API Key 或审批。
 
-旧助手目录位于 `%APPDATA%\com.acegain.multigpt\assistant`。升级不会主动删除或导出其中的历史会话和配置。希望清理时先关闭应用，仅核对和处理该助手目录及 Windows 凭据管理器中以 `MultiAWE/assistant/provider/` 开头的旧模型条目。请勿删除整个应用数据目录、WebView 数据、实例资料或 `codex-home`。
+升级完成后，安装程序会清理安装目录下 `assistant-runtime` 中遗留的空目录，跳过目录链接，保留未列入安装清单的文件。
+
+旧助手数据位于 `%APPDATA%\com.acegain.multigpt\assistant`。升级不会主动删除或导出其中的历史会话和配置。希望清理时先关闭应用，仅核对和处理该助手目录及 Windows 凭据管理器中以 `MultiAWE/assistant/provider/` 开头的旧模型条目。请勿删除整个应用数据目录、WebView 数据、实例资料或 `codex-home`。

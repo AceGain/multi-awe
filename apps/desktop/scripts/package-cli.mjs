@@ -49,8 +49,7 @@ try {
     ['src-tauri/nsis/TAURI-LICENSE-MIT', 'tauri-installer'],
     ['../client/public/licenses/astryx.txt', 'astryx'],
     ['../client/public/licenses/lobe-icons.txt', 'lobe-icons'],
-    ['../client/node_modules/@fontsource-variable/geist/LICENSE', 'geist'],
-    ['../client/node_modules/@fontsource-variable/inter/LICENSE', 'inter'],
+    ['../client/public/licenses/figtree.txt', 'figtree'],
   ]) await copyFile(resolve(desktop, source), join(next, 'licenses', name + '.txt'))
   await swapDirectory(resources, previous)
   backup = true

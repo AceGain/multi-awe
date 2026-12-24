@@ -1,6 +1,7 @@
-import { CalendarClock, Info, Layers, MonitorCog, Settings2 } from 'lucide-react'
+import { CalendarClock, Folder, Info, Layers, MonitorCog, Settings2, Terminal } from 'lucide-react'
 import { matchPath } from 'react-router'
 import { settingsPaths, type SettingsSection } from '@/lib/settings-navigation'
+import { desktop } from '@/services/native'
 import type { MessageKey } from '@/i18n'
 
 export const panels = {
@@ -8,10 +9,21 @@ export const panels = {
   instances: { label: 'settings.instances', icon: Layers },
   maintenance: { label: 'settings.maintenance', icon: CalendarClock },
   environment: { label: 'settings.environment', icon: MonitorCog },
+  cli: { label: 'cli.tools', icon: Terminal },
   updates: { label: 'settings.updates', icon: Info },
 } as const satisfies Record<SettingsSection, { label: MessageKey; icon: typeof Settings2 }>
 
-export const sectionIds = Object.keys(panels) as SettingsSection[]
+export const sectionIds = (Object.keys(panels) as SettingsSection[]).filter(id => desktop || id !== 'cli')
+
+export const cliItems = [
+  { id: 'cli-path', panel: 'cli', key: 'path', label: 'cli.command', icon: Terminal, description: 'cli.path' },
+  { id: 'skill-path', panel: 'cli', key: 'skill', label: 'cli.directory', icon: Folder, description: 'cli.skill' },
+] as const
+
+export const cliExamples = [
+  { id: 'cli-command', panel: 'cli', label: 'cli.shellTitle', icon: Terminal, description: 'cli.copyCommand', help: 'cli.shellHelp' },
+  { id: 'skill-prompt', panel: 'cli', label: 'cli.skillTitle', icon: Folder, description: 'cli.copyPrompt', help: 'cli.skillHelp' },
+] as const
 
 export function settingsSectionForPath(pathname: string): SettingsSection {
   return sectionIds.find(id => matchPath(settingsPaths[id], pathname)) ?? 'general'

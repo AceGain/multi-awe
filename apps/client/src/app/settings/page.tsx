@@ -13,6 +13,7 @@ import AppearancePanel from './AppearancePanel'
 import ShortcutsPanel from './ShortcutsPanel'
 import SessionMaintenancePanel from './SessionMaintenancePanel'
 import EnvironmentPanel from './EnvironmentPanel'
+import CliPanel from './CliPanel'
 import SettingsDrafts from './SettingsDrafts'
 import UpdatePanel from './UpdatePanel'
 import { panels, settingsSectionForPath } from './panels'
@@ -21,9 +22,8 @@ import { useTranslate } from '@/i18n'
 
 // A result can target an asynchronously loaded form or a closed disclosure.
 function useSettingsFocus() {
-  const { key, pathname, state, search } = useLocation()
-  const focus = state?.settingsFocus ?? (pathname === '/settings/shortcuts' ? 'shortcuts' :
-    new URLSearchParams(search).get('focus') === 'provider' ? 'provider' : undefined)
+  const { key, pathname, state } = useLocation()
+  const focus = state?.settingsFocus ?? (pathname === '/settings/shortcuts' ? 'shortcuts' : undefined)
   useLayoutEffect(() => {
     const main = document.getElementById('main-content')
     if (!main) return
@@ -84,6 +84,7 @@ export default function SettingsPage() {
           manager.config ? <ManagerSettings settings={manager.config.settings} /> :
             <Text role="status">{t('workspace.readingConfig')}</Text>)}
         {section === 'environment' && <EnvironmentPanel />}
+        {section === 'cli' && <CliPanel />}
         {section === 'maintenance' && <>
           <Text color="secondary">{t('settings.maintenanceDescription')}</Text>
           <SessionMaintenancePanel />

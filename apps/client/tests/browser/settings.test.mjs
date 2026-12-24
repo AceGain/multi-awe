@@ -11,6 +11,7 @@ function installSettingsFixture(options = {}) {
     const invoke = internals.invoke.bind(internals)
     internals.invoke = async (cmd, args) => {
       calls.push({ cmd, args })
+      if (cmd === 'cli_paths') return options.cliPaths
       if (update && cmd === 'update_status') return update
       if (update && cmd === 'download_update') {
         const phase = options.failDownload ? 'downloadFailed' : 'ready'
@@ -100,6 +101,60 @@ test('旧快捷键链接定位到常规，窄屏可通过抽屉搜索更新', as
   await main.getByRole('heading', { name: '关于与更新' }).waitFor()
   assert.equal((await main.boundingBox()).y, titleBar.y + titleBar.height)
   assert.ok(await main.evaluate(el => el.scrollWidth <= el.clientWidth))
+})
+
+test('CLI 与 Skill 有独立入口，搜索可定位并复制各自的安装路径', async ({ openWorkspace }) => {
+  const cliPaths = { path: 'C:/Program Files/MultiAWE/cli/mawe.exe', skill: 'C:/Program Files/MultiAWE/skills/multiawe' }
+  const { page, settings } = await openSection(openWorkspace, 'CLI 与 Skill', { cliPaths })
+  await page.waitForURL('**/#/settings/cli')
+  const nav = page.getByRole('navigation', { name: '设置分类' })
+  assert.equal(await nav.getByRole('button', { name: 'CLI 与 Skill' }).getAttribute('aria-current'), 'page')
+  await settings.getByText(cliPaths.path, { exact: true }).waitFor()
+  await settings.getByText(cliPaths.skill, { exact: true }).waitFor()
+  const search = nav.getByRole('combobox', { name: '搜索设置' })
+  for (const [term, path] of [['CLI', cliPaths.path], ['Skill', cliPaths.skill]]) {
+    await nav.getByRole('button', { name: '关于与更新' }).click()
+    await page.waitForURL('**/#/settings/updates')
+    assert.equal(await page.getByRole('button', { name: /复制 (CLI|Skill) 路径/ }).count(), 0)
+    await search.fill(term)
+    await search.press('Enter')
+    await page.waitForURL('**/#/settings/cli')
+    const copy = settings.getByRole('button', { name: '复制 ' + term + ' 路径' })
+    await settings.locator('[data-located]').filter({ hasText: path }).waitFor()
+    assert.ok(await copy.evaluate(el => el === document.activeElement))
+    await copy.click()
+    await settings.getByRole('button', { name: '已复制' }).waitFor()
+    assert.equal(await page.evaluate(() => window.testCopied), path)
+  }
+})
+
+test('使用说明提供可复制的 PowerShell 命令和 Skill 提示词，窄屏可换行', async ({ openWorkspace }) => {
+  const cliPaths = { path: "C:/Users/O'Brien/Local Apps/MultiAWE/cli/mawe.exe", skill: 'C:/fixture/skills/multiawe' }
+  const page = await openWorkspace({ path: '/settings', initialize: installSettingsFixture, fixture: { cliPaths } })
+  const search = page.getByRole('combobox', { name: '搜索设置' })
+  await search.fill('PowerShell')
+  await search.press('Enter')
+  const usage = page.getByRole('region', { name: '使用说明' })
+  await usage.locator('[data-setting="cli-command"][data-located]').waitFor()
+  await page.setViewportSize({ width: 390, height: 720 })
+  for (const [label, expected] of [
+    ['复制命令', "& 'C:/Users/O''Brien/Local Apps/MultiAWE/cli/mawe.exe' instance list"],
+    ['复制提示词', '用 MultiAWE 列出所有实例，并标出哪些正在运行。'],
+  ]) {
+    await usage.getByText(expected, { exact: true }).waitFor()
+    await usage.getByRole('button', { name: label }).click()
+    await page.waitForFunction(value => window.testCopied === value, expected)
+  }
+  assert.ok(await usage.evaluate(el => el.scrollWidth <= el.clientWidth))
+})
+
+test('浏览器模式不显示 CLI 与 Skill 菜单和搜索结果', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ desktop: false, path: '/settings/cli' })
+  const nav = page.getByRole('navigation', { name: '设置分类' })
+  await page.getByRole('heading', { name: '常规', exact: true }).waitFor()
+  assert.equal(await nav.getByRole('button', { name: 'CLI 与 Skill' }).count(), 0)
+  await nav.getByRole('combobox', { name: '搜索设置' }).fill('Skill')
+  assert.equal(await nav.getByRole('option').count(), 0)
 })
 
 test('应用内更新可稍后处理，验证失败后可以重试', async ({ openWorkspace }) => {
