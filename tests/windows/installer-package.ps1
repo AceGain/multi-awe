@@ -52,9 +52,16 @@ $helpers = @(foreach ($line in $listing) {
     if ($line.Replace('\','/') -match '^Path = \$PLUGINSDIR/([^/]+\.ps1)$') { $Matches[1] }
 })
 Assert-Inventory 'installer helper' @('installer-identity.ps1','install-files.ps1','stop-installed-manager.ps1','migrate-msi.ps1','cli-path.ps1') $helpers
+# 7-Zip 26.06 lists the NSIS WriteUninstaller instruction as an extra
+# virtual entry with no size. Older readers omit it. Reject duplicates.
+$uninstaller = $false
 $payload = foreach ($line in $listing) {
     if ($line -notmatch '^Path = (.+)$') { continue }
     $path = $Matches[1].Replace('\', '/')
+    if ($path -ceq '$OUTDIR/uninstall.exe' -and !$uninstaller) {
+        $uninstaller = $true
+        continue
+    }
     if ($path -match '^\$PLUGINSDIR/[^/]+\.(dll|ps1)$') { continue }
     if (!$path.StartsWith('$PLUGINSDIR/payload/')) { throw "Unexpected archive entry $path" }
     $path.Substring('$PLUGINSDIR/payload/'.Length)

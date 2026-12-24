@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $hosted = $env:GITHUB_ACTIONS -eq 'true' -and $env:FIXTURE_RUNNER -eq 'github-hosted'
 $sandbox = $env:USERNAME -eq 'WDAGUtilityAccount' -and (Get-CimInstance Win32_ComputerSystem).Model -eq 'Virtual Machine'
 if (!$hosted -and !$sandbox) { throw 'Refusing to run machine-wide MSI and desktop tests outside a disposable guest.' }
+if ($hosted) { $env:TEMP = $env:TMP = (Get-Item -LiteralPath $env:RUNNER_TEMP).FullName }
 $user = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (!$user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or ![Environment]::Is64BitProcess) {
     throw 'Expected an elevated x64 disposable runner.'
