@@ -2848,7 +2848,7 @@ dependencies = [
 
 [[package]]
 name = "mawe"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "clap",
  "mawe-protocol",
@@ -2858,7 +2858,7 @@ dependencies = [
 
 [[package]]
 name = "mawe-protocol"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2970,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "multi-awe"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "ico",
  "log",

@@ -7,7 +7,7 @@
     },
     "apps/client": {
       "name": "@multi-awe/client",
-      "version": "2.2.0",
+      "version": "2.2.1",
       "dependencies": {
         "@astryxdesign/core": "0.7.17",
         "@astryxdesign/theme-neutral": "0.7.17",
@@ -42,11 +42,11 @@
     },
     "apps/desktop": {
       "name": "@multi-awe/desktop",
-      "version": "2.2.0",
+      "version": "2.2.1",
     },
     "packages/shared": {
       "name": "@multi-awe/shared",
-      "version": "2.2.0",
+      "version": "2.2.1",
       "dependencies": {
         "valibot": "^1.5.0",
       },

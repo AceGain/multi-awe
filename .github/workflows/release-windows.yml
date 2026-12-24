@@ -96,12 +96,17 @@ jobs:
           $response = gh api "repos/$env:GITHUB_REPOSITORY/releases/generate-notes" -f "tag_name=$env:GITHUB_REF_NAME"
           if ($LASTEXITCODE -ne 0) { throw 'Could not generate GitHub release notes.' }
           $changes = ($response | ConvertFrom-Json).body
+          $summary = "docs/releases/$env:GITHUB_REF_NAME.md"
+          if (Test-Path -LiteralPath $summary -PathType Leaf) {
+            $changes = (Get-Content -LiteralPath $summary -Raw).Trim() + "`n`n" + $changes
+          }
           $notes = @"
+          $changes
+
           安装包使用 Tauri 更新签名。Windows 安装包暂未使用 Authenticode 签名，首次安装时可能显示“未知发布者”。
 
           [Code signing policy](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_REF_NAME/docs/code-signing-policy.md) · [隐私政策](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_REF_NAME/docs/privacy-policy.md)
 
-          $changes
           "@
           Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'multiawe-release-notes.md') -Value $notes -Encoding utf8NoBOM
 
