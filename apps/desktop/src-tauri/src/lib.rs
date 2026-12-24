@@ -133,6 +133,7 @@ pub fn run() {
                 )?;
             }
             updates::setup(app)?;
+            lifecycle::listen_for_setup_exit(app.handle());
             Ok(())
         })
         .on_window_event(lifecycle::on_window_event)

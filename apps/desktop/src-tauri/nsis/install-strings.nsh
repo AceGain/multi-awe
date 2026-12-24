@@ -62,6 +62,14 @@ LangString maApplying ${LANG_ENGLISH} "Replacing program files…"
 LangString maApplying ${LANG_SIMPCHINESE} "正在替换程序文件…"
 LangString maApplying ${LANG_TRADCHINESE} "正在取代程式檔案…"
 
+LangString maRetiring ${LANG_ENGLISH} "Checking and retiring files from the previous assistant…"
+LangString maRetiring ${LANG_SIMPCHINESE} "正在核对并移除旧版助手的程序文件…"
+LangString maRetiring ${LANG_TRADCHINESE} "正在核對並移除舊版助手的程式檔案…"
+
+LangString maCleaning ${LANG_ENGLISH} "Removing the previous assistant backup…"
+LangString maCleaning ${LANG_SIMPCHINESE} "正在清理旧版助手的安装备份…"
+LangString maCleaning ${LANG_TRADCHINESE} "正在清理舊版助手的安裝備份…"
+
 LangString maCompleting ${LANG_ENGLISH} "Saving the installation…"
 LangString maCompleting ${LANG_SIMPCHINESE} "正在保存安装记录…"
 LangString maCompleting ${LANG_TRADCHINESE} "正在儲存安裝記錄…"
@@ -102,6 +110,6 @@ LangString maStopPrompt ${LANG_ENGLISH} "MultiAWE is running. Close this manager
 LangString maStopPrompt ${LANG_SIMPCHINESE} "MultiAWE 正在运行。关闭此安装目录下的管理器和后台助手后继续？已启动的实例会保持运行。"
 LangString maStopPrompt ${LANG_TRADCHINESE} "MultiAWE 正在執行。是否關閉此安裝目錄下的管理員和背景助手後繼續？已啟動的執行個體會持續執行。"
 
-LangString maStopFailed ${LANG_ENGLISH} "Exit MultiAWE from the tray and retry. An elevated copy may need to be closed manually."
-LangString maStopFailed ${LANG_SIMPCHINESE} "请在托盘中退出管理器后重试。以管理员身份运行的管理器可能需要手动关闭。"
-LangString maStopFailed ${LANG_TRADCHINESE} "請在系統匣結束管理員後重試。以系統管理員身分執行的管理員可能需要手動關閉。"
+LangString maStopFailed ${LANG_ENGLISH} "MultiAWE could not release the installation files. Check the process or error below and retry."
+LangString maStopFailed ${LANG_SIMPCHINESE} "无法释放 MultiAWE 安装文件。请查看下方进程或错误信息，处理后重试。"
+LangString maStopFailed ${LANG_TRADCHINESE} "無法釋放 MultiAWE 安裝檔案。請查看下方程序或錯誤資訊，處理後重試。"

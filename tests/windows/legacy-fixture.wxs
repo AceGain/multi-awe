@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.Code)" UpgradeCode="$(var.Upgrade)" Name="$(var.Name)" Manufacturer="$(var.Name)" Version="1.0.0" Language="1033">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MediaTemplate EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="$(var.Name)">
+          <Component Id="Manager" Guid="$(var.Component)" Win64="yes">
+            <File Id="ManagerExe" Source="$(var.Manager)" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Legacy" Level="1"><ComponentRef Id="Manager" /></Feature>
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" />
+    <Property Id="ALLOWREMOVAL" Secure="yes">
+      <RegistrySearch Id="Permit" Root="HKLM" Key="Software\$(var.Name)" Name="AllowRemoval" Type="raw" Win64="yes" />
+    </Property>
+    <!-- Force a real transaction rollback after Windows Installer executes RemoveFiles. -->
+    <CustomAction Id="FailUninstall" Error="Injected legacy MSI uninstall failure" />
+    <InstallExecuteSequence>
+      <InstallExecute Before="InstallFinalize">REMOVE="ALL"</InstallExecute>
+      <Custom Action="FailUninstall" After="InstallExecute">REMOVE="ALL" AND NOT ALLOWREMOVAL</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

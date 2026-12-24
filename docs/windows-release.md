@@ -54,14 +54,32 @@ cargo test --locked --release --target x86_64-pc-windows-msvc -p multi-awe --tes
 
 在 Windows Sandbox 或测试机完成本地验收。先从官方 Release 安装上一版。运行候选安装包并选择「更新」，确认版本已变化、沿用原安装目录、测试资料仍可使用。再次运行同版本安装包，确认按钮仍显示「更新」。涉及安装器变更时也测试首次安装、含空格的自定义目录、WebView2 补装、旧 MSI 迁移及从 Windows「已安装的应用」卸载。应用内更新另按[隔离源验证](#用隔离源验证应用内升级)执行，正式下载地址在发布后再验。
 
-全新安装默认使用当前用户的 `%LOCALAPPDATA%\Programs\MultiAWE`，已登记的 EXE 版本沿用原目录。旧 MSI 迁移由用户确认。升级会等待占用程序文件的管理器和旧版助手退出，检测到正在执行的 CLI 时提示稍后重试，保存待替换文件与安装注册表记录。若写入中断，下次运行安装包会先恢复原记录。后续升级使用已登记的程序文件清单清理过期文件。
+全新安装默认使用当前用户的 `%LOCALAPPDATA%\Programs\MultiAWE`，已登记的 EXE 版本沿用原目录。旧 MSI 迁移由用户确认。安装器检查程序路径、文件身份、进程启动时间、用户、会话和命令行。管理器和实例托盘支持正常退出请求。旧管理器关闭窗口后仍在运行时，请从托盘退出。CLI、账号操作、实例启动或无法确认的进程仍在占用时，安装器保留这些进程并提示重试。
 
-以下脚本覆盖安装器的文件占用、进程退出、回滚及资料隔离。运行之前先完成桌面构建。
+新版回滚记录保存替换前后的文件摘要。恢复前先核对路径、备份和当前文件。出现备份损坏、文件被外部改写或恢复位置冲突时，应保留安装目录及 `.multiawe-install`，排除冲突后重新运行安装包。旧版回滚记录没有摘要，仅能校验原记录包含的信息。恢复注册表时只处理安装器写入的字段。卸载器会核对登记目录，遇到未提交的事务时需要先运行安装包完成恢复。
+
+安装器会核对主程序的产品信息。只有旧版 `assistant-runtime\server\node_modules` 中的文件全部列入旧清单，或整棵依赖树的相对路径和内容摘要匹配已知版本时，才在写好回滚日志后将目录整体移入同盘备份。遇到未知文件或链接时，保留未确认归属的内容。回滚时如果原位置出现新目录，安装器会保留双方内容和恢复记录，避免覆盖新文件。提交后只清理安装备份和 `assistant-runtime` 下的空目录。
+
+每次安装会在 `%TEMP%\MultiAWE-setup-*.log` 记录本机耗时。普通行依次记录阶段名、本阶段毫秒数、从安装器初始化开始的累计毫秒数。`selection` 包含用户在安装页上的停留时间。`detail` 行给出脚本内部各步骤的毫秒数，已包含在外层耗时中。`cleanup-deferred` 表示提交成功但备份仍被占用，下次安装时重试清理。`recovery-failed` 表示恢复未完成，应保留 `.multiawe-install`，解决占用或目录冲突后重试。日志不包含用户路径、命令行或实例内容。
+
+常规检查使用渲染后的 NSIS 模板、独立的临时目录和注册表身份执行静默安装。测试包括全新安装、升级、同版本重装、模拟注册表写入错误、提交前中断、备份损坏、文件锁、延迟清理、同名程序、托盘残留及目录链接。时间检查使用宽松的 30 秒上限，另检查正常安装只调用两次文件脚本，以及旧版依赖目录能否整体回滚。该测试跳过 WebView2 下载、应用启动和真实桌面快捷方式。
+
+### MSI 迁移与真实进程测试
+
+`Check Windows installer` 另在一次性 GitHub 托管 Windows 环境运行系统测试。WiX 生成随机产品编号的机器级测试 MSI，内含本次构建的管理器。测试先验证静默安装拒绝未确认的迁移，再由测试专用安装包模拟确认。测试启动真实后台管理器和实例托盘，等待两个退出事件就绪，要求安装器关闭它们且退出码均为零。全程使用独立测试资料，不启动 GPT 实例。
+
+1. 在 MSI 已执行文件删除后注入失败。测试监听旧程序的删除事件，核对回滚后的文件摘要、旧版登记、新版文件及注册表撤销结果，并检查两个目录内的测试资料。
+2. 允许卸载后重试，确认 MSI 已移除，新版可用。
+3. 再次构造迁移，在 MSI 成功卸载与 NSIS 提交之间中断。恢复时若旧 MSI 已无登记，必须核对新安装位置和文件摘要。全部匹配时保留新版并记录 `migration-retained`，否则保留现场。随后启动新版管理器并执行覆盖安装。
+
+WebView2 测试使用本机回环地址模拟下载失败、引导程序报错和成功三种结果。手动运行该检查工作流时还会用 NSIS 下载官方引导程序并核对 Microsoft 签名。只有托管环境缺少运行时时才尝试实际补装。若沙盒登记版本与磁盘文件不一致，测试可指定经签名验证的运行时目录，仅影响测试进程及其子进程。
+
+本机复测时，在完成 NSIS 构建后用 PowerShell 7 运行 `./tests/windows/build-installer-system.ps1 -OutputDir "$env:TEMP/mawe-system-$([guid]::NewGuid())"`。把输出目录只读映射到全新 Windows 沙盒，在沙盒内使用 64 位 Windows PowerShell 运行其中的 `installer-system.ps1`。测试结束后销毁沙盒。系统测试会更改来宾机的 Windows Installer 状态，禁止在日常使用环境或自托管运行器执行。
+
+拉取请求、推送到 main 和发布前都会检查 Windows 安装包。日常检查工作流不签名、不发布。在本地先运行 `bun run desktop:build --target x86_64-pc-windows-msvc --bundles nsis`，再执行以下命令。检查脚本通过 7-Zip 读取最终安装包，核对文件清单、字体许可和已移除的助手资源，并测试文件占用、进程退出、升级回滚及资料隔离。如果 `7z.exe` 不在 PATH，可通过 `-SevenZip` 提供完整路径。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/windows/installer-fast-probe.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/windows/installer-shutdown.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/windows/installer-files.ps1
+pwsh -NoProfile -File tests/windows/check-installer.ps1
 ~~~
 
 ## 2. 推送提交和版本标签

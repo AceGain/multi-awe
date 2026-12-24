@@ -2,7 +2,11 @@
 $ErrorActionPreference = 'Stop'
 $hook = (Resolve-Path (Join-Path $PSScriptRoot '../../apps/desktop/src-tauri/nsis/manager-lifecycle.nsh')).Path
 $makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
-if (!$makensis) { $makensis = Join-Path $env:LOCALAPPDATA 'tauri/NSIS/makensis.exe' }
+if (!$makensis) {
+    $makensis = Get-ChildItem -Path "$env:LOCALAPPDATA\tauri\NSIS*\makensis.exe" -File |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+if (!$makensis) { throw 'Build the NSIS installer before running the probe.' }
 $root = Join-Path ([IO.Path]::GetTempPath()) ('multi-awe-probe-' + [guid]::NewGuid())
 $install = Join-Path $root 'Install With Spaces'
 $marker = Join-Path $install 'fallback.txt'
@@ -25,9 +29,10 @@ try {
         $null = New-Item -Path (Join-Path $root $folder) -ItemType Directory -Force
     }
     Copy-Item -LiteralPath $hook -Destination (Join-Path $root 'nsis')
+    Copy-Item -LiteralPath "$PSScriptRoot/../../apps/desktop/src-tauri/scripts/installer-identity.ps1" -Destination "$root\scripts"
     @'
 param([string] $InstallDir, [switch] $CheckOnly)
-if (!$CheckOnly) { exit 1 }
+if ($CheckOnly) { exit 1 } # Silent setup must use a single verified close pass.
 [IO.File]::WriteAllText([IO.Path]::Combine($InstallDir, 'fallback.txt'), 'check')
 exit 0
 '@ | Set-Content -LiteralPath (Join-Path $root 'scripts/stop-installed-manager.ps1') -Encoding ASCII

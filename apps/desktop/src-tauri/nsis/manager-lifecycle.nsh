@@ -1,5 +1,6 @@
 ﻿!define MULTIAWE_STOP_SCRIPT "${__FILEDIR__}\..\scripts\stop-installed-manager.ps1"
 
+!define MULTIAWE_IDENTITY_SCRIPT "${__FILEDIR__}\..\scripts\installer-identity.ps1"
 Var MultiAweTarget
 Var MultiAwePowerShell
 Var MultiAweStopResult
@@ -66,18 +67,21 @@ Function ${PREFIX}MultiAweReleaseDirectory
   check_processes:
   Pop $0
   InitPluginsDir
+  File "/oname=$PLUGINSDIR\installer-identity.ps1" "${MULTIAWE_IDENTITY_SCRIPT}"
   File "/oname=$PLUGINSDIR\stop-installed-manager.ps1" "${MULTIAWE_STOP_SCRIPT}"
   StrCpy $MultiAwePowerShell "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
   IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 probe
   StrCpy $MultiAwePowerShell "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
   probe:
-    !insertmacro MultiAweRunStopScript "${MULTIAWE_PROBE}" 15000 "-CheckOnly"
-    StrCmp $MultiAweStopResult "0" done
-    StrCmp $MultiAweStopResult "10" 0 failed
+    ; The close script itself verifies ownership and checks for active CLI
+    ; operations. Only run a separate probe if consent is still needed.
     StrCmp $MultiAweConsent "1" close
     IfSilent close
     ${GetOptions} $CMDLINE "/P" $MultiAweStopResult
     IfErrors 0 close
+    !insertmacro MultiAweRunStopScript "${MULTIAWE_PROBE}" 15000 "-CheckOnly"
+    StrCmp $MultiAweStopResult "0" done
+    StrCmp $MultiAweStopResult "10" 0 failed
     MessageBox MB_OKCANCEL|MB_ICONQUESTION "${MULTIAWE_CONSENT}" IDOK close IDCANCEL cancel
   close:
     !insertmacro MultiAweRunStopScript "${MULTIAWE_CLOSE}" 30000 ""

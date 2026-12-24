@@ -1,0 +1,36 @@
+name: Check Windows installer
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          version: '2026.11.2'
+          cache: false
+      - run: bun install --frozen-lockfile
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: bun run desktop:build --target x86_64-pc-windows-msvc --bundles nsis
+      - name: Check packaged files and upgrade behavior
+        run: ./tests/windows/check-installer.ps1
+      - name: Build isolated MSI and NSIS fixtures
+        run: ./tests/windows/build-installer-system.ps1 -OutputDir "$env:RUNNER_TEMP\installer-system"
+      - name: Exercise Windows Installer rollback, WebView2 and desktop shutdown
+        shell: powershell
+        timeout-minutes: 12
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
+        run: '& "$env:RUNNER_TEMP\installer-system\installer-system.ps1"'

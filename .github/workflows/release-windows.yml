@@ -114,6 +114,9 @@ jobs:
           & ./apps/desktop/scripts/release-windows.ps1 -GitHubRepository $env:GITHUB_REPOSITORY -Tag $env:GITHUB_REF_NAME -SkipAuthenticode -NotesFile $notes
           if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
 
+      - name: Check packaged files and upgrade behavior
+        run: ./tests/windows/check-installer.ps1
+
       - name: Publish the verified installer as the latest release
         env:
           GH_TOKEN: ${{ github.token }}

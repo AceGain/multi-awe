@@ -232,6 +232,11 @@ FunctionEnd
 !include "{{installer_hooks}}"
 
 Function .onInit
+  System::Call 'kernel32::GetTickCount() i.r0'
+  StrCpy $TimingStart $0
+  StrCpy $TimingLast $0
+  System::Call 'kernel32::GetCurrentProcessId() i.r1'
+  StrCpy $TimingFile "$TEMP\MultiAWE-setup-$1-$0.log"
   !insertmacro MultiAweLanguage
   !insertmacro MultiAweAcquireInstallMutex
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -277,11 +282,13 @@ Function .onInit
   !endif
 
   Call MultiAweDetectInstall
+  !insertmacro MultiAweTime detect
 FunctionEnd
 
 Section -ReleaseInstalledManager
   ; Passive and silent installers skip the confirmation page.
   Call ReleasePreviousInstall
+  !insertmacro MultiAweTime release
 SectionEnd
 
 Section WebView2
@@ -361,16 +368,16 @@ Section WebView2
 SectionEnd
 
 Section Install
+  !insertmacro MultiAweTime webview
   ; Release a running copy before recovering an interrupted replacement.
   IfFileExists "$INSTDIR\.multiawe-install\journal.json" 0 +2
   Call ReleaseInstallDirectory
 
-  !insertmacro MultiAweFiles Prepare "$(maPreparing)"
-  !insertmacro MultiAweRequireFiles
-  StrCpy $StagePrepared 1
-
+  InitPluginsDir
+  DetailPrint "$(maPreparing)"
+  !insertmacro MultiAweTime prepare
   ClearErrors
-  SetOutPath "$INSTDIR\.multiawe-install\payload"
+  SetOutPath "$PLUGINSDIR\payload"
   File "${MAINBINARYSRCPATH}"
   {{#each resources_dirs}}
     CreateDirectory "$OUTDIR\\{{this}}"
@@ -387,13 +394,17 @@ Section Install
     SetErrorLevel 2
     Abort
   ${EndIf}
-  SetOutPath "$INSTDIR"
+  SetOutPath "$PLUGINSDIR"
 
   ; The manager can be opened again while the payload is being unpacked.
+  !insertmacro MultiAweTime extract
   Call ReleaseInstallDirectory
-  !insertmacro MultiAweFiles Apply "$(maApplying)"
+  !insertmacro MultiAweTime recheck
+  StrCpy $StagePrepared 1
+  !insertmacro MultiAweFiles Install "$(maApplying)"
+  !insertmacro MultiAweTime apply
   !insertmacro MultiAweRequireFiles
-  !insertmacro MultiAweMigrateMsi
+  SetOutPath "$INSTDIR"
 
   ReadRegStr $OldMainBinaryName SHCTX "${UNINSTKEY}" "MainBinaryName"
   ClearErrors
@@ -435,6 +446,12 @@ Section Install
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoModify" "1"
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoRepair" "1"
 
+  ; GetSize resets the error flag. Check the preceding writes first.
+  ${If} ${Errors}
+    StrCpy $InstallerFailure "$(maFailure)"
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
   ${GetSize} "$INSTDIR" "/M=uninstall.exe /S=0K /G=0" $0 $1 $2
   IntOp $0 $0 + ${ESTIMATEDSIZE}
   IntFmt $0 "0x%08X" $0
@@ -451,7 +468,12 @@ Section Install
     SetErrorLevel 2
     Abort
   ${EndIf}
+  !insertmacro MultiAweTime registry
+  ; Defer the separate MSI transaction until all rollbackable writes succeed.
+  !insertmacro MultiAweMigrateMsi
+  !insertmacro MultiAweTime migrate
   !insertmacro MultiAweFiles Complete "$(maCompleting)"
+  !insertmacro MultiAweTime complete
   !insertmacro MultiAweRequireFiles
   StrCpy $StagePrepared 0
 
@@ -463,11 +485,13 @@ Section Install
   ClearErrors
 
   ; Create start menu shortcut
+  !insertmacro MultiAweTime path
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
 
   Call CreateOrUpdateDesktopShortcut
+  !insertmacro MultiAweTime shortcuts
   SetAutoClose true
 SectionEnd
 
@@ -488,26 +512,35 @@ Function .onInstSuccess
   ${Else}
     Call RunMainBinary
   ${EndIf}
+  !insertmacro MultiAweTime success
 FunctionEnd
 
 Function .onInstFailed
+  !insertmacro MultiAweTime failed
   StrCpy $R8 $InstallerFailure
-  StrCpy $R9 "0"
+  StrCpy $R9 ""
   ${If} $StagePrepared = 1
-    SetOutPath "$INSTDIR"
+    SetOutPath "$PLUGINSDIR"
     !insertmacro MultiAweFiles Recover "$(maRestoring)"
-    StrCpy $R9 $InstallerResult
+    !insertmacro MultiAweTime recover
+    ; A no-op recovery must not launch an unrelated executable from a
+    ; rejected destination. Only restart a verified, restored manager.
+    StrCpy $R9 $InstallerFailure
     ${If} $InstallerResult != "0"
+      StrCpy $R9 ""
+      !insertmacro MultiAweTime recovery-failed
       StrCpy $R8 "$R8$\r$\n$InstallerFailure"
     ${EndIf}
   ${EndIf}
   MessageBox MB_ICONEXCLAMATION "$(maFailure)$\r$\n$\r$\n$R8" /SD IDOK
   ${If} $UpdateMode = 1
-  ${AndIf} $R9 == "0"
+  ${AndIf} $R9 == "restored"
   ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    SetOutPath "$INSTDIR"
     Call RunMainBinary
   ${EndIf}
   SetErrorLevel 2
+  !insertmacro MultiAweTime failure
 FunctionEnd
 
 Function un.onInit
@@ -532,6 +565,9 @@ FunctionEnd
 
 Section Uninstall
 
+  ; Do not follow a replaced resource directory or act on a copied uninstaller.
+  !insertmacro MultiAweFiles CheckUninstall "$(maPreparing)"
+  !insertmacro MultiAweRequireFiles
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif

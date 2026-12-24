@@ -10,6 +10,44 @@ Var StagePrepared
 Var InstallerFailure
 Var InstallerPowerShell
 Var InstallerResult
+Var TimingFile
+Var TimingStart
+Var TimingLast
+Var TimingStage
+
+; Per-run, local-only timings. Do not log paths, command lines or error text.
+; A logging failure must never change installer control flow.
+!macro MultiAweTime STAGE
+  StrCpy $TimingStage "${STAGE}"
+  Call MultiAweRecordTime
+!macroend
+
+Function MultiAweRecordTime
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  StrCpy $3 0
+  IfErrors 0 +2
+  StrCpy $3 1
+  System::Call 'kernel32::GetTickCount() i.r0'
+  IntOp $1 $0 - $TimingLast
+  IntOp $2 $0 - $TimingStart
+  StrCpy $TimingLast $0
+  ClearErrors
+  FileOpen $0 "$TimingFile" a
+  IfErrors +4
+  FileSeek $0 0 END
+  FileWrite $0 "$TimingStage $1 $2$\r$\n"
+  FileClose $0
+  ClearErrors
+  StrCmp $3 0 +2
+  SetErrors
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
 
 !macro MultiAweLanguage
   System::Call 'kernel32::GetUserDefaultUILanguage() i.r0'
@@ -181,8 +219,10 @@ Function MultiAweChooseInstall
   ${NSD_GetState} $InstallDesktop $DesktopShortcut
   StrCpy $MultiAweConsent 1
   ; Close the previous manager before advancing to the installation page.
+  !insertmacro MultiAweTime selection
   StrCpy $MultiAweShowStatus 1
   Call ReleasePreviousInstall
+  !insertmacro MultiAweTime close
   StrCpy $MultiAweShowStatus 0
 FunctionEnd
 
@@ -212,9 +252,18 @@ FunctionEnd
 
 !macro MultiAweFiles ACTION DETAIL
   !insertmacro MultiAweInstallerShell
+  File "/oname=$PLUGINSDIR\installer-identity.ps1" "${MULTIAWE_IDENTITY_SCRIPT}"
   File "/oname=$PLUGINSDIR\install-files.ps1" "${MULTIAWE_INSTALL_FILES}"
   DetailPrint "${DETAIL}"
-  nsExec::ExecToStack /TIMEOUT=180000 '"$InstallerPowerShell" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-files.ps1" -Action ${ACTION} -InstallDir "$INSTDIR\." -Publisher "${MANUFACTURER}" -Product "${PRODUCTNAME}" -BundleId "${BUNDLEID}"'
+  !if "${ACTION}" == "Install"
+    IfFileExists "$INSTDIR\assistant-runtime\server\node_modules\*.*" 0 +2
+    DetailPrint "$(maRetiring)"
+  !else if "${ACTION}" == "Complete"
+    IfFileExists "$INSTDIR\.multiawe-install\retired-modules\*.*" 0 +2
+    DetailPrint "$(maCleaning)"
+  !endif
+  ; A pre-inventory Node installation can require hashing and backing up over 13,000 files.
+  nsExec::ExecToStack /TIMEOUT=600000 '"$InstallerPowerShell" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-files.ps1" -Action ${ACTION} -InstallDir "$INSTDIR\." -Publisher "${MANUFACTURER}" -Product "${PRODUCTNAME}" -BundleId "${BUNDLEID}" -TimingFile "$TimingFile" -MsiProduct "$MsiProduct"'
   Pop $InstallerResult
   Pop $InstallerFailure
 !macroend

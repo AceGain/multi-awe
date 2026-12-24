@@ -5,7 +5,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'installer-identity.ps1')
 $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$currentSession = [Diagnostics.Process]::GetCurrentProcess().SessionId
 
 # Windows PowerShell's Process.Path and WMI can omit elevated/64-bit process paths.
 function New-ImageQuery {
@@ -42,41 +44,63 @@ function Get-ImagePath($row) {
     return $image
 }
 
+function Test-OrdinaryPath([string] $path) {
+    while ($path) {
+        if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $path = [IO.Path]::GetDirectoryName($path)
+    }
+    return $true
+}
+
+function Get-InstalledRole([string] $image, [string] $command) {
+    if ($image -eq $cliExe) { return 'Client' }
+    if ($image -eq $legacyExe) { return 'Forwarder' }
+    if (!$command -or !(Test-OrdinaryPath $image) -or !(Test-OrdinaryPath $managerExe) -or
+            !(Test-MultiAweImage $managerExe)) { return 'Unknown' }
+    if ($image -eq $assistantExe) {
+        if ($command -match $assistantCommand -and (Test-AssistantImage $image)) { return 'Sidecar' }
+    } elseif ($image -eq $nodeExe) {
+        # A copied node.exe or a different script at the old path is not a
+        # MultiAWE sidecar. Only the shipped Node server may be stopped.
+        if ($command -match $sidecarCommand -and [IO.File]::Exists($entry) -and (Test-OrdinaryPath $entry) -and
+                (Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash -eq $legacyServerDigest -and
+                (Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash -eq $legacyNodeDigest) { return 'Sidecar' }
+    } elseif ($image -eq $managerExe) {
+        if ($command -match $collectorCommand) { return 'Collector' }
+        if ($command -match $trayCommand) { return 'Tray' }
+        if ($command -match $helperCommand) { return 'Helper' }
+        if ($command -match $managerCommand) { return 'Manager' }
+    }
+    return 'Unknown'
+}
+
 function Get-InstalledProcesses {
-    $rows = Get-CimInstance Win32_Process -Filter "Name = 'multi-awe.exe' OR Name = 'multi-gpt.exe' OR Name = 'mawe.exe' OR Name = 'assistant.exe' OR Name = 'node.exe'" -Property Name,ProcessId,ExecutablePath,CreationDate
+    $properties = @('Name','ProcessId','ExecutablePath','CreationDate','SessionId')
+    if (!$CheckOnly) { $properties += 'CommandLine' }
+    $rows = Get-CimInstance Win32_Process -Filter "Name = 'multi-awe.exe' OR Name = 'multi-gpt.exe' OR Name = 'mawe.exe' OR Name = 'assistant.exe' OR Name = 'node.exe'" -Property $properties
     foreach ($row in $rows) {
         try {
             $image = Get-ImagePath $row
             if ($image -notin @($managerExe, $assistantExe, $nodeExe, $legacyExe, $cliExe)) { continue }
             $owner = Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid
-            $sameUser = $owner.ReturnValue -eq 0 -and $owner.Sid -eq $currentSid
+            $sameUser = $owner.ReturnValue -eq 0 -and $owner.Sid -eq $currentSid -and $row.SessionId -eq $currentSession
             $role = 'Unknown'
-            if ($sameUser -and !$CheckOnly) {
-                $rowWithArgs = Get-CimInstance Win32_Process -Filter "ProcessId = $($row.ProcessId)" -Property CommandLine
-                if (!$rowWithArgs) { continue }
-                if ($image -eq $cliExe) {
-                    $role = 'Client'
-                } elseif ($image -eq $legacyExe) {
-                    $role = 'Forwarder'
-                } elseif ($image -eq $assistantExe) {
-                    if ($rowWithArgs.CommandLine -match $assistantCommand) { $role = 'Sidecar' }
-                } elseif ($image -eq $nodeExe) {
-                    # The packaged Node runtime can also be used for arbitrary scripts.
-                    if ($rowWithArgs.CommandLine -match $sidecarCommand) { $role = 'Sidecar' }
-                } elseif ($rowWithArgs.CommandLine -match $collectorCommand) {
-                    $role = 'Collector'
-                } elseif ($rowWithArgs.CommandLine -match $helperCommand) {
-                    $role = 'Helper'
-                } elseif ($rowWithArgs.CommandLine) {
-                    $role = 'Manager'
-                }
-            }
+            if ($sameUser -and !$CheckOnly) { $role = Get-InstalledRole $image $row.CommandLine }
             [pscustomobject]@{
                 Id = $row.ProcessId; Role = $role; Image = $image; Created = $row.CreationDate; SameUser = $sameUser
             }
         } catch {
             if (Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue) { throw }
         }
+    }
+}
+
+function Request-SetupExit([int] $processId) {
+    try {
+        $event = [Threading.EventWaitHandle]::OpenExisting("Local\MultiAWE.SetupExit.$processId")
+        try { return $event.Set() } finally { $event.Dispose() }
+    } catch [Threading.WaitHandleCannotBeOpenedException] {
+        return $false # Older managers have no setup event.
     }
 }
 
@@ -89,14 +113,25 @@ function Stop-VerifiedProcess($target) {
         $null = $proc.Handle
         $row = Get-CimInstance Win32_Process -Filter "ProcessId = $($proc.Id)"
         if (!$row -or $proc.HasExited) { return }
-        if ($row.CreationDate -ne $target.Created -or (Get-ImagePath $row) -ne $target.Image) {
+        if ($row.CreationDate -ne $target.Created -or (Get-ImagePath $row) -ne $target.Image -or
+                (Get-InstalledRole $target.Image $row.CommandLine) -ne $target.Role) {
             throw "Process $($proc.Id) changed before it could be closed."
         }
         $owner = Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid
-        if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $currentSid) {
+        if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $currentSid -or $row.SessionId -ne $currentSession) {
             throw "Cannot confirm ownership of process $($proc.Id)."
         }
-        if ($target.Role -eq 'Manager' -and $proc.CloseMainWindow() -and $proc.WaitForExit(2500)) { return }
+        if ($target.Role -in @('Manager','Tray')) {
+            if (Request-SetupExit $proc.Id) {
+                if ($proc.WaitForExit(3000)) { return }
+                throw "MultiAWE $($target.Role) (PID $($proc.Id)) is still shutting down. Retry in a moment."
+            }
+            if ($target.Role -eq 'Manager') {
+                if ($proc.CloseMainWindow() -and $proc.WaitForExit(2500)) { return }
+                throw "Exit the older MultiAWE manager (PID $($proc.Id)) from the tray and retry."
+            }
+        }
+        if ($target.Role -notin @('Tray','Sidecar','Helper','Collector')) { throw 'Refusing to terminate an unverified process.' }
         if (!$proc.HasExited) { $proc.Kill() }
         if (!$proc.WaitForExit(3000)) { throw "Process $($proc.Id) is still exiting." }
     } catch {
@@ -118,7 +153,10 @@ try {
     $programArg = '^\s*(?:"[^"]+"|[^\s"]+)\s+'
     $sidecarCommand = $programArg + '(?:"' + [regex]::Escape($entry) + '"|' + [regex]::Escape($entry) + ')(?:\s+--provider-request\s+(?:models|test))?\s*$'
     $collectorCommand = $programArg + '"?--io-sampling-helper"?(?:\s|$)'
-    $helperCommand = $programArg + '"?--(?:instance-trays|appearance-helper|chatgpt-admin|package-launch|package-reopen|isolated-launch)"?(?:\s|$)'
+    $trayCommand = $programArg + '"?--instance-trays"?(?:\s|$)'
+    # Never interrupt a launch, account operation or an unknown command.
+    $helperCommand = $programArg + '"?--appearance-helper"?(?:\s|$)'
+    $managerCommand = '^\s*(?:"[^"]+"|[^\s"]+)(?:\s+(?:--cli-background|--profile\s+\S+(?:\s+--(?:details|focus))?))?\s*$'
     if (!@(@($managerExe, $assistantExe, $nodeExe, $legacyExe, $cliExe) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count) { exit 0 }
 
     $targets = @(Get-InstalledProcesses)
@@ -127,22 +165,45 @@ try {
         if (!@($targets | Where-Object SameUser).Count) { throw 'Cannot verify current-user ownership of an installation file holder.' }
         exit 10
     }
-    # Never interrupt an in-flight CLI operation during an upgrade.
-    if (@($targets | Where-Object Role -eq 'Client').Count) { throw 'Wait for the CLI to finish, then retry.' }
-    foreach ($target in $targets | Where-Object Role -eq 'Manager') { Stop-VerifiedProcess $target }
-    # The assistant exits on stdin EOF, and even an elevated IO sampler exits
-    # when the manager closes its authenticated pipe. Give both time to clean up.
-    $deadline = [DateTime]::UtcNow.AddSeconds(5)
-    do {
+    # The tray can outlive the manager. Stop producers first, then rescan:
+    # a helper launched during shutdown was absent from the initial snapshot.
+    $initialManagers = @{}
+    foreach ($target in $targets | Where-Object Role -eq 'Manager') {
+        $initialManagers[$target.Id] = $target.Created
+    }
+    for ($pass = 0; $pass -lt 3; $pass++) {
+        if (@($targets | Where-Object Role -eq 'Client').Count) { throw 'Wait for the CLI to finish, then retry.' }
+        $managers = @($targets | Where-Object Role -eq 'Manager')
+        if (@($managers | Where-Object { !$initialManagers.ContainsKey($_.Id) -or $initialManagers[$_.Id] -ne $_.Created }).Count) {
+            throw 'A new manager has opened. Close it and retry.'
+        }
+        if (@($targets | Where-Object Role -eq 'Unknown').Count) {
+            # Do not close the manager when the upgrade is already blocked.
+            if ($pass -eq 2) { break }
+            Start-Sleep -Milliseconds 300
+            $targets = @(Get-InstalledProcesses)
+            if (!$targets.Count) { exit 0 }
+            continue
+        }
+        foreach ($target in $managers) { Stop-VerifiedProcess $target }
+        foreach ($target in $targets | Where-Object Role -eq 'Tray') { Stop-VerifiedProcess $target }
+        # Allow sidecars to observe EOF before the fallback. Never terminate
+        # an unknown program, a forwarder or a newly opened manager.
+        if ($pass -eq 0 -and @($targets | Where-Object Role -in @('Sidecar','Collector','Forwarder')).Count) {
+            Start-Sleep -Milliseconds 300
+        } else {
+            foreach ($target in $targets | Where-Object Role -in @('Sidecar','Helper','Collector')) {
+                Stop-VerifiedProcess $target
+            }
+        }
         $targets = @(Get-InstalledProcesses)
         if (!$targets.Count) { exit 0 }
-        if (!@($targets | Where-Object Role -in @('Sidecar', 'Unknown', 'Collector', 'Forwarder')).Count) { break }
-        Start-Sleep -Milliseconds 300
-    } while ([DateTime]::UtcNow -lt $deadline)
-    foreach ($target in $targets | Where-Object Role -in @('Sidecar', 'Helper', 'Collector')) { Stop-VerifiedProcess $target }
-    if (@(Get-InstalledProcesses).Count) { throw 'The installation is still in use, or a remaining process cannot be verified.' }
-    exit 0
+    }
+    $holders = foreach ($target in $targets) {
+        "$([IO.Path]::GetFileName($target.Image)) (PID $($target.Id), $($target.Role))"
+    }
+    throw "Files still in use by $($holders -join ', ')."
 } catch {
-    [Console]::Error.WriteLine("MultiAWE: $($_.Exception.Message) Close the installed manager, including any elevated helper, then retry.")
+    [Console]::Error.WriteLine("MultiAWE: $($_.Exception.Message)")
     exit 1
 }

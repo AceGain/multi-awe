@@ -11,11 +11,6 @@ rust-version = "1.90"
 name = "multi-awe"
 path = "src/main.rs"
 
-# Compatibility entry for existing workspace shortcuts and taskbar relaunch commands.
-[[bin]]
-name = "multi-gpt"
-path = "src/legacy.rs"
-
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
@@ -40,7 +35,6 @@ ico = "0.6"
 multi-awe-engine = { path = "../../../packages/engine" }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
-url = "2"
 zeroize = "1"
 log = "0.4"
 tauri = { version = "2.12.5", features = ["tray-icon"] }
@@ -54,4 +48,4 @@ tauri-plugin-updater = { version = "2.14.1", default-features = false, features 
 tokio = { version = "1", features = ["sync", "time"] }
 webview2-com = "0.39.1"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

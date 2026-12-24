@@ -241,6 +241,7 @@ pub(crate) fn run_companion(
         .on_menu_event(companion_menu)
         .on_tray_icon_event(companion_click)
         .build(context)?;
+    lifecycle::listen_for_setup_exit(app.handle());
     let handle = app.handle().clone();
     let (shutdown, messages) = mpsc::channel();
     let published = shutdown.clone();
