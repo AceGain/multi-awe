@@ -2853,6 +2853,7 @@ dependencies = [
  "clap",
  "mawe-protocol",
  "serde_json",
+ "static_vcruntime",
  "tokio",
 ]
 

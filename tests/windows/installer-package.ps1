@@ -37,6 +37,10 @@ $files = Get-ChildItem -LiteralPath $staging -File -Recurse -Force | ForEach-Obj
     $_.FullName.Substring($staging.Length + 1).Replace('\', '/')
 }
 Assert-Inventory 'staged' $resources $files
+# Developer and CI machines often have the VC++ runtime installed, masking
+# missing dependencies when the standalone CLI is deployed on a clean system.
+$cliImage = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $staging 'cli/mawe.exe')))
+if ($cliImage -match 'VCRUNTIME[0-9_]+\.dll') { throw 'The packaged CLI requires the VC++ redistributable.' }
 
 # Read the actual NSIS archive without launching the installer. NSIS creates
 # uninstall.exe on the target machine and unpacks its own helpers to PLUGINSDIR.

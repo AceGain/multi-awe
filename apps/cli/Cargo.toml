@@ -5,6 +5,9 @@ license = "MIT"
 edition = "2024"
 rust-version = "1.90"
 
+[build-dependencies]
+static_vcruntime = "3"
+
 [dependencies]
 clap = "4.5"
 mawe-protocol = { path = "../../packages/cli-protocol" }
