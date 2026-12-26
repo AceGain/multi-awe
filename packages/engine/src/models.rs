@@ -151,6 +151,12 @@ pub struct RuntimeRecord {
     pub phase: String,
     #[serde(default)]
     pub requested_at: String,
+    // Only the launch helper may attest the actual child. Runtime scans update
+    // identities independently and must never manufacture this proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance_request: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launched_main: Option<Identity>,
     #[serde(default)]
     pub identities: Vec<Identity>,
     #[serde(default)]
@@ -251,13 +257,39 @@ pub enum MaintenanceStatus {
     #[default]
     Idle,
     Running,
-    Requested,
-    Verified,
-    Awakened,
-    Active,
-    NeedsLogin,
-    Unsupported,
+    Completed,
+    TakenOver,
+    Interrupted,
     Error,
+    // Read-only compatibility. load() converts old results before returning them.
+    #[ts(skip)]
+    Active,
+    #[ts(skip)]
+    Requested,
+    #[ts(skip)]
+    Verified,
+    #[ts(skip)]
+    Awakened,
+    #[ts(skip)]
+    NeedsLogin,
+    #[ts(skip)]
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum MaintenanceTrigger {
+    Automatic,
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeadlineKind {
+    Fresh,
+    Regular,
+    FailureRetry,
+    RecoveryRetry,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
@@ -265,6 +297,19 @@ pub enum MaintenanceStatus {
 pub struct SessionMaintenanceProfile {
     pub id: String,
     pub status: MaintenanceStatus,
+    #[serde(default)]
+    pub last_trigger: Option<MaintenanceTrigger>,
+    #[serde(default)]
+    pub backup_times: Vec<String>,
+    #[serde(default)]
+    pub backup_unavailable: bool,
+    #[serde(default)]
+    pub backup_cleanup_pending: bool,
+    #[serde(default)]
+    pub backup_extras: bool,
+    #[serde(default)]
+    #[ts(skip)]
+    pub deadline_kind: Option<DeadlineKind>,
     pub last_attempt_at: Option<String>,
     pub next_due_at: Option<String>,
     pub message: String,
@@ -273,9 +318,19 @@ pub struct SessionMaintenanceProfile {
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMaintenance {
+    #[serde(default)]
+    pub plan_revision: u32,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_auto_backup")]
+    pub auto_backup: bool,
     pub interval_days: u8,
     pub enabled_ids: Vec<String>,
     pub profiles: Vec<SessionMaintenanceProfile>,
+}
+
+fn default_auto_backup() -> bool {
+    true
 }
 
 pub fn default_app() -> String {
@@ -308,6 +363,7 @@ mod bindings {
             SourceReport::decl(),
             Bootstrap::decl(),
             MaintenanceStatus::decl(),
+            MaintenanceTrigger::decl(),
             SessionMaintenanceProfile::decl(),
             SessionMaintenance::decl(),
         ];

@@ -25,7 +25,7 @@ Keep your personal ChatGPT account signed in while you open a second instance fo
 - **Instance management** — Detect installed apps, start or stop individual instances, restart them, bring their windows into focus, and monitor CPU and memory usage.
 - **Separate profiles** — Choose a data directory, icon color, and desktop shortcut for each independent instance. Use the system proxy, specify an HTTP proxy, or connect directly.
 - **Encrypted migration** — Export credentials alone or include instance data. You can also refresh an existing instance’s credentials from a package for the same account.
-- **Sign-in maintenance** — Schedule periodic session checks for ChatGPT or launches for Antigravity. This feature is off by default.
+- **Sign-in maintenance** — Let the official ChatGPT, Antigravity or Claude desktop client manage sign-in. Turn on scheduling to select instances and choose whether to back up login credentials locally before launch. MultiAWE skips active instances and stops the ones it starts after five minutes unless you take over. Scheduling is off by default.
 - **Automation** — Use the bundled Rust CLI and [MultiAWE Skill](skills/multiawe/SKILL.md) with a local AI client or PowerShell. Approve sensitive actions in the desktop app.
 
 ## Quick start
@@ -49,6 +49,7 @@ The detailed guides are available in Chinese.
 | --- | --- |
 | [User guide](docs/user-guide.md) | App detection, data directories, proxies, taskbar icons, and sign-in troubleshooting |
 | [Instance migration](docs/login-migration.md) | Exporting and importing profiles, updating credentials, and compatibility |
+| [Sign-in maintenance (Chinese)](docs/login-maintenance.md) | Scheduling, takeovers, credential backups and troubleshooting |
 | [CLI and external AI](docs/cli.md) | [Commands](skills/multiawe/references/commands.md), workflows and local approvals |
 | [Privacy policy](docs/privacy-policy.md) | Local storage, network requests, and data sharing |
 

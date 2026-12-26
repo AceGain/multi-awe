@@ -17,7 +17,7 @@ fn engine(base: &Path) -> Arc<Engine> {
     Engine::new(base.join("manager"), std::env::current_exe().unwrap()).unwrap()
 }
 
-fn profile(engine: &Engine, root: &Path, name: &str, account: &str, value: &str) -> Profile {
+fn profile(engine: &Arc<Engine>, root: &Path, name: &str, account: &str, value: &str) -> Profile {
     let saved = engine
         .execute(Request::SaveProfile {
             id: None,
@@ -50,7 +50,7 @@ fn profile(engine: &Engine, root: &Path, name: &str, account: &str, value: &str)
     profile
 }
 
-fn export(engine: &Engine, profile: &Profile, file: &Path, scope: ExportScope) {
+fn export(engine: &Arc<Engine>, profile: &Profile, file: &Path, scope: ExportScope) {
     engine
         .execute(Request::ExportInstance {
             id: profile.id.clone(),

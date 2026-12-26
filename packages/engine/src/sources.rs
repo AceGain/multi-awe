@@ -187,17 +187,7 @@ impl Engine {
                     session_maintenance::require_available(&self.storage, id)?;
                     let maintenance = session_maintenance::load(&self.storage, config)?;
                     if maintenance.enabled_ids.contains(id) {
-                        let enabled: Vec<_> = maintenance
-                            .enabled_ids
-                            .into_iter()
-                            .filter(|item| item != id)
-                            .collect();
-                        session_maintenance::configure(
-                            &self.storage,
-                            config,
-                            maintenance.interval_days,
-                            &enabled,
-                        )?;
+                        session_maintenance::remove_from_schedule(&self.storage, maintenance, id)?;
                     }
                 }
                 set_visible(config, app, *visible);
@@ -341,8 +331,12 @@ mod tests {
         config.profiles[0].input.proxy.mode = "direct".into();
         engine.storage.save(&mut config).unwrap();
         let original = serde_json::to_value(&config.profiles).unwrap();
+        let plan = engine
+            .execute(Request::SetMaintenanceEnabled { enabled: true })
+            .unwrap();
         engine
             .execute(Request::SetSessionMaintenance {
+                plan_revision: plan["planRevision"].as_u64().unwrap() as u32,
                 interval_days: 3,
                 enabled_ids: vec![config.profiles[0].id.clone(), config.profiles[1].id.clone()],
             })

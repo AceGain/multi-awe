@@ -44,7 +44,7 @@ fn save(profile: ProfileInput, id: Option<String>) -> Result<Request> {
     storage::validate_profile(&profile).map_err(|_| invalid())?;
     Ok(Request::SaveProfile { profile, id })
 }
-pub fn plan(c: &Call, cfg: &Config) -> Result<Action> {
+pub fn plan(c: &Call, cfg: &Config, plan_revision: u32) -> Result<Action> {
     let p = target(c, cfg)?;
     let profile = || p.ok_or_else(invalid);
     let id = c.arg("id").to_owned();
@@ -174,22 +174,19 @@ pub fn plan(c: &Call, cfg: &Config) -> Result<Action> {
             }
             if !enabled_ids
                 .iter()
-                .all(|id| cfg.profiles.iter().any(|p| &p.id == id && p.app != CLAUDE))
+                .all(|id| cfg.profiles.iter().any(|p| &p.id == id))
             {
                 return Err(invalid());
             }
             SetSessionMaintenance {
+                plan_revision,
                 interval_days: c.arg("interval-days").parse().map_err(|_| invalid())?,
                 enabled_ids,
             }
         }
-        "maintenance run" if profile()?.app != CLAUDE => RunSessionMaintenance { id },
-        "maintenance run" => {
-            return Err(fail(
-                "UNSUPPORTED",
-                "Maintenance is unavailable for this application.",
-            ));
-        }
+        "maintenance run" => RunSessionMaintenance {
+            id: profile()?.id.clone(),
+        },
         "shortcut create" => {
             let name = c.get("name").unwrap_or(&profile()?.name).to_owned();
             if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|'])
@@ -316,9 +313,9 @@ pub fn project(c: &Call, cfg: &Config, v: Value) -> Result<Value> {
         "proxy test" => json!({"result":v["messageKey"]}),
         "maintenance status" | "maintenance configure" | "maintenance run" => {
             let profiles: Vec<_> = rows("profiles")
-                .map(|x| json!({"id":x["id"],"status":x["status"],"nextDueAt":x["nextDueAt"]}))
+                .map(|x| json!({"id":x["id"],"status":x["status"],"lastTrigger":x["lastTrigger"],"lastAttemptAt":x["lastAttemptAt"],"nextDueAt":x["nextDueAt"]}))
                 .collect();
-            json!({"intervalDays":v["intervalDays"],"enabledIds":v["enabledIds"],"profiles":profiles})
+            json!({"enabled":v["enabled"],"autoBackup":v["autoBackup"],"intervalDays":v["intervalDays"],"enabledIds":v["enabledIds"],"profiles":profiles})
         }
         "instance create" | "instance attach" | "instance edit" | "proxy set" => {
             json!({"id":v["profile"]["id"],"revision":v["config"]["revision"]})
@@ -351,6 +348,56 @@ mod tests {
         }
     }
     #[test]
+    fn maintenance_status_reports_trigger_and_timestamp_without_private_details() {
+        let value = project(
+            &call("maintenance status", &[]),
+            &config(),
+            json!({"profiles":[
+                {"id":"a","lastTrigger":"manual","lastAttemptAt":"2026-01-01T00:00:00Z","message":"private"},
+                {"id":"b","lastTrigger":"automatic"},
+                {"id":"c"}
+            ]}),
+        ).unwrap();
+        let profiles = &value["profiles"];
+        assert_eq!(profiles[0]["lastTrigger"], "manual");
+        assert_eq!(profiles[0]["lastAttemptAt"], "2026-01-01T00:00:00Z");
+        assert_eq!(profiles[1]["lastTrigger"], "automatic");
+        assert!(profiles[2]["lastTrigger"].is_null());
+        assert!(profiles[0].get("message").is_none());
+    }
+    #[test]
+    fn claude_supports_manual_and_scheduled_maintenance() {
+        let mut cfg = config();
+        cfg.profiles[0].app = CLAUDE.into();
+        for request in [
+            call("maintenance run", &[("id", "a")]),
+            call(
+                "maintenance configure",
+                &[("interval-days", "3"), ("ids", "a")],
+            ),
+        ] {
+            assert!(matches!(plan(&request, &cfg, 0), Ok(Action::Engine(_))));
+        }
+    }
+    #[test]
+    fn maintenance_configure_pins_the_revision_seen_before_approval() {
+        let c = call(
+            "maintenance configure",
+            &[("interval-days", "7"), ("ids", "a")],
+        );
+        let Action::Engine(request) = plan(&c, &config(), 23).unwrap() else {
+            panic!()
+        };
+        assert!(matches!(
+            *request,
+            Request::SetSessionMaintenance {
+                plan_revision: 23,
+                interval_days: 7,
+                ..
+            }
+        ));
+    }
+    #[test]
     fn invalid_inputs_cannot_reach_the_engine() {
         for c in [
             call("raw", &[]),
@@ -379,7 +426,7 @@ mod tests {
             ),
             call("shortcut create", &[("id", "a"), ("name", "../shortcut")]),
         ] {
-            assert!(plan(&c, &cfg).is_err())
+            assert!(plan(&c, &cfg, 0).is_err())
         }
     }
     #[test]
@@ -387,7 +434,7 @@ mod tests {
         let cfg = config();
         let c = call("instance edit", &[("id", "a"), ("name", "Renamed")]);
         assert_eq!(c.validate().unwrap().policy, Policy::Confirm);
-        let Action::Engine(req) = plan(&c, &cfg).unwrap() else {
+        let Action::Engine(req) = plan(&c, &cfg, 0).unwrap() else {
             panic!()
         };
         let Request::SaveProfile { profile, .. } = *req else {
@@ -399,7 +446,7 @@ mod tests {
         for command in ["migration export", "migration update-login"] {
             let c = call(command, &[("id", "a")]);
             assert_eq!(c.validate().unwrap().policy, Policy::Form);
-            assert!(matches!(plan(&c, &cfg), Ok(Action::Migration)));
+            assert!(matches!(plan(&c, &cfg, 0), Ok(Action::Migration)));
         }
     }
     #[test]
@@ -438,7 +485,7 @@ mod tests {
             let cfg = engine.storage.read().unwrap();
             let c = call(cmd, args);
             assert_eq!(c.validate().unwrap().policy, Policy::Confirm);
-            let Action::Engine(request) = plan(&c, &cfg).unwrap() else {
+            let Action::Engine(request) = plan(&c, &cfg, 0).unwrap() else {
                 panic!()
             };
             let response = engine

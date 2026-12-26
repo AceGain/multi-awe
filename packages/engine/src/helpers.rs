@@ -86,6 +86,13 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
     let id = arg(args, "--profile")?;
     require(uuid::Uuid::parse_str(&id).is_ok(), "实例 ID 无效。")?;
     let store = Storage::new(data)?;
+    let ticket = args
+        .windows(2)
+        .find(|a| a[0] == "--maintenance-request")
+        .map(|a| a[1].as_str());
+    if let Some(token) = ticket {
+        require(uuid::Uuid::parse_str(token).is_ok(), "维护启动编号无效。")?;
+    }
     let result: Result<()> = (|| {
         let _lock = store.lock()?;
         let config = store.read()?;
@@ -112,7 +119,16 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             )?;
             require(profiles::alive(pid, &created), "实例进程已经变化，请刷新。")?;
         } else {
-            require(run.phase == "starting", "启动请求已失效。")?;
+            require(
+                run.phase == "starting" && run.maintenance_request.as_deref() == ticket,
+                "启动请求已失效。",
+            )?;
+            if ticket.is_some() {
+                require(
+                    crate::session_maintenance::busy(&store, &id)?,
+                    "维护已结束，取消启动。",
+                )?;
+            }
         }
         if !source {
             let root = storage::validate_root(profile, &config, &store.data, false)?;
@@ -141,7 +157,13 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             None
         };
         let launch_in_package = || {
-            launcher::launch_in_package(&installation, &std::env::current_exe()?, &store.data, &id)
+            launcher::launch_in_package(
+                &installation,
+                &std::env::current_exe()?,
+                &store.data,
+                &id,
+                ticket,
+            )
         };
         if source && (use_chatgpt_alias || use_claude_alias) && alias.is_none() {
             return launch_in_package();
@@ -153,6 +175,9 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         let app_command = |program: &std::path::Path| {
             let proxy = run.proxy.as_deref();
             if source {
+                if ticket.is_some() && profile.proxy.mode == "system" && proxy.is_none() {
+                    return launcher::source_electron_command(program, executable, &profile.app);
+                }
                 return launcher::source_command(program, executable, &profile.app, proxy);
             }
             match profile.app.as_str() {
@@ -203,8 +228,8 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
         };
         let pid = child.id();
         let created = unsafe {
-            let handle = OwnedHandle(OpenProcess(0x1000, 0, pid));
-            process::ticks(handle.0)
+            use std::os::windows::io::AsRawHandle;
+            process::ticks(child.as_raw_handle())
                 .map(|(ticks, _)| process::created_at(ticks))
                 .ok_or_else(|| Error::new("无法确认启动进程身份。"))?
         };
@@ -214,6 +239,7 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             created_at: created.clone(),
             role: "main".into(),
         }];
+        run.launched_main = ticket.and_then(|_| run.identities.first().cloned());
         store.write_runtime(&id, &run)?;
         if source {
             return Ok(());
@@ -232,7 +258,11 @@ fn launch(args: &[String], reopen: bool) -> Result<()> {
             let _ = crate::logging::write(&store.data, Some(&id), "focusError", &error.message);
             return result;
         }
+        let _lock = store.lock()?;
         let mut record = store.runtime(&id);
+        if record.maintenance_request.as_deref() != ticket || record.phase != "starting" {
+            return result;
+        }
         record.phase = "error".into();
         record.error = Some(error.message.clone());
         let _ = store.write_runtime(&id, &record);

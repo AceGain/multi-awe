@@ -5,7 +5,24 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   clearScreen: false,
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(), tailwindcss(),
+    {
+      name: 'maintenance-guide',
+      enforce: 'pre',
+      async load(id) {
+        if (!id.endsWith('/docs/login-maintenance.md?guide')) return
+        const path = id.split('?')[0]
+        this.addWatchFile(path)
+        // Only compile the checked-in guide. No Markdown parser or remote
+        // document is needed in the installed application.
+        const html = Bun.markdown.html(await Bun.file(path).text(), {
+          tables: true, noHtmlBlocks: true, noHtmlSpans: true,
+        })
+        return `export default ${JSON.stringify(html)}`
+      },
+    },
+  ],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

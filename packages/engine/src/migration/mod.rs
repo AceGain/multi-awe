@@ -4,6 +4,7 @@ mod desktop_data;
 mod desktop_login;
 mod encrypted;
 mod identity;
+pub(crate) mod maintenance_backup;
 mod password;
 mod update;
 mod windows;

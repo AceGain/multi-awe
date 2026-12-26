@@ -121,7 +121,13 @@ pub(crate) fn chatgpt_admin_lifecycle(store: &Storage, id: &str, action: &str) -
             !targets.iter().any(|(pid, created)| alive(*pid, created)),
             "实例仍在后台运行，请确认强制结束后再启动。",
         )?;
-        return launch_stopped(store, &std::env::current_exe()?, &installation, profile);
+        return launch_stopped(
+            store,
+            &std::env::current_exe()?,
+            &installation,
+            profile,
+            None,
+        );
     }
     // The main was recorded first. End it before its verified workers so it cannot respawn them.
     for (pid, created) in targets {

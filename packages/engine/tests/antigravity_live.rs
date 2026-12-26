@@ -23,9 +23,13 @@ fn isolated_desktop_and_language_server_lifecycle() {
 
 #[test]
 #[ignore = "Requires Antigravity for Windows; wakes only a fresh isolated test profile"]
-fn maintenance_wakes_once_and_leaves_the_running_instance_alone() {
+fn maintenance_closes_only_its_own_launch() {
     use multi_awe_engine::{Engine, Request, models::ProfileInput};
-    use std::{path::PathBuf, sync::Arc};
+    use std::{
+        path::PathBuf,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
 
     let temp = tempfile::tempdir().unwrap();
     let engine = Engine::new(
@@ -53,20 +57,26 @@ fn maintenance_wakes_once_and_leaves_the_running_instance_alone() {
         }
     }
     let _cleanup = Cleanup(&engine, id);
-    let run = || {
-        let result = engine
+    let run = |expected: &str| {
+        engine
             .execute(Request::RunSessionMaintenance { id: id.into() })
             .unwrap();
-        let record = result["profiles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["id"] == id)
-            .unwrap();
-        (
-            record["status"].as_str().unwrap().to_owned(),
-            record["message"].clone(),
-        )
+        let deadline = Instant::now() + Duration::from_secs(390);
+        loop {
+            let result = engine.execute(Request::GetSessionMaintenance).unwrap();
+            let record = result["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == id)
+                .unwrap();
+            if record["status"] != "running" {
+                assert_eq!(record["status"], expected, "{record}");
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(500));
+        }
     };
     let identity = || {
         let snapshot = engine.refresh().unwrap();
@@ -82,12 +92,32 @@ fn maintenance_wakes_once_and_leaves_the_running_instance_alone() {
         (main.pid, main.created_at.clone())
     };
 
-    let (status, message) = run();
-    assert_eq!(status, "awakened", "{message}");
+    let start = Instant::now();
+    run("completed");
+    assert!(start.elapsed() >= Duration::from_secs(300));
+    assert!(
+        !engine
+            .refresh()
+            .unwrap()
+            .processes
+            .iter()
+            .any(|p| p.profile_id.as_deref() == Some(id) && p.role == "main")
+    );
+    engine.execute(Request::Start { id: id.into() }).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !engine
+        .refresh()
+        .unwrap()
+        .profiles
+        .iter()
+        .any(|p| p.id == id && p.state == "running")
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(350));
+    }
     let initial = identity();
     let requested_at = engine.storage.runtime(id).requested_at;
-    let (status, message) = run();
-    assert_eq!(status, "active", "{message}");
+    run("completed");
     assert_eq!(identity(), initial);
     assert_eq!(engine.storage.runtime(id).requested_at, requested_at);
 }

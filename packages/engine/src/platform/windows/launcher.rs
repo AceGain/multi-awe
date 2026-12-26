@@ -124,27 +124,50 @@ pub(crate) fn start(
     data: &Path,
     profile: &Profile,
     proxy: Option<&str>,
+    request: Option<&str>,
 ) -> Result<()> {
     if profile.source == "default" {
-        if profile.proxy.mode == "system" && proxy.is_none() {
+        // Explorer activation cannot identify a child for automatic shutdown.
+        // Tracked launches use the existing helper, preserving the source context.
+        if request.is_none() && profile.proxy.mode == "system" && proxy.is_none() {
             return start_source(installation, &profile.app);
         }
         if !installation.family.is_empty() {
-            return launch_packaged(installation, exe, data, &profile.id, &profile.app, true);
+            return launch_packaged(
+                installation,
+                exe,
+                data,
+                &profile.id,
+                &profile.app,
+                true,
+                request,
+            );
         }
     }
-    if profile.app == CHATGPT {
-        return packaged(installation, exe, data, &profile.id)
-            .map_err(|e| Error::new(format!("无法启动 ChatGPT 独立实例：{e}")));
+    if profile.app == CHATGPT && profile.source != "default" {
+        return launch_packaged(
+            installation,
+            exe,
+            data,
+            &profile.id,
+            CHATGPT,
+            false,
+            request,
+        )
+        .map_err(|e| Error::new(format!("无法启动 ChatGPT 独立实例：{e}")));
     }
     if profile.app == CLAUDE && profile.source != "default" {
         check_claude_isolation(installation)?;
     }
-    hidden(exe)
+    let mut helper = hidden(exe);
+    helper
         .args(["--isolated-launch", "--data-dir"])
         .arg(data)
-        .args(["--profile", &profile.id])
-        .spawn()?;
+        .args(["--profile", &profile.id]);
+    if let Some(token) = request {
+        helper.args(["--maintenance-request", token]);
+    }
+    helper.spawn()?;
     Ok(())
 }
 
@@ -171,7 +194,7 @@ pub(crate) fn source_command(
     Ok(command)
 }
 
-fn source_electron_command(program: &Path, image: &Path, app: &str) -> Result<Command> {
+pub(crate) fn source_electron_command(program: &Path, image: &Path, app: &str) -> Result<Command> {
     use super::paths;
 
     let mut command = electron_command(program, image)?;
@@ -258,7 +281,7 @@ impl Drop for Module {
     }
 }
 pub fn packaged(installation: &Installation, exe: &Path, data: &Path, id: &str) -> Result<()> {
-    launch_packaged(installation, exe, data, id, CHATGPT, false)
+    launch_packaged(installation, exe, data, id, CHATGPT, false, None)
 }
 
 fn launch_packaged(
@@ -268,12 +291,16 @@ fn launch_packaged(
     id: &str,
     app: &str,
     source: bool,
+    request: Option<&str>,
 ) -> Result<()> {
     let mut helper = hidden(exe);
     helper
         .args(["--package-launch", "--data-dir"])
         .arg(data)
         .args(["--profile", id]);
+    if let Some(token) = request {
+        helper.args(["--maintenance-request", token]);
+    }
     if app == CHATGPT && super::installation::chatgpt_alias()?.is_some() {
         helper.arg("--chatgpt-use-alias").spawn()?;
         return Ok(());
@@ -284,7 +311,7 @@ fn launch_packaged(
     }
 
     // Older installs and elevated starts cannot use the per-user alias.
-    let activation = launch_in_package(installation, exe, data, id);
+    let activation = launch_in_package(installation, exe, data, id, request);
     if let Err(error) = activation {
         // A source launch needs the registered package's original data context.
         if source {
@@ -310,12 +337,16 @@ pub(crate) fn launch_in_package(
     exe: &Path,
     data: &Path,
     id: &str,
+    request: Option<&str>,
 ) -> Result<()> {
+    let extra = request
+        .map(|token| format!(" --maintenance-request {token}"))
+        .unwrap_or_default();
     packaged_helper(
         installation,
         exe,
         &format!(
-            "--package-launch --data-dir \"{}\" --profile {id}",
+            "--package-launch --data-dir \"{}\" --profile {id}{extra}",
             data.display()
         ),
     )

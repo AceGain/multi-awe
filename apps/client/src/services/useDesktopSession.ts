@@ -7,6 +7,7 @@ import type { Snapshot } from '@multi-awe/shared'
 import { getManagerStore } from '@/stores/manager'
 import { getUpdateStore, type UpdateStatus } from '@/stores/updates'
 import { desktop, nativeMessage, type NativeMessage } from './native'
+import { notify } from './notifications'
 import { translate as t } from '@/i18n'
 
 export function useDesktopSession() {
@@ -45,7 +46,11 @@ export function useDesktopSession() {
       if (desktop) {
         void getVersion().then(value => { if (!disposed) setVersion(value) }).catch(error => console.warn(t('workspace.versionFailed'), error))
         await Promise.all([
-          register<NativeMessage>('runtime-error', e => { manager.monitorError = nativeMessage(e.payload) }),
+          register<NativeMessage & { code?: string }>('runtime-error', e => {
+            if (e.payload.code === 'MAINTENANCE_SCHEDULER') {
+              notify.error(t('maintenance.schedulerError'), { id: 'maintenance-scheduler', description: nativeMessage(e.payload) })
+            } else manager.monitorError = nativeMessage(e.payload)
+          }),
           register<Snapshot>('runtime-updated', e => void manager.acceptSnapshot(e.payload)),
           register<string[]>('launch-request', e => void launch(e.payload).catch(manager.report)),
           register('hidden-to-tray', () => { hiddenToTray = true; visibility() }),

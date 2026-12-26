@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -229,8 +229,13 @@ fn reopen_window(
 
 /// Open a local chat through the chosen instance's own Electron second-instance channel.
 pub fn open_codex_thread(engine: &Engine, id: &str, thread: Option<uuid::Uuid>) -> Result<()> {
-    let snapshot = engine.refresh()?;
+    let _gate = engine
+        .gate
+        .lock()
+        .map_err(|_| Error::new("引擎状态不可用。"))?;
+    let _lock = engine.storage.lock()?;
     let config = engine.storage.read()?;
+    let snapshot = engine.sample(&config)?;
     let profile = get(&config, id)?;
     require(
         profile.app == CHATGPT && profile.source != "default",
@@ -252,7 +257,8 @@ pub fn open_codex_thread(engine: &Engine, id: &str, thread: Option<uuid::Uuid>) 
         id,
         main,
         Some(&link),
-    )
+    )?;
+    engine.maintenance.claim(id, None)
 }
 
 pub(crate) fn chatgpt_admin_focus(store: &storage::Storage, id: &str) -> Result<()> {
@@ -313,12 +319,18 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     )
     .map_err(|error| error.with_message_key("native.instanceBusy"))?;
     let profile = get(config, id)?;
-    start_stopped(engine, config, profile)?;
+    crate::session_maintenance::require_available(&engine.storage, id)?;
+    start_stopped(engine, config, profile, None)?;
     Ok(crate::notice("native.startRequested", "启动请求已提交。"))
 }
 
 /// The caller holds the engine and storage locks and has checked the latest process state.
-pub(crate) fn start_stopped(engine: &Engine, config: &Config, profile: &Profile) -> Result<()> {
+pub(crate) fn start_stopped(
+    engine: &Engine,
+    config: &Config,
+    profile: &Profile,
+    request: Option<&str>,
+) -> Result<()> {
     if profile.source != "default" {
         let root = storage::validate_root(profile, config, &engine.storage.data, false)?;
         storage::check_app_root(&root, &profile.app, true)?;
@@ -332,7 +344,13 @@ pub(crate) fn start_stopped(engine: &Engine, config: &Config, profile: &Profile)
         icon::for_shell(&engine.storage.data, profile)
             .map_err(|e| Error::new(format!("启动前无法准备实例图标：{e}")))?;
     }
-    launch_stopped(&engine.storage, &engine.executable, &installation, profile)
+    launch_stopped(
+        &engine.storage,
+        &engine.executable,
+        &installation,
+        profile,
+        request,
+    )
 }
 
 fn launch_stopped(
@@ -340,6 +358,7 @@ fn launch_stopped(
     executable: &Path,
     installation: &Installation,
     profile: &Profile,
+    request: Option<&str>,
 ) -> Result<()> {
     let resolved = crate::proxy::resolve_for_app(&profile.proxy, &profile.app);
     let proxy = if profile.source == "default" && profile.proxy.mode == "system" {
@@ -351,6 +370,7 @@ fn launch_stopped(
     let mut record = RuntimeRecord {
         phase: "starting".into(),
         requested_at: now(),
+        maintenance_request: request.map(str::to_owned),
         proxy,
         applied_proxy: Some(profile.proxy.clone()),
         appearance_owned: profile.source != "default",
@@ -363,6 +383,7 @@ fn launch_stopped(
         &store.data,
         profile,
         record.proxy.as_deref(),
+        request,
     );
     if let Err(error) = started {
         record.phase = "error".into();
@@ -419,27 +440,107 @@ fn request_close(snapshot: &Snapshot, id: &str) -> bool {
         .sum::<usize>()
         > 0
 }
-fn finish_stop(
+pub(crate) enum StopMode<'a> {
+    Normal,
+    Force,
+    Maintenance {
+        hidden_only: bool,
+        check: &'a mut dyn FnMut() -> Result<()>,
+    },
+}
+
+fn check_maintenance_cleanup(targets: &HashSet<(u32, u64)>, apps: &[&ProcessInfo]) -> Result<()> {
+    if apps
+        .iter()
+        .any(|p| !targets.contains(&(p.pid, p.creation_ticks)))
+    {
+        let mut error = Error::new("实例进程已变化，已取消自动关闭。");
+        error.code = "MAINTENANCE_CHANGED".into();
+        return Err(error);
+    }
+    // Some clients minimize to the tray on close. Do not force a visible
+    // client past a confirmation or an unsaved-work dialog.
+    require(
+        !apps.iter().any(|p| p.visible),
+        "客户端仍有可见窗口，请手动关闭。",
+    )
+}
+
+#[test]
+fn maintenance_cleanup_only_accepts_original_hidden_processes() {
+    let targets = HashSet::from([(12, 77), (13, 78)]);
+    let mut process: ProcessInfo = serde_json::from_value(json!({
+        "pid":12, "parentPid":7, "createdAt":"", "name":"Test.exe",
+        "role":"main","visible":true
+    }))
+    .unwrap();
+    process.creation_ticks = 77;
+    assert!(check_maintenance_cleanup(&targets, &[&process]).is_err());
+    process.visible = false;
+    assert!(check_maintenance_cleanup(&targets, &[&process]).is_ok());
+    let mut replacement = process.clone();
+    replacement.creation_ticks += 1;
+    assert_eq!(
+        check_maintenance_cleanup(&targets, &[&process, &replacement])
+            .unwrap_err()
+            .code,
+        "MAINTENANCE_CHANGED"
+    );
+    replacement.pid = 14;
+    assert!(check_maintenance_cleanup(&targets, &[&replacement]).is_err());
+}
+
+pub(crate) fn finish_stop(
     engine: &Engine,
     config: &Config,
     id: &str,
     mut snapshot: Snapshot,
-    force: bool,
+    mut mode: StopMode<'_>,
 ) -> Result<()> {
-    if !force && request_close(&snapshot, id) {
+    // A scheduled close must not follow a replacement process into a new session.
+    let maintenance_targets = matches!(mode, StopMode::Maintenance { .. }).then(|| {
+        app_processes(&snapshot, id)
+            .map(|p| (p.pid, p.creation_ticks))
+            .collect::<HashSet<_>>()
+    });
+    let check = |mode: &mut StopMode<'_>| -> Result<()> {
+        if let StopMode::Maintenance { check, .. } = mode {
+            check()?;
+        }
+        Ok(())
+    };
+    check(&mut mode)?;
+    if !matches!(
+        mode,
+        StopMode::Force
+            | StopMode::Maintenance {
+                hidden_only: true,
+                ..
+            }
+    ) && request_close(&snapshot, id)
+    {
         let deadline = Instant::now() + Duration::from_secs(3);
         while app_processes(&snapshot, id).next().is_some() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(300));
+            check(&mut mode)?;
             snapshot = engine.sample(config)?;
         }
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     while app_processes(&snapshot, id).next().is_some() {
         let mut apps: Vec<_> = app_processes(&snapshot, id).collect();
+        if let Some(targets) = &maintenance_targets {
+            check(&mut mode)?;
+            check_maintenance_cleanup(targets, &apps)?;
+        }
         // End the main process first so it cannot spawn replacements during cleanup.
         apps.sort_by_key(|p| p.role != "main");
         let mut failures = Vec::new();
         for p in apps {
+            if maintenance_targets.is_some() {
+                check(&mut mode)?;
+                window::require_hidden(p.pid)?;
+            }
             if let Err(error) = process::terminate(p.pid, &p.created_at) {
                 failures.push((p.pid, p.created_at.clone(), error));
             }
@@ -526,8 +627,20 @@ pub fn stop(engine: &Engine, config: &Config, id: &str, force: bool) -> Result<V
     record.phase = "stopping".into();
     record.requested_at = now();
     engine.storage.write_runtime(id, &record)?;
-    let result = finish_stop(engine, config, id, snapshot, force);
-    if result.is_err() {
+    let result = finish_stop(
+        engine,
+        config,
+        id,
+        snapshot,
+        if force {
+            StopMode::Force
+        } else {
+            StopMode::Normal
+        },
+    );
+    if result.is_ok() {
+        engine.maintenance.stopped(id);
+    } else {
         let mut record = engine.storage.runtime(id);
         record.phase.clear();
         let _ = engine.storage.write_runtime(id, &record);

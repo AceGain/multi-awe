@@ -157,7 +157,20 @@ async fn run(app: &AppHandle, c: &Call, conn: &mut NamedPipeServer) -> Result<Va
     let _permit = control.update.try_read().map_err(|_| busy())?;
     let cfg = config(app).await?;
     let p = target(c, &cfg)?;
-    let action = operations::plan(c, &cfg)?;
+    // Pin the maintenance plan before waiting for interactive approval.
+    let plan_revision = if c.command == "maintenance configure" {
+        let plan = commands::dispatch(
+            app.clone(),
+            multi_awe_engine::Request::GetSessionMaintenance,
+            Some(cfg.revision),
+        )
+        .await
+        .map_err(engine_error)?;
+        serde_json::from_value(plan["planRevision"].clone()).map_err(|_| busy())?
+    } else {
+        0
+    };
+    let action = operations::plan(c, &cfg, plan_revision)?;
     let needs = matches!(spec.policy, Policy::Confirm | Policy::Form);
     let impact = match c.command.as_str() {
         "instance remove" if p.is_some_and(|p| p.source == "default") => "hideSource",

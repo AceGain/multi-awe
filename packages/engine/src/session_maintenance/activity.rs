@@ -7,11 +7,11 @@ use crate::{
 use std::path::Path;
 
 // Every operation below leaves foreground windows and existing processes alone.
-pub(super) fn is_running(
-    snapshot: &Snapshot,
+pub(super) fn running_main<'a>(
+    snapshot: &'a Snapshot,
     profile: &Profile,
     app: &Installation,
-) -> Result<bool> {
+) -> Result<Option<&'a ProcessInfo>> {
     let state = snapshot
         .profiles
         .iter()
@@ -56,18 +56,16 @@ pub(super) fn is_running(
     match state.state.as_str() {
         "running" => {
             let mut mains = owned().filter(|p| p.role == "main");
-            let confirmed = mains.next().is_some_and(|main| {
+            let main = mains.next().filter(|main| {
                 Some(main.pid) == state.main_pid
                     && paths::same(&main.executable, &app.path)
                     && runtime::matches_main(main, profile, Some(app))
             });
-            require(
-                confirmed && mains.next().is_none(),
-                "无法确认此实例的主进程，本次未执行登录维护。",
-            )?;
-            Ok(true)
+            main.filter(|_| mains.next().is_none())
+                .map(Some)
+                .ok_or_else(|| Error::new("无法确认此实例的主进程，本次未执行登录维护。"))
         }
-        "stopped" | "error" if state.main_pid.is_none() && owned().next().is_none() => Ok(false),
+        "stopped" | "error" if state.main_pid.is_none() && owned().next().is_none() => Ok(None),
         _ => Err(Error::new("实例正在启动、停止或存在残留进程，请稍后重试。")),
     }
 }
@@ -119,22 +117,22 @@ mod tests {
     #[test]
     fn source_running_requires_one_verified_main_and_a_consistent_state() {
         let (profile, app, mut snapshot) = fixture("default");
-        assert!(!is_running(&snapshot, &profile, &app).unwrap());
+        assert!(running_main(&snapshot, &profile, &app).unwrap().is_none());
         snapshot.profiles[0].state = "running".into();
         snapshot.profiles[0].main_pid = Some(12);
         let mut main = process(&app, "Antigravity.exe");
         main.profile_id = Some(profile.id.clone());
         main.role = "main".into();
         snapshot.processes.push(main.clone());
-        assert!(is_running(&snapshot, &profile, &app).unwrap());
+        assert!(running_main(&snapshot, &profile, &app).unwrap().is_some());
         snapshot.processes[0].command.clear();
-        assert!(is_running(&snapshot, &profile, &app).is_err());
+        assert!(running_main(&snapshot, &profile, &app).is_err());
         snapshot.processes[0] = main.clone();
         main.pid += 1;
         snapshot.processes.push(main);
-        assert!(is_running(&snapshot, &profile, &app).is_err());
+        assert!(running_main(&snapshot, &profile, &app).is_err());
         snapshot.profiles[0].state = "stopping".into();
-        assert!(is_running(&snapshot, &profile, &app).is_err());
+        assert!(running_main(&snapshot, &profile, &app).is_err());
     }
 
     #[test]
@@ -143,7 +141,7 @@ mod tests {
         let source_command = "Antigravity.exe";
         snapshot.processes.push(process(&app, source_command));
         assert!(
-            !is_running(&snapshot, &profile, &app).unwrap(),
+            running_main(&snapshot, &profile, &app).unwrap().is_none(),
             "unregistered source is distinct"
         );
         for command in [
@@ -152,15 +150,18 @@ mod tests {
             r"Antigravity.exe --user-data-dir=C:\Profiles\A\desktop-data",
         ] {
             snapshot.processes[0].command = command.into();
-            assert!(is_running(&snapshot, &profile, &app).is_err(), "{command}");
+            assert!(
+                running_main(&snapshot, &profile, &app).is_err(),
+                "{command}"
+            );
         }
         snapshot.processes[0].profile_id = Some(profile.id.clone());
         snapshot.processes[0].role = "child".into();
-        assert!(is_running(&snapshot, &profile, &app).is_err());
+        assert!(running_main(&snapshot, &profile, &app).is_err());
         let (source, _, mut source_snapshot) = fixture("default");
         source_snapshot
             .processes
             .push(process(&app, source_command));
-        assert!(is_running(&source_snapshot, &source, &app).is_err());
+        assert!(running_main(&source_snapshot, &source, &app).is_err());
     }
 }

@@ -1,7 +1,8 @@
 // Copyright (c) Meta Platforms, Inc. and affiliates.
 // Adapted from the Astryx settings-dialog page template for MultiAWE.
 import { useLayoutEffect } from 'react'
-import { useLocation } from 'react-router'
+import { Link, useLocation } from 'react-router'
+import { BookOpen } from 'lucide-react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
@@ -12,6 +13,7 @@ import { useManagerStore } from '@/stores/manager'
 import AppearancePanel from './AppearancePanel'
 import ShortcutsPanel from './ShortcutsPanel'
 import SessionMaintenancePanel from './SessionMaintenancePanel'
+import MaintenanceGuide from './MaintenanceGuide'
 import EnvironmentPanel from './EnvironmentPanel'
 import CliPanel from './CliPanel'
 import SettingsDrafts from './SettingsDrafts'
@@ -62,17 +64,27 @@ function useSettingsFocus() {
 export default function SettingsPage() {
   const t = useTranslate()
   const manager = useManagerStore()
-  const { pathname } = useLocation()
+  const { pathname, search, state } = useLocation()
   const section = settingsSectionForPath(pathname)
+  const reading = section === 'maintenance' && new URLSearchParams(search).get('guide') === 'maintenance'
   const panel = panels[section]
   const failed = manager.error && (!manager.config || manager.errorCode === 'CONFIG_CORRUPT')
   useSettingsFocus()
+  const heading = <Heading level={2}>{t(panel.label)}</Heading>
+  const header = section === 'maintenance' ? <HStack align="center" justify="between" wrap="wrap" gap={2}>
+    {heading}
+    <Link to="?guide=maintenance" replace state={{ openedFromWorkspace: state?.openedFromWorkspace }}
+      className="inline-flex items-center gap-1.5 rounded text-sm text-(--color-text-info) hover:underline">
+      <BookOpen size={16} aria-hidden="true" />{t('maintenance.guide')}
+    </Link>
+  </HStack> : heading
+
   return <VStack as="section" aria-label={t('settings.title')} width="100%" maxWidth={976}
     className="mx-auto shrink-0 px-4 py-5 sm:px-6 lg:px-9">
     <SettingsDrafts>
       <VStack as="section" key={section} aria-label={t(panel.label)} gap={5} className="@container/settings">
-        <Heading level={2}>{t(panel.label)}</Heading>
-        {failed && <Banner collapsible={false} status="error" title={t('settings.configFailed')} description={manager.error}>
+        {reading ? <MaintenanceGuide /> : header}
+        {failed && !reading && <Banner collapsible={false} status="error" title={t('settings.configFailed')} description={manager.error}>
           <HStack gap={2} wrap="wrap">
             <Button size="sm" label={t('settings.reload')} isDisabled={manager.loading} onClick={() => manager.load()} />
             {manager.errorCode === 'CONFIG_CORRUPT' && manager.backupAvailable &&
@@ -85,10 +97,9 @@ export default function SettingsPage() {
             <Text role="status">{t('workspace.readingConfig')}</Text>)}
         {section === 'environment' && <EnvironmentPanel />}
         {section === 'cli' && <CliPanel />}
-        {section === 'maintenance' && <>
-          <Text color="secondary">{t('settings.maintenanceDescription')}</Text>
+        {section === 'maintenance' && <div hidden={reading}>
           <SessionMaintenancePanel />
-        </>}
+        </div>}
         {section === 'updates' && <UpdatePanel />}
       </VStack>
     </SettingsDrafts>

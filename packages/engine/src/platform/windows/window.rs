@@ -113,12 +113,13 @@ fn is_app_window(window: Handle) -> bool {
 
 #[derive(Clone, Copy)]
 enum WindowScope {
+    Visibility,
     Visible,
     VisibleApp(u32),
     Appearance(u32),
 }
 
-fn enumerate(scope: WindowScope) -> Vec<(usize, u32, String)> {
+fn try_enumerate(scope: WindowScope) -> Result<Vec<(usize, u32, String)>> {
     struct Enumeration {
         scope: WindowScope,
         windows: Vec<(usize, u32, String)>,
@@ -137,9 +138,13 @@ fn enumerate(scope: WindowScope) -> Vec<(usize, u32, String)> {
             {
                 return 1;
             }
+            if matches!(result.scope, WindowScope::Visibility) {
+                result.windows.push((window as usize, pid, String::new()));
+                return 1;
+            }
             let mut text = [0u16; 2048];
             let len = GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32);
-            if len == 0 && !early {
+            if len == 0 && matches!(result.scope, WindowScope::Visible) {
                 return 1;
             }
             result.windows.push((
@@ -154,16 +159,36 @@ fn enumerate(scope: WindowScope) -> Vec<(usize, u32, String)> {
         scope,
         windows: Vec::new(),
     };
-    unsafe {
-        EnumWindows(visit, &mut result as *mut _ as isize);
-    }
-    result.windows
+    require(
+        unsafe { EnumWindows(visit, &mut result as *mut _ as isize) } != 0,
+        "无法确认客户端窗口可见性，已取消进程清理。",
+    )?;
+    Ok(result.windows)
+}
+fn enumerate(scope: WindowScope) -> Vec<(usize, u32, String)> {
+    try_enumerate(scope).unwrap_or_default()
 }
 fn windows() -> Vec<(usize, u32, String)> {
     enumerate(WindowScope::Visible)
 }
+pub(crate) fn has_visible_app(pid: u32) -> bool {
+    !enumerate(WindowScope::VisibleApp(pid)).is_empty()
+}
 pub fn visible_pids() -> HashSet<u32> {
-    windows().into_iter().map(|(_, pid, _)| pid).collect()
+    enumerate(WindowScope::Visibility)
+        .into_iter()
+        .map(|(_, pid, _)| pid)
+        .collect()
+}
+// Recheck all top-level windows, including untitled dialogs, before termination.
+// Enumeration errors must never be treated as evidence that a window is hidden.
+pub(crate) fn require_hidden(pid: u32) -> Result<()> {
+    require(
+        !try_enumerate(WindowScope::Visibility)?
+            .iter()
+            .any(|(_, p, _)| *p == pid),
+        "客户端仍有可见窗口，请手动关闭。",
+    )
 }
 pub fn title(pid: u32) -> Option<String> {
     windows()
@@ -179,7 +204,7 @@ pub fn control(pid: u32, close: bool) -> usize {
         ));
     }
     let mut count = 0;
-    for (window, p, _) in windows() {
+    for (window, p, _) in enumerate(WindowScope::Visibility) {
         if p != pid {
             continue;
         }
@@ -537,9 +562,19 @@ mod tests {
         assert!(matches!(restore(pid).unwrap(), Restore::Missing));
         assert_eq!(unsafe { IsWindowVisible(main) }, 0);
         assert_eq!(unsafe { IsWindowVisible(tool as Handle) }, 0);
+        use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW;
+        assert_ne!(unsafe { SetWindowTextW(main, wide("").as_ptr()) }, 0);
+        assert!(require_hidden(pid).is_ok());
         assert_ne!(unsafe { ShowWindowAsync(main, SW_SHOW) }, 0);
         let deadline = Instant::now() + Duration::from_secs(2);
         assert!(events.wait_until(deadline));
+        assert!(visible_pids().contains(&pid), "untitled window is visible");
+        assert!(has_visible_app(pid));
+        assert!(require_hidden(pid).is_err());
+        assert_ne!(
+            unsafe { SetWindowTextW(main, wide("Focus fixture").as_ptr()) },
+            0
+        );
         assert!(Instant::now() < deadline, "missed window show event");
         assert_ne!(unsafe { ShowWindowAsync(main, SW_MINIMIZE) }, 0);
         let deadline = Instant::now() + Duration::from_secs(1);

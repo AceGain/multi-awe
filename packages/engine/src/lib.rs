@@ -57,13 +57,24 @@ pub enum Request {
     Snapshot,
     #[serde(rename = "getSessionMaintenance")]
     GetSessionMaintenance,
+    #[serde(rename = "setMaintenanceEnabled")]
+    SetMaintenanceEnabled { enabled: bool },
+    #[serde(rename = "setMaintenanceAutoBackup")]
+    SetMaintenanceAutoBackup { enabled: bool },
     #[serde(rename = "setSessionMaintenance", rename_all = "camelCase")]
     SetSessionMaintenance {
+        plan_revision: u32,
         interval_days: u8,
         enabled_ids: Vec<String>,
     },
+    #[serde(rename = "disableSessionMaintenance")]
+    DisableSessionMaintenance { id: String },
     #[serde(rename = "runSessionMaintenance")]
     RunSessionMaintenance { id: String },
+    #[serde(rename = "takeOverSessionMaintenance", rename_all = "camelCase")]
+    TakeOverSessionMaintenance { id: String, attempt: String },
+    #[serde(rename = "restoreMaintenanceBackup")]
+    RestoreMaintenanceBackup { id: String, time: String },
     #[serde(rename = "retryIoSampling")]
     RetryIoSampling,
     #[serde(rename = "enableIoSampling")]
@@ -157,6 +168,7 @@ pub struct Engine {
     pub storage: Storage,
     pub executable: PathBuf,
     gate: Mutex<()>,
+    maintenance: session_maintenance::Controls,
     snapshot: Mutex<Option<Snapshot>>,
     listener: Mutex<Option<Listener>>,
     errors: Mutex<Option<ErrorListener>>,
@@ -187,6 +199,7 @@ impl Engine {
             storage: Storage::new(data)?,
             executable,
             gate: Mutex::new(()),
+            maintenance: Default::default(),
             snapshot: Mutex::new(None),
             listener: Mutex::new(None),
             errors: Mutex::new(None),
@@ -338,11 +351,11 @@ impl Engine {
     pub fn stop_sampling(&self) {
         self.io.stop();
     }
-    pub fn execute(&self, request: Request) -> Result<Value> {
+    pub fn execute(self: &Arc<Self>, request: Request) -> Result<Value> {
         self.execute_checked(request, None)
     }
     pub fn execute_checked(
-        &self,
+        self: &Arc<Self>,
         request: Request,
         expected_revision: Option<u32>,
     ) -> Result<Value> {
@@ -389,7 +402,11 @@ impl Engine {
         }
         result
     }
-    fn execute_inner(&self, request: &Request, expected_revision: Option<u32>) -> Result<Value> {
+    fn execute_inner(
+        self: &Arc<Self>,
+        request: &Request,
+        expected_revision: Option<u32>,
+    ) -> Result<Value> {
         if matches!(request, Request::ChooseDirectory) {
             return Ok(json!(platform::windows::shortcut::choose_directory()?));
         }
@@ -421,17 +438,43 @@ impl Engine {
         if matches!(request, Request::Snapshot) {
             return Ok(json!(self.refresh()?));
         }
+        if let Request::TakeOverSessionMaintenance { id, attempt } = request {
+            self.maintenance.claim(id, Some(attempt))?;
+            return Ok(json!({"accepted":true}));
+        }
         if let Request::RunSessionMaintenance { id } = request {
-            return Ok(json!(session_maintenance::run(self, id, false)?));
+            return Ok(json!(session_maintenance::run(
+                self,
+                id,
+                MaintenanceTrigger::Manual
+            )?));
+        }
+        if let Request::RestoreMaintenanceBackup { id, time } = request {
+            migration::maintenance_backup::restore(self, id, time)?;
+            return Ok(notice("migration.loginUpdated", "实例的登录状态已更新。"));
         }
         if let Request::UpdateInstanceLogin { id, path, password } = request {
             migration::update_login(self, id, Path::new(path), password)?;
             return Ok(notice("migration.loginUpdated", "实例的登录状态已更新。"));
         }
-        let _gate = self
-            .gate
-            .lock()
-            .map_err(|_| Error::new("引擎状态不可用。"))?;
+        // Schedule switches must remain responsive during backup and while
+        // waiting for the desktop gate. Launch checks use the same storage lock.
+        let _gate = if matches!(
+            request,
+            Request::GetSessionMaintenance
+                | Request::SetSessionMaintenance { .. }
+                | Request::DisableSessionMaintenance { .. }
+                | Request::SetMaintenanceEnabled { .. }
+                | Request::SetMaintenanceAutoBackup { .. }
+        ) {
+            None
+        } else {
+            Some(
+                self.gate
+                    .lock()
+                    .map_err(|_| Error::new("引擎状态不可用。"))?,
+            )
+        };
         let _lock = self.storage.lock()?;
         if let Some(revision) = expected_revision
             && self.storage.read()?.revision != revision
@@ -454,15 +497,12 @@ impl Engine {
         } else {
             self.storage.read()?
         };
-        // Do not start a second credential owner or export a cache while the
-        // official client is refreshing it. Other instances remain available.
+        // A maintenance launch owns this instance until cleanup. Manual stop
+        // remains available, and must never cause us to close a replacement.
         match request {
-            Request::Start { id } | Request::Restart { id }
-                if profiles::get(&config, id)?.app == CHATGPT =>
-            {
-                session_maintenance::require_available(&self.storage, id)?;
-            }
-            Request::RemoveProfile { id } | Request::ExportInstance { id, .. } => {
+            Request::Restart { id }
+            | Request::RemoveProfile { id }
+            | Request::ExportInstance { id, .. } => {
                 profiles::get(&config, id)?;
                 session_maintenance::require_available(&self.storage, id)?;
             }
@@ -472,7 +512,29 @@ impl Engine {
             Request::GetSessionMaintenance => {
                 return Ok(json!(session_maintenance::load(&self.storage, &config)?));
             }
+            Request::SetMaintenanceEnabled { enabled } => {
+                return Ok(json!(session_maintenance::set_enabled(
+                    &self.storage,
+                    &config,
+                    *enabled
+                )?));
+            }
+            Request::SetMaintenanceAutoBackup { enabled } => {
+                return Ok(json!(session_maintenance::set_auto_backup(
+                    &self.storage,
+                    &config,
+                    *enabled
+                )?));
+            }
+            Request::DisableSessionMaintenance { id } => {
+                return Ok(json!(session_maintenance::disable(
+                    &self.storage,
+                    &config,
+                    id
+                )?));
+            }
             Request::SetSessionMaintenance {
+                plan_revision,
                 interval_days,
                 enabled_ids,
             } => {
@@ -480,7 +542,8 @@ impl Engine {
                     &self.storage,
                     &config,
                     *interval_days,
-                    enabled_ids
+                    enabled_ids,
+                    *plan_revision
                 )?));
             }
             Request::EnableIoSampling => {
@@ -637,6 +700,13 @@ impl Engine {
             }
             _ => unreachable!(),
         };
+        // A successful user action under the gate wins over a pending close.
+        // Explicit takeover remains independent of this gate.
+        if result.is_ok()
+            && let Request::Focus { id } | Request::Start { id } = request
+        {
+            self.maintenance.claim(id, None)?;
+        }
         if result.is_ok()
             && !matches!(
                 request,
