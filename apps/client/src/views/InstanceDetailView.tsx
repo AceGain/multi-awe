@@ -69,8 +69,7 @@ function Detail({ id }: { id: string }) {
         notify.success(t('migration.loginUpdated'), { description: t('migration.loginUpdatedHelp') })
         void manager.refreshLogs().catch(manager.report)
       }}
-      onExported={(scope, message) => {
-        notify.success(scope === 'login' ? t('instances.loginExportComplete') : t('instances.exportComplete'), { description: message || t('instances.exportCompleteHelp') })
+      onExported={() => {
         void manager.refreshLogs().catch(() => {})
       }} />
     {editing && profile && <ProfileEditor profile={profile} close={() => setEditing(false)} />}

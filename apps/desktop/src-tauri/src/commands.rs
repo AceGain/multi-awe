@@ -54,6 +54,27 @@ pub fn exit_manager(app: tauri::AppHandle) {
     app.exit(0)
 }
 #[tauri::command]
+pub fn reveal_migration_package(window: tauri::WebviewWindow, path: String) -> Result<(), ()> {
+    use multi_awe_engine::platform::windows::ffi::wide;
+    use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+
+    let file = std::path::Path::new(&path);
+    if window.label() != "main" || !file.is_absolute() || !file.is_file() {
+        return Err(());
+    }
+    // With zero children the Shell selects the file itself in its parent folder.
+    unsafe {
+        let item = ILCreateFromPathW(wide(file).as_ptr());
+        if item.is_null() {
+            return Err(());
+        }
+        let result = SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0);
+        ILFree(item);
+        (result >= 0).then_some(()).ok_or(())
+    }
+}
+
+#[tauri::command]
 pub fn open_project_page(page: &str) -> Result<(), Error> {
     use multi_awe_engine::platform::windows::ffi::wide;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};

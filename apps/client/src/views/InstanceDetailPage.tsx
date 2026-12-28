@@ -11,7 +11,7 @@ import {
   type LogEntry, type ProcessInfo, type Profile, type ProfileRuntime,
 } from '@multi-awe/shared'
 import InstanceProcessTable from '@/components/InstanceProcessTable'
-import InstanceExportDialog, { type ExportScope } from '@/components/InstanceExportDialog'
+import InstanceExportDialog from '@/components/InstanceExportDialog'
 import InstanceLoginUpdateDialog from '@/components/InstanceLoginUpdateDialog'
 import { notify } from '@/services/notifications'
 import { usePreferencesStore } from '@/stores/preferences'
@@ -28,7 +28,7 @@ export type DetailProps = {
   canRemove: boolean
   canUpdateLogin: boolean
   openEditor: () => void
-  onExported: (scope: ExportScope, message?: string) => void
+  onExported: () => void
   onLoginUpdated: () => void
   openFolder: (id: string) => void
   createShortcut: (id: string, name: string, replace: boolean) => Promise<{ kind: 'created' } | { kind: 'exists' | 'error'; message: string }>

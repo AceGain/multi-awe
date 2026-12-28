@@ -52,6 +52,7 @@ pub fn run() {
             title_bar::show_window_system_menu,
             commands::engine_request,
             migration_password::generate_migration_password,
+            commands::reveal_migration_package,
             commands::startup_arguments,
             commands::exit_manager,
             commands::open_project_page,

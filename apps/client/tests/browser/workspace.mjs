@@ -109,6 +109,11 @@ function installDesktop(options) {
       if (command === 'cli_pending') return window.cliPending ?? null
       if (command === 'cli_answer') { window.cliAnswer = args; window.cliPending = null; return true }
       if (command === 'startup_arguments') return options.startupArguments ?? []
+      if (command === 'reveal_migration_package') {
+        window.revealedPackage = args
+        if (options.revealFails) throw new Error('not found')
+        return null
+      }
       if (command === 'generate_migration_password') {
         if (options.generationFailsOnce) { options.generationFailsOnce = false; throw new Error('no RNG') }
         window.testGeneration = (window.testGeneration ?? 0) + 1
@@ -200,8 +205,13 @@ function installDesktop(options) {
         case 'openFolder': return { message: '操作完成' }
         case 'exportInstance':
           if (options.exportDelay) await new Promise(resolve => setTimeout(resolve, options.exportDelay))
+          if (options.exportErrorOnce) {
+            const message = options.exportErrorOnce
+            delete options.exportErrorOnce
+            throw { code: 'EXPORT_FAILED', message }
+          }
           if (options.exportError) throw { code: 'EXPORT_FAILED', message: options.exportError, messageKey: options.exportErrorKey }
-          return { message: '操作完成' }
+          return { path: request.path, message: '操作完成' }
         case 'updateInstanceLogin':
           if (options.holdLoginUpdateOnce) {
             options.holdLoginUpdateOnce = false
