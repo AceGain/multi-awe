@@ -31,11 +31,12 @@ impl Storage {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| self.data.clone())
-            .join("MultiAWE/Profiles")
+            .join("MultiAWE")
+            .join("Profiles")
     }
     pub(crate) fn default_settings(&self) -> Settings {
         Settings {
-            default_root: self.default_profile_root().to_string_lossy().into_owned(),
+            default_root: paths::path_string(&self.default_profile_root()),
             default_proxy: ProxyConfig {
                 mode: "system".into(),
                 url: String::new(),
@@ -67,10 +68,12 @@ impl Storage {
         let mut config: Config = read_json(path)?;
         // Retired profiles must not block loading or validating the remaining profiles.
         config.profiles.retain(|profile| profile.app != "opencode");
+        normalize_config_paths(&mut config);
         validate_config_at(&config, Some(&self.data))?;
         Ok(config)
     }
     pub fn save(&self, config: &mut Config) -> Result<()> {
+        normalize_config_paths(config);
         validate_config_at(config, Some(&self.data))?;
         config.revision = config
             .revision
@@ -111,6 +114,20 @@ impl Storage {
             .map_err(|e| Error::new(format!("无法保存实例运行状态 {}：{e}", path.display())))
     }
 }
+
+// Older versions stored a mixed separator in the default root.
+fn normalize_config_paths(config: &mut Config) {
+    paths::normalize_separators(&mut config.settings.default_root);
+    for profile in &mut config.profiles {
+        paths::normalize_separators(&mut profile.root);
+    }
+    if let Some(sources) = &mut config.sources {
+        for root in sources.roots.values_mut() {
+            paths::normalize_separators(root);
+        }
+    }
+}
+
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let bytes = fs::read(path)?;
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);

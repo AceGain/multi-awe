@@ -24,6 +24,63 @@ fn profile(root: &Path) -> Profile {
 }
 
 #[test]
+fn windows_paths_are_consistent_for_new_and_existing_settings() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Storage::new(temp.path().join("manager")).unwrap();
+    let mut config = store.read().unwrap();
+    assert!(
+        config
+            .settings
+            .default_root
+            .ends_with(r"\MultiAWE\Profiles")
+    );
+
+    // Simulate a config written by an older build without going through save().
+    let base = temp.path().display();
+    config.settings.default_root = format!(r"{base}\MultiAWE/Profiles");
+    config.settings.default_proxy.mode = "manual".into();
+    config.settings.default_proxy.url = "http://127.0.0.1:7890".into();
+    config
+        .profiles
+        .push(profile(&temp.path().join("MultiAWE/Profiles/work")));
+    config
+        .sources
+        .as_mut()
+        .unwrap()
+        .roots
+        .insert(CLAUDE.into(), format!(r"{base}\Apps/Claude"));
+    let file = store.data.join("config.json");
+    let original = serde_json::to_vec(&config).unwrap();
+    fs::write(&file, &original).unwrap();
+    let mut loaded = store.read().unwrap();
+    assert_eq!(fs::read(&file).unwrap(), original);
+    assert_eq!(
+        loaded.settings.default_root,
+        format!(r"{base}\MultiAWE\Profiles")
+    );
+    assert_eq!(
+        loaded.profiles[0].root,
+        format!(r"{base}\MultiAWE\Profiles\work")
+    );
+    assert_eq!(
+        loaded.sources.as_ref().unwrap().roots[CLAUDE],
+        format!(r"{base}\Apps\Claude")
+    );
+    assert_eq!(loaded.settings.default_proxy.url, "http://127.0.0.1:7890");
+
+    loaded.settings.default_root = format!(r"{base}\Custom/Profiles");
+    store.save(&mut loaded).unwrap();
+    assert_eq!(
+        loaded.settings.default_root,
+        format!(r"{base}\Custom\Profiles")
+    );
+    assert_eq!(
+        store.read().unwrap().settings.default_root,
+        loaded.settings.default_root
+    );
+}
+
+#[test]
 fn rejects_ambiguous_windows_path_components() {
     let temp = tempfile::tempdir().unwrap();
     for suffix in [

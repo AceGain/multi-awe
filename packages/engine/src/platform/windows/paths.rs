@@ -198,6 +198,24 @@ pub(crate) fn validate_source_archive_root(root: &Path) -> Result<()> {
     Ok(())
 }
 
+// Preserve raw path segments for validation. Device and verbatim paths have
+// different separator rules and must not be rewritten.
+pub(crate) fn normalize_separators(path: &mut String) {
+    use std::path::{Component, Prefix};
+    if path.contains('/')
+        && let Some(Component::Prefix(prefix)) = Path::new(path).components().next()
+        && matches!(prefix.kind(), Prefix::Disk(_) | Prefix::UNC(..))
+    {
+        *path = path.replace('/', r"\");
+    }
+}
+
+pub(crate) fn path_string(path: &Path) -> String {
+    let mut value = path.to_string_lossy().into_owned();
+    normalize_separators(&mut value);
+    value
+}
+
 pub fn same(a: &str, b: &str) -> bool {
     a.replace('/', "\\")
         .eq_ignore_ascii_case(&b.replace('/', "\\"))
@@ -346,6 +364,26 @@ pub fn replace(source: &Path, target: &Path, backup: Option<&Path>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_only_ordinary_windows_separators() {
+        assert_eq!(
+            path_string(Path::new(r"C:\Apps/bin\app.exe")),
+            r"C:\Apps\bin\app.exe"
+        );
+        assert_eq!(
+            path_string(Path::new(r"\\server\share/folder")),
+            r"\\server\share\folder"
+        );
+        assert_eq!(path_string(Path::new(r"C:\Apps/../bin")), r"C:\Apps\..\bin");
+        for path in [
+            r"\\?\C:\Apps/bin",
+            r"\\.\C:\Apps/bin",
+            "https://example.com/a",
+        ] {
+            assert_eq!(path_string(Path::new(path)), path);
+        }
+    }
 
     #[test]
     fn locates_packaged_and_legacy_desktop_data() {

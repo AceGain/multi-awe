@@ -199,10 +199,10 @@ test('下载目录返回较晚时保留用户手动选择的导出路径', async
   await page.getByRole('button', { name: '导出', exact: true }).click()
   const savePath = page.locator('#export-path')
   await page.waitForFunction(() => !!window.releaseExportPath)
-  await savePath.fill('D:/backup/custom.mawemig')
+  await savePath.fill(String.raw`D:/backup\custom.mawemig`)
   await page.evaluate(() => window.releaseExportPath())
   await page.getByRole('radio', { name: '凭证和资料', exact: true }).click()
-  assert.equal(await savePath.inputValue(), 'D:/backup/custom.mawemig')
+  assert.equal(await savePath.inputValue(), String.raw`D:\backup\custom.mawemig`)
 })
 
 test('完整导出缺少凭证时保留表单并显示错误原因', async ({ openWorkspace }) => {

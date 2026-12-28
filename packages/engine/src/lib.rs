@@ -724,6 +724,8 @@ impl Engine {
         result
     }
     fn bootstrap(&self, config: Config, mut scan: sources::Scan) -> Bootstrap {
+        use platform::windows::paths::path_string;
+
         let mut candidates = Vec::new();
         if let Some(local) = std::env::var_os("LOCALAPPDATA")
             && let Ok(dir) = std::fs::read_dir(PathBuf::from(local).join("ChatGPT-Profiles"))
@@ -737,7 +739,7 @@ impl Engine {
                             "ChatGPT {}",
                             item.file_name().to_string_lossy().replace("Account-", "")
                         ),
-                        root: root.to_string_lossy().into_owned(),
+                        root: path_string(&root),
                     });
                 }
             }
@@ -764,7 +766,7 @@ impl Engine {
                     candidates.push(Candidate {
                         app: app.into(),
                         name: format!("{title} {label}"),
-                        root: root.to_string_lossy().into_owned(),
+                        root: path_string(&root),
                     });
                 }
             }
@@ -772,7 +774,7 @@ impl Engine {
         Bootstrap {
             sources: scan.reports,
             config,
-            data_dir: self.storage.data.to_string_lossy().into_owned(),
+            data_dir: path_string(&self.storage.data),
             installation: scan.installed.remove(CHATGPT),
             antigravity_installation: scan.installed.remove(ANTIGRAVITY),
             claude_installation: scan.installed.remove(CLAUDE),

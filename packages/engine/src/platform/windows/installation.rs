@@ -108,7 +108,7 @@ pub(crate) fn suggestions(
             if installed.is_some_and(|i| super::paths::same(&i.path, &found.path)) {
                 return None;
             }
-            Some(root.to_string_lossy().into_owned())
+            Some(super::paths::path_string(&root))
         })
         .collect()
 }
@@ -250,7 +250,7 @@ fn claude_squirrel_installation(install: &Path) -> Option<Installation> {
                 parts,
                 Installation {
                     version: version.into(),
-                    path: exe.to_string_lossy().into_owned(),
+                    path: super::paths::path_string(&exe),
                     family: String::new(),
                 },
             ))
@@ -270,7 +270,7 @@ fn detect_antigravity() -> Detection {
                 .map(|value| PathBuf::from(value.to_string_lossy().trim_matches('"')))
         });
     let standard = [
-        ("LOCALAPPDATA", "Programs/antigravity"),
+        ("LOCALAPPDATA", r"Programs\antigravity"),
         ("ProgramFiles", "Antigravity"),
         ("ProgramFiles(x86)", "Antigravity"),
     ]
@@ -307,7 +307,7 @@ fn antigravity_installation(exe: PathBuf) -> Option<Installation> {
     }
     Some(Installation {
         version: file_version(&exe).unwrap_or_else(|| "unknown".into()),
-        path: exe.to_string_lossy().into_owned(),
+        path: super::paths::path_string(&exe),
         family: String::new(),
     })
 }
@@ -454,7 +454,7 @@ fn detect_package(family: &str, executable: &str) -> Detection {
                 let version = full.split('_').nth(1).unwrap_or_default().to_string();
                 installations.push(Installation {
                     version,
-                    path: exe.to_string_lossy().into_owned(),
+                    path: super::paths::path_string(&exe),
                     family: family.into(),
                 });
             }

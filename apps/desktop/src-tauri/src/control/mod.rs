@@ -29,8 +29,23 @@ pub struct Control {
 pub fn cli_paths(app: AppHandle) -> Value {
     let state = app.state::<AppState>();
     let root = state.engine.executable.parent().unwrap();
-    json!({"path":root.join("cli/mawe.exe"),"skill":root.join("skills/multiawe")})
+    integration_paths(root)
 }
+
+fn integration_paths(root: &std::path::Path) -> Value {
+    json!({
+        "path": root.join("cli").join("mawe.exe"),
+        "skill": root.join("skills").join("multiawe"),
+    })
+}
+
+#[test]
+fn integration_paths_use_windows_separators() {
+    let paths = integration_paths(std::path::Path::new(r"C:\Program Files\MultiAWE"));
+    assert_eq!(paths["path"], r"C:\Program Files\MultiAWE\cli\mawe.exe");
+    assert_eq!(paths["skill"], r"C:\Program Files\MultiAWE\skills\multiawe");
+}
+
 #[tauri::command]
 pub fn cli_pending(state: tauri::State<Control>) -> Option<Value> {
     state

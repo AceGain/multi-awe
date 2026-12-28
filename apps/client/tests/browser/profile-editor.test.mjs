@@ -221,7 +221,7 @@ test('login-only import opens the instance details and honors the start preferen
   const editor = await openImport(page)
   await editor.getByRole('textbox', { name: '实例名称' }).fill('登录迁移测试')
   await editor.getByRole('checkbox', { name: '登录状态' }).check()
-  await editor.getByRole('textbox', { name: '资料包', exact: true }).fill(' C:/fixture/transfer.mawemig ')
+  await editor.getByRole('textbox', { name: '资料包', exact: true }).fill(String.raw` C:\fixture/transfer.mawemig `)
   await editor.getByLabel('导入密码', { exact: true }).fill('test-input')
   await editor.getByRole('checkbox', { name: '保存后启动' }).uncheck()
   await editor.getByRole('button', { name: '导入并创建实例' }).click()
@@ -233,7 +233,7 @@ test('login-only import opens the instance details and honors the start preferen
   assert.equal(request.app, 'chatgpt')
   assert.equal(request.scope, 'login')
   assert.equal(request.name, '登录迁移测试')
-  assert.equal(request.path, 'C:/fixture/transfer.mawemig')
+  assert.equal(request.path, String.raw`C:\fixture\transfer.mawemig`)
   assert.deepEqual(await requests(page, 'start'), [])
 })
 

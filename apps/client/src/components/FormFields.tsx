@@ -30,8 +30,15 @@ type PathFieldProps = Omit<TextFieldProps, 'action' | 'type' | 'autoComplete'> &
   onBrowse: () => void
 }
 
-export function PathField({ browseLabel, onBrowse, ...input }: PathFieldProps) {
-  return <FormTextField {...input} action={
+function normalizeMixedPath(value: string) {
+  const path = value.trimStart()
+  if (!path.includes('\\') || !path.includes('/')) return value
+  if (!/^(?:[a-z]:[\\/]|[\\/]{2}[^?.\\/])/i.test(path)) return value
+  return value.replaceAll('/', '\\')
+}
+
+export function PathField({ browseLabel, onBrowse, onChange, ...input }: PathFieldProps) {
+  return <FormTextField {...input} onChange={(value, event) => onChange?.(normalizeMixedPath(value), event)} action={
     <IconButton label={browseLabel} icon={<FolderOpen size={16} />} isDisabled={input.isDisabled} onClick={onBrowse} />
   } />
 }
