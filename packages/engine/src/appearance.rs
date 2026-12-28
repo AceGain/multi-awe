@@ -100,8 +100,6 @@ mod tests {
             memory: None,
             cpu_seconds: None,
             cpu: None,
-            disk: None,
-            network: None,
             visible: true,
             command: String::new(),
             executable: String::new(),

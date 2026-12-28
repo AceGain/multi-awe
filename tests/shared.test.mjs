@@ -1,16 +1,7 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { parseConfig, parsePreferences, parseProfileInput } from '../packages/shared/src/schemas/index.ts'
-import { formatRate, formatUptime } from '../packages/shared/src/format.ts'
-
-test('I/O rates distinguish idle, unavailable and byte units', () => {
-  assert.equal(formatRate(0), '0 B/s')
-  assert.equal(formatRate(512), '512 B/s')
-  assert.equal(formatRate(1536), '1.5 KB/s')
-  assert.equal(formatRate(1024 ** 2), '1.00 MB/s')
-  assert.equal(formatRate(1024 ** 3), '1.00 GB/s')
-  for (const value of [null, undefined, NaN, Infinity, -1]) assert.equal(formatRate(value), '—')
-})
+import { formatUptime } from '../packages/shared/src/format.ts'
 
 test('language preferences default to simplified Chinese and localize durations', () => {
   assert.equal(parsePreferences({}).locale, 'zh-CN')

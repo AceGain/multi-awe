@@ -324,8 +324,6 @@ pub(crate) fn scan_named(names: &[&str]) -> Result<Vec<ProcessInfo>> {
                     memory,
                     cpu_seconds: Some(cpu),
                     cpu: None,
-                    disk: None,
-                    network: None,
                     visible: visible.contains(&entry.pid),
                     command: command(process.0),
                     executable,

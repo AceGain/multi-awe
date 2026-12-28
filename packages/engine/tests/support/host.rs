@@ -4,7 +4,6 @@ use std::{
     path::PathBuf,
     time::Duration,
 };
-mod io_probe;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(result) = multi_awe_engine::helpers::dispatch(&args) {
@@ -13,20 +12,6 @@ fn main() {
             std::process::exit(1)
         }
         return;
-    }
-    if args.iter().any(|arg| arg == "--io-probe") {
-        println!("{}", io_probe::run(true));
-        return;
-    }
-    if args.iter().any(|arg| arg == "--io-orphan-probe") {
-        let sampler = multi_awe_engine::platform::windows::io::IoSampler::default();
-        let status = sampler.sample(&mut []);
-        assert!(
-            matches!(status.state.as_str(), "ready" | "starting"),
-            "{status:?}"
-        );
-        // Deliberately simulate forced process exit without running the collector's destructor.
-        std::process::exit(0);
     }
     let exe = std::env::current_exe().unwrap();
     let name = exe.file_name().unwrap().to_string_lossy().to_lowercase();

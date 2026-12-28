@@ -234,7 +234,6 @@ pub(crate) fn run_companion(
         return Ok(());
     }
     let engine = Engine::new(data, std::env::current_exe()?)?;
-    engine.stop_sampling();
     let app = tauri::Builder::default()
         .manage(engine.clone())
         .manage(Mutex::new(HashMap::<String, TrayDisplay>::new()))

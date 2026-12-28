@@ -75,10 +75,6 @@ pub enum Request {
     TakeOverSessionMaintenance { id: String, attempt: String },
     #[serde(rename = "restoreMaintenanceBackup")]
     RestoreMaintenanceBackup { id: String, time: String },
-    #[serde(rename = "retryIoSampling")]
-    RetryIoSampling,
-    #[serde(rename = "enableIoSampling")]
-    EnableIoSampling,
     #[serde(rename = "logs")]
     Logs,
     #[serde(rename = "saveProfile")]
@@ -173,7 +169,6 @@ pub struct Engine {
     listener: Mutex<Option<Listener>>,
     errors: Mutex<Option<ErrorListener>>,
     interval: AtomicU64,
-    io: platform::windows::io::IoSampler,
     appearance: appearance::Supervisor,
     monitor: Mutex<
         Option<(
@@ -204,7 +199,6 @@ impl Engine {
             listener: Mutex::new(None),
             errors: Mutex::new(None),
             interval: AtomicU64::new(2000),
-            io: platform::windows::io::IoSampler::default(),
             appearance: appearance::Supervisor::default(),
             monitor: Mutex::new(None),
         }))
@@ -286,11 +280,10 @@ impl Engine {
     }
 
     pub fn stop_monitor(&self) {
-        // Wait for the current scan, restore the windows and stop I/O before
+        // Wait for the current scan and restore the windows before
         // releasing ownership. A retired worker also checks its ID on waking.
         let mut monitor = self.monitor.lock().unwrap_or_else(|e| e.into_inner());
         monitor.take();
-        self.stop_sampling();
     }
 
     pub fn refresh(&self) -> Result<Snapshot> {
@@ -327,7 +320,6 @@ impl Engine {
             config,
             &self.executable,
             previous.as_ref(),
-            &self.io,
             &self.appearance,
             windows,
         )?;
@@ -347,9 +339,6 @@ impl Engine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-    }
-    pub fn stop_sampling(&self) {
-        self.io.stop();
     }
     pub fn execute(self: &Arc<Self>, request: Request) -> Result<Value> {
         self.execute_checked(request, None)
@@ -376,20 +365,6 @@ impl Engine {
         ) {
             let action = serde_json::to_value(&request).unwrap_or_default();
             let message = match &result {
-                Ok(value)
-                    if matches!(
-                        request,
-                        Request::EnableIoSampling | Request::RetryIoSampling
-                    ) =>
-                {
-                    value["ioSampling"]["message"].as_str().unwrap_or_else(|| {
-                        match value["ioSampling"]["state"].as_str() {
-                            Some("ready") => "磁盘和网络采样已就绪。",
-                            Some("starting") => "磁盘和网络采样正在建立基线。",
-                            _ => "磁盘和网络采样未就绪。",
-                        }
-                    })
-                }
                 Ok(value) => value["message"].as_str().unwrap_or("操作已完成。"),
                 Err(error) => &error.message,
             };
@@ -545,14 +520,6 @@ impl Engine {
                     enabled_ids,
                     *plan_revision
                 )?));
-            }
-            Request::EnableIoSampling => {
-                self.io.enable(&self.executable)?;
-                Ok(json!(self.sample(&config)?))
-            }
-            Request::RetryIoSampling => {
-                self.io.retry(&self.executable)?;
-                Ok(json!(self.sample(&config)?))
             }
             Request::Bootstrap | Request::Restore => {
                 let scan = sources::Scan::new(&config);

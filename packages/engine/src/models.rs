@@ -129,10 +129,6 @@ pub struct ProcessInfo {
     pub memory: Option<f64>,
     pub cpu_seconds: Option<f64>,
     pub cpu: Option<f64>,
-    #[serde(default)]
-    pub disk: Option<f64>,
-    #[serde(default)]
-    pub network: Option<f64>,
     pub visible: bool,
     #[serde(skip)]
     #[ts(skip)]
@@ -198,25 +194,8 @@ pub struct Snapshot {
     pub logical_processors: u32,
     pub profiles: Vec<ProfileRuntime>,
     pub processes: Vec<ProcessInfo>,
-    #[serde(default)]
-    pub io_sampling: IoSampling,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct IoSampling {
-    #[ts(type = "'starting' | 'ready' | 'permissionRequired' | 'error'")]
-    pub state: String,
-    pub message: Option<String>,
-}
-impl Default for IoSampling {
-    fn default() -> Self {
-        Self {
-            state: "starting".into(),
-            message: None,
-        }
-    }
-}
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 pub struct Installation {
     pub version: String,
@@ -356,7 +335,6 @@ mod bindings {
             ProcessInfo::decl(),
             ProfileRuntime::decl(),
             Snapshot::decl(),
-            IoSampling::decl(),
             Installation::decl(),
             Candidate::decl(),
             LogEntry::decl(),

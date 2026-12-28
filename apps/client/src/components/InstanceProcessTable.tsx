@@ -2,26 +2,13 @@ import { useState } from 'react'
 import { Icon } from '@astryxdesign/core/Icon'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { Table, proportional, type TableColumn } from '@astryxdesign/core/Table'
-import { formatBytes, formatRate, type IoSampling, type ProcessInfo } from '@multi-awe/shared'
+import { formatBytes, type ProcessInfo } from '@multi-awe/shared'
 import { visibleProcessRows } from '@/lib/processes'
-import { useTranslate, type Translate } from '@/i18n'
+import { useTranslate } from '@/i18n'
 
 type Row = ReturnType<typeof visibleProcessRows>[number] & { id: string; expanded?: boolean }
 
-export function samplingHint(t: Translate, sampling?: IoSampling) {
-  return sampling?.message || t('process.baseline')
-}
-
-function rate(t: Translate, value: number | null, kind: 'disk' | 'network', sampling?: IoSampling) {
-  if (value != null) {
-    const display = formatRate(value)
-    return <span title={t(`process.${kind}Rate`, { rate: display })}>{display}</span>
-  }
-  const text = sampling?.state === 'permissionRequired' ? t('process.permissionRequired') : sampling?.state === 'error' ? t('process.unavailable') : t('process.sampling')
-  return <span title={samplingHint(t, sampling)}>{text}</span>
-}
-
-export default function InstanceProcessTable({ processes, sampling }: { processes: ProcessInfo[]; sampling?: IoSampling }) {
+export default function InstanceProcessTable({ processes }: { processes: ProcessInfo[] }) {
   const t = useTranslate()
   const [expansion, setExpansion] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const allRows = visibleProcessRows(processes)
@@ -60,14 +47,6 @@ export default function InstanceProcessTable({ processes, sampling }: { processe
       renderCell: ({ process }) => process.cpu == null ? '—' : process.cpu.toFixed(1) + '%',
     },
     { key: 'memory', header: t('process.memory'), width: proportional(1.5, { minWidth: 96 }), renderCell: ({ process }) => formatBytes(process.memory) },
-    {
-      key: 'disk', header: <span title={t('process.diskHelp')}>{t('process.disk')}</span>,
-      width: proportional(1.5, { minWidth: 96 }), renderCell: ({ process }) => rate(t, process.disk, 'disk', sampling),
-    },
-    {
-      key: 'network', header: <span title={t('process.networkHelp')}>{t('process.network')}</span>,
-      width: proportional(1.5, { minWidth: 96 }), renderCell: ({ process }) => rate(t, process.network, 'network', sampling),
-    },
   ]
 
   return (

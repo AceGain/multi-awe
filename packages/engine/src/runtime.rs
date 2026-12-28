@@ -263,7 +263,6 @@ pub(crate) fn sample(
     config: &Config,
     exe: &Path,
     previous: Option<&Snapshot>,
-    io: &crate::platform::windows::io::IoSampler,
     appearance: &crate::appearance::Supervisor,
     observed_windows: Option<&mut Vec<ObservedMain>>,
 ) -> Result<Snapshot> {
@@ -529,14 +528,12 @@ pub(crate) fn sample(
             error,
         });
     }
-    let io_sampling = io.sample(&mut processes);
     Ok(Snapshot {
         config_revision: config.revision,
         sampled_at,
         logical_processors: cores,
         profiles: states,
         processes,
-        io_sampling,
     })
 }
 
@@ -623,8 +620,6 @@ mod tests {
             memory: None,
             cpu_seconds: Some(2.0),
             cpu: None,
-            disk: None,
-            network: None,
             visible: false,
             command: String::new(),
             executable: String::new(),
@@ -638,7 +633,6 @@ mod tests {
             logical_processors: 4,
             profiles: vec![],
             processes: vec![process()],
-            io_sampling: IoSampling::default(),
         }
     }
 

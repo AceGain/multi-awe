@@ -66,7 +66,8 @@ function Get-InstalledRole([string] $image, [string] $command) {
                 (Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash -eq $legacyServerDigest -and
                 (Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash -eq $legacyNodeDigest) { return 'Sidecar' }
     } elseif ($image -eq $managerExe) {
-        if ($command -match $collectorCommand) { return 'Collector' }
+        # Older releases used a separate sampler that exits when its parent closes the pipe.
+        if ($command -match ($programArg + '"?--io-sampling-helper"?(?:\s|$)')) { return 'Sidecar' }
         if ($command -match $trayCommand) { return 'Tray' }
         if ($command -match $helperCommand) { return 'Helper' }
         if ($command -match $managerCommand) { return 'Manager' }
@@ -131,7 +132,7 @@ function Stop-VerifiedProcess($target) {
                 throw "Exit the older MultiAWE manager (PID $($proc.Id)) from the tray and retry."
             }
         }
-        if ($target.Role -notin @('Tray','Sidecar','Helper','Collector')) { throw 'Refusing to terminate an unverified process.' }
+        if ($target.Role -notin @('Tray','Sidecar','Helper')) { throw 'Refusing to terminate an unverified process.' }
         if (!$proc.HasExited) { $proc.Kill() }
         if (!$proc.WaitForExit(3000)) { throw "Process $($proc.Id) is still exiting." }
     } catch {
@@ -152,7 +153,6 @@ try {
     $assistantCommand = '^\s*(?:"[^"]+"|[^\s"]+)(?:\s+--provider-request\s+(?:models|test))?\s*$'
     $programArg = '^\s*(?:"[^"]+"|[^\s"]+)\s+'
     $sidecarCommand = $programArg + '(?:"' + [regex]::Escape($entry) + '"|' + [regex]::Escape($entry) + ')(?:\s+--provider-request\s+(?:models|test))?\s*$'
-    $collectorCommand = $programArg + '"?--io-sampling-helper"?(?:\s|$)'
     $trayCommand = $programArg + '"?--instance-trays"?(?:\s|$)'
     # Never interrupt a launch, account operation or an unknown command.
     $helperCommand = $programArg + '"?--appearance-helper"?(?:\s|$)'
@@ -189,10 +189,10 @@ try {
         foreach ($target in $targets | Where-Object Role -eq 'Tray') { Stop-VerifiedProcess $target }
         # Allow sidecars to observe EOF before the fallback. Never terminate
         # an unknown program, a forwarder or a newly opened manager.
-        if ($pass -eq 0 -and @($targets | Where-Object Role -in @('Sidecar','Collector','Forwarder')).Count) {
+        if ($pass -eq 0 -and @($targets | Where-Object Role -in @('Sidecar','Forwarder')).Count) {
             Start-Sleep -Milliseconds 300
         } else {
-            foreach ($target in $targets | Where-Object Role -in @('Sidecar','Helper','Collector')) {
+            foreach ($target in $targets | Where-Object Role -in @('Sidecar','Helper')) {
                 Stop-VerifiedProcess $target
             }
         }

@@ -1,7 +1,6 @@
 pub mod ffi;
 pub mod icon;
 pub mod installation;
-pub mod io;
 pub mod launcher;
 pub mod paths;
 pub mod process;

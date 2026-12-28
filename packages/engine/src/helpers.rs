@@ -30,8 +30,6 @@ pub fn dispatch(args: &[String]) -> Option<Result<()>> {
         Some(launch(args, true))
     } else if args.iter().any(|a| a == "--appearance-helper") {
         Some(watch(args))
-    } else if args.iter().any(|a| a == "--io-sampling-helper") {
-        Some(crate::platform::windows::io::helper(args))
     } else {
         crate::upgrade::dispatch(args)
     }

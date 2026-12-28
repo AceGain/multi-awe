@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useParams } from 'react-router'
-import type { Snapshot } from '@multi-awe/shared'
 import { useManagerStore } from '@/stores/manager'
 import { native, NativeError } from '@/services/native'
 import { notify } from '@/services/notifications'
@@ -51,11 +50,6 @@ function Detail({ id }: { id: string }) {
       return { kind: exists ? 'exists' : 'error', message }
     }
   }
-  async function retrySampling() {
-    const action = manager.snapshot?.ioSampling.state === 'permissionRequired' ? 'enableIoSampling' : 'retryIoSampling'
-    try { await manager.acceptSnapshot(await native<Snapshot>({ action })) }
-    catch (reason) { notify.error(t('instances.samplingFailed'), { description: String(reason) }) }
-  }
   const controls = instanceControlState(manager, id)
   const toolbar = document.getElementById('page-actions')
   const canChangeStoppedInstance = !!profile && !manager.busy[id] && !manager.monitorError && ['stopped', 'error'].includes(runtime?.state ?? '')
@@ -63,12 +57,12 @@ function Detail({ id }: { id: string }) {
     {profile && toolbar && createPortal(<InstanceActionButtons expanded responsive profileName={profile.name} app={profile.app}
       controls={controls} onAction={action => void manager.action(id, action)} />, toolbar)}
     <InstanceDetailPage profile={profile} runtime={runtime} sampledAt={manager.snapshot?.sampledAt} metrics={manager.metrics(id)}
-      sampling={manager.snapshot?.ioSampling} processes={manager.snapshot?.processes.filter(proc => proc.profileId === id) ?? []}
+      processes={manager.snapshot?.processes.filter(proc => proc.profileId === id) ?? []}
       logs={manager.logs.filter(log => log.profileId === id).slice(0, 15)}
       missing={controls.missing}
       canRemove={profile?.source === 'default' ? !manager.busy.sources : canChangeStoppedInstance}
       canUpdateLogin={canChangeStoppedInstance && !controls.missing}
-      openEditor={() => setEditing(true)} createShortcut={createShortcut} retrySampling={retrySampling}
+      openEditor={() => setEditing(true)} createShortcut={createShortcut}
       openFolder={profileId => void manager.openFolder('profile', profileId)}
       remove={async profileId => { if (await manager.remove(profileId)) await navigate('/instances') }}
       onLoginUpdated={() => {

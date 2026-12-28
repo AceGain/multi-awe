@@ -76,11 +76,12 @@ class Fixture {
         $webView = Start-Fixture $webViewExe '--type=renderer'
         $manager = Start-Fixture $managerExe '--profile fixture'
         $helper = Start-Fixture $managerExe '--appearance-helper'
+        $legacyHelper = Start-Fixture $managerExe '--io-sampling-helper'
         $assistant = Start-Fixture $assistantExe
         $probe = Start-Fixture $assistantExe '--provider-request models'
         $server = Start-Fixture $nodeExe ('"' + (Join-Path $runtime 'server\dist\index.mjs') + '"')
         Assert-ExitCode 10 $install -CheckOnly
-        if ($manager.HasExited -or $helper.HasExited -or $server.HasExited -or $assistant.HasExited -or $probe.HasExited) { throw 'Read-only check closed an instance.' }
+        if ($manager.HasExited -or $helper.HasExited -or $legacyHelper.HasExited -or $server.HasExited -or $assistant.HasExited -or $probe.HasExited) { throw 'Read-only check closed an instance.' }
         # A foreign binary with the correct filename and server argument
         # must block the upgrade without closing any of the other processes.
         Assert-ExitCode 1 $install
@@ -88,7 +89,7 @@ class Fixture {
         $server.Kill()
         $server.WaitForExit()
         Assert-ExitCode 0 $install
-        if (!$manager.HasExited -or !$helper.HasExited -or !$server.HasExited -or !$assistant.HasExited -or !$probe.HasExited) { throw 'An installed file is still in use.' }
+        if (!$manager.HasExited -or !$helper.HasExited -or !$legacyHelper.HasExited -or !$server.HasExited -or !$assistant.HasExited -or !$probe.HasExited) { throw 'An installed file is still in use.' }
         Assert-ExitCode 0 $install -CheckOnly
         if ($peer.HasExited -or $webView.HasExited) { throw 'An unrelated process was affected.' }
     }

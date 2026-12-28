@@ -69,7 +69,7 @@ function installDesktop(options) {
   }
   const snapshot = () => ({
     configRevision: config.revision, sampledAt: '2026-01-01T12:00:00Z', logicalProcessors: 4,
-    processes: options.processes ?? [], ioSampling: options.sampling ?? { state: 'ready', message: null },
+    processes: options.processes ?? [],
     profiles: config.profiles.map(profile => ({
       id: profile.id, state: 'stopped', visible: false, mainPid: null, startedAt: null,
       appliedProxy: null, proxy: null, appearanceOwned: false, appearanceError: null, error: null,
@@ -184,8 +184,6 @@ function installDesktop(options) {
         }
         case 'chooseMigrationFile': return 'C:/fixture/test.mawemig'
         case 'checkProxy': return { address: request.proxy.url || null, message: '代理可用' }
-        case 'enableIoSampling':
-        case 'retryIoSampling': options.sampling = { state: 'ready', message: null }; return snapshot()
         case 'importInstance': {
           if (options.importError) throw { code: 'IMPORT_FAILED', message: options.importError }
           const { app = 'chatgpt', name, note, color, root, proxy } = request

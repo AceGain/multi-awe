@@ -11,14 +11,6 @@ export function formatBytes(bytes: number | null | undefined): string {
   return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`
 }
 
-export function formatRate(bytesPerSecond: number | null | undefined): string {
-  if (bytesPerSecond == null || !Number.isFinite(bytesPerSecond) || bytesPerSecond < 0) return '—'
-  if (bytesPerSecond < 1024) return `${Math.round(bytesPerSecond)} B/s`
-  if (bytesPerSecond < 1024 ** 2) return `${(bytesPerSecond / 1024).toFixed(1)} KB/s`
-  if (bytesPerSecond < 1024 ** 3) return `${(bytesPerSecond / 1024 ** 2).toFixed(2)} MB/s`
-  return `${(bytesPerSecond / 1024 ** 3).toFixed(2)} GB/s`
-}
-
 type TimeUnit = 'second' | 'minute' | 'hour' | 'day'
 const uptimeFormatters = new Map<string, Intl.NumberFormat>()
 

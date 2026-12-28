@@ -263,14 +263,14 @@ pub fn project(c: &Call, cfg: &Config, v: Value) -> Result<Value> {
             }
             let mut data = json!({
                 "revision":revision, "sampledAt":v["sampledAt"],
-                "ioSampling":v["ioSampling"]["state"], "instances":profiles
+                "instances":profiles
             });
             if matches!(c.command.as_str(), "status" | "process list") {
                 data["processes"] = Value::Array(rows("processes")
                     .filter(|x| profiles.iter().any(|p|x["profileId"]==p["id"]))
                     .map(|x| json!({
                         "profileId":x["profileId"], "pid":x["pid"], "role":x["role"],
-                        "memory":x["memory"], "cpu":x["cpu"], "disk":x["disk"], "network":x["network"]
+                        "memory":x["memory"], "cpu":x["cpu"]
                     })).collect());
             }
             data
@@ -452,10 +452,23 @@ mod tests {
     #[test]
     fn reports_project_only_public_fields() {
         let cfg = config();
-        let snapshot = json!({"profiles":[{"id":"a","state":"running","error":"private","appliedProxy":"private"}],"processes":[{"pid":3,"profileId":"a","command":"private"},{"pid":42,"profileId":null}]});
-        let report = project(&call("status", &[]), &cfg, snapshot).unwrap();
-        assert_eq!(report["processes"].as_array().unwrap().len(), 1);
+        let snapshot = json!({
+            "profiles": [{"id":"a","state":"running","error":"private","appliedProxy":"private"}],
+            "processes": [
+                {"pid":3,"profileId":"a","role":"main","cpu":1.5,"memory":1024,"command":"private"},
+                {"pid":42,"profileId":null}
+            ]
+        });
+        let report = project(&call("status", &[]), &cfg, snapshot.clone()).unwrap();
+        assert_eq!(
+            report["processes"],
+            json!([{"pid":3,"profileId":"a","role":"main","cpu":1.5,"memory":1024}])
+        );
         assert_eq!(report["instances"][0]["state"], "running");
+        assert_eq!(
+            project(&call("process list", &[]), &cfg, snapshot).unwrap(),
+            report
+        );
         let logs = project(
             &call("logs", &[]),
             &cfg,
