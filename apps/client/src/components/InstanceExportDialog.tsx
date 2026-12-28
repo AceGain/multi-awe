@@ -6,14 +6,13 @@ import { Button } from '@astryxdesign/core/Button'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import ExportPassword, { type ExportPasswordHandle } from './ExportPassword'
 import { FieldHelp, PathField } from './FormFields'
 import type { Profile, Request } from '@multi-awe/shared'
 import { chooseExportFile, defaultExportPath, native } from '@/services/native'
 import { translate as t, useTranslate } from '@/i18n'
 
 type ExportScope = Extract<Request, { action: 'exportInstance' }>['scope']
-type ExportResult = { path: string; password?: string }
+type ExportResult = { path: string; password: string }
 
 const validatePath = ({ value }: { value: string }) => value.trim() ? undefined : t('common.required')
 function errorStatus(errors: (string | undefined)[]) {
@@ -31,13 +30,10 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
   const [error, setError] = useState('')
   const [result, setResult] = useState<ExportResult>()
   const [copy, setCopy] = useState<'idle' | 'busy' | 'ok' | 'failed'>('idle')
-  const [confirmClose, setConfirmClose] = useState(false)
   const pending = useRef(false)
   const mounted = useRef(true)
-  const secret = useRef<ExportPasswordHandle>(null)
+  const generated = useRef('')
   const copyButton = useRef<HTMLButtonElement>(null)
-  const finishButton = useRef<HTMLButtonElement>(null)
-  const backButton = useRef<HTMLButtonElement>(null)
   const form = useForm({
     defaultValues: { scope: 'login' as ExportScope, path: '' },
     onSubmit: async ({ value: { path, scope } }) => {
@@ -46,12 +42,15 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
       setBusy(true)
       setError('')
       try {
-        const input = await secret.current?.read()
-        if (!input || !mounted.current) return
+        // Reuse the password for retries only while this export dialog stays open.
+        generated.current ||= await invoke<string>('generate_migration_password').catch(() => '')
+        if (!mounted.current) return
+        const password = generated.current
+        if (!password) throw new Error(t('migration.generateFailed'))
         const response = await native<{ path: string }>({
-          action: 'exportInstance', id: profile.id, path, password: input.password, scope,
+          action: 'exportInstance', id: profile.id, path, password, scope,
         })
-        if (mounted.current) setResult({ path: response.path, password: input.generated ? input.password : undefined })
+        if (mounted.current) setResult({ path: response.path, password })
       } catch (reason) {
         if (mounted.current) setError(reason instanceof Error ? reason.message : t('migration.exportFailed'))
         return
@@ -76,15 +75,11 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
     return () => { active = false }
   }, [form, profile.id])
   useEffect(() => {
-    if (!result) return
-    if (confirmClose) backButton.current?.focus()
-    else (copyButton.current ?? finishButton.current)?.focus()
-  }, [result, confirmClose])
+    if (result) copyButton.current?.focus()
+  }, [result])
 
   function changeOpen(open: boolean) {
-    if (open || pending.current || copy === 'busy') return
-    if (result?.password && copy !== 'ok') setConfirmClose(value => !value)
-    else close()
+    if (!open && !pending.current) close()
   }
 
   async function copyPassword() {
@@ -93,7 +88,6 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
     try {
       await navigator.clipboard.writeText(result.password)
       setCopy('ok')
-      setConfirmClose(false)
     } catch {
       setCopy('failed')
     }
@@ -129,7 +123,7 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
             <p className="text-sm font-semibold">{t('migration.saveLocation')}</p>
             <p dir="ltr" className="select-text text-sm break-all text-(--color-text-secondary)">{result.path}</p>
           </div>
-          {result.password && <div className="grid gap-2">
+          <div className="grid gap-2">
             <label className="text-sm font-semibold" htmlFor="export-generated">{t('migration.password')}</label>
             <div className="flex flex-wrap items-center gap-2">
               <output id="export-generated" dir="ltr" aria-live="off"
@@ -142,20 +136,12 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
             </div>
             <p className="text-xs text-(--color-text-secondary)">{t('migration.keepPassword')}</p>
             {copy === 'failed' && <p role="alert" className="text-sm text-(--color-text-error)">{t('migration.copyFailed')}</p>}
-          </div>}
+          </div>
           {error && <p role="alert" className="text-sm text-(--color-text-error)">{error}</p>}
         </div>
-        <div className="shrink-0 border-t px-5 py-3">
-          {confirmClose ? <>
-            <p role="alert" className="mb-3 text-sm">{t('migration.closeWarning')}</p>
-            <div className="flex justify-end gap-2">
-              <Button label={t('migration.closeAnyway')} isDisabled={copy === 'busy'} onClick={close} />
-              <Button ref={backButton} variant="primary" label={t('migration.keepOpen')} onClick={() => setConfirmClose(false)} />
-            </div>
-          </> : <div className="flex flex-wrap justify-end gap-2">
-            <Button label={t('migration.openFolder')} icon={<FolderOpen size={16} />} onClick={revealPackage} />
-            <Button ref={finishButton} variant="primary" label={t('migration.done')} isDisabled={copy === 'busy'} onClick={() => changeOpen(false)} />
-          </div>}
+        <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t px-5 py-3">
+          <Button label={t('migration.openFolder')} icon={<FolderOpen size={16} />} onClick={revealPackage} />
+          <Button variant="primary" label={t('migration.done')} onClick={close} />
         </div>
       </div> : <div className="flex max-h-[90dvh] min-h-0 flex-col">
         <div className="shrink-0 border-b px-5 py-3">
@@ -185,7 +171,6 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
               onChange={field.handleChange} status={errorStatus(field.state.meta.errors)} isDisabled={busy}
               browseLabel={t('migration.browseSave')} onBrowse={browse} />
           )}</form.Field>
-          <ExportPassword busy={busy} ref={secret} />
           {error && <p role="alert" className="text-(--color-text-error)">{error}</p>}
         </form>
         <div className="flex shrink-0 justify-end gap-2 border-t px-5 py-3">
