@@ -358,12 +358,8 @@ test('代理模式与资料根目录对齐，检查按钮提供提示，窄屏�
   assert.deepEqual(await modes.boundingBox(), group)
   assert.deepEqual(await check.boundingBox(), button)
   await page.setViewportSize({ width: 360, height: 760 })
-  const narrow = await modes.boundingBox()
-  const action = await check.boundingBox()
-  assert.ok(Math.abs(centerY(action) - centerY(narrow)) <= 1)
-  assert.ok(narrow.x + narrow.width < action.x)
-  assert.ok(await modes.evaluate(el => [...el.querySelectorAll('[role=radio] span')].every(label => label.scrollWidth <= label.clientWidth)))
   await assertProxyLayout(proxy)
+  assert.ok(await modes.evaluate(el => [...el.querySelectorAll('[role=radio] span')].every(label => label.scrollWidth <= label.clientWidth)))
   await page.waitForFunction(() => {
     const row = document.querySelector('[data-setting="proxy"]')
     return row && row.scrollWidth <= row.clientWidth

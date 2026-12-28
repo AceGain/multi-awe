@@ -21,14 +21,20 @@ export async function assertFieldLayout(scope, id, browseLabel) {
 }
 
 export async function assertProxyLayout(scope) {
-  const modes = await scope.getByRole('radiogroup', { name: '代理模式' }).boundingBox()
-  const check = await scope.getByRole('button', { name: '检查代理' }).boundingBox()
+  // Sequential measurements can span different frames of the dialog entrance animation.
+  await scope.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
+  const controls = scope.getByRole('radiogroup', { name: '代理模式' })
+    .or(scope.getByRole('button', { name: '检查代理' }))
+    .or(scope.getByText('IP 地址', { exact: true }))
+    .or(scope.getByLabel('IP 地址', { exact: true }))
+    .or(scope.getByText('端口', { exact: true }))
+    .or(scope.getByLabel('端口', { exact: true }))
+  const boxes = await controls.evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON()))
+  assert.equal(boxes.length, 6)
+  const [modes, check, ipLabel, ip, portLabel, port] = boxes
   const center = box => box.y + box.height / 2
-  assert.ok(modes.x + modes.width < check.x && Math.abs(center(modes) - center(check)) <= 1)
-  const [ipLabel, ip, portLabel, port] = await Promise.all(['IP 地址', '端口'].flatMap(label => [
-    scope.getByText(label, { exact: true }).boundingBox(),
-    scope.getByLabel(label, { exact: true }).boundingBox(),
-  ]))
+  assert.ok(modes.x + modes.width < check.x && Math.abs(center(modes) - center(check)) <= 1,
+    JSON.stringify({ modes, check }))
   assert.ok(ip.y >= modes.y + modes.height && ip.width > port.width)
   assert.ok(ipLabel.x + ipLabel.width <= ip.x && ip.x + ip.width <= portLabel.x && portLabel.x + portLabel.width <= port.x)
   assert.ok([ipLabel, portLabel, port].every(box => Math.abs(center(box) - center(ip)) <= 1))
