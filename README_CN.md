@@ -78,7 +78,7 @@ bun run dev
 | `bun run test:cli` | 运行 CLI 与协议测试 |
 | `bun run desktop:build` | 构建 Windows 安装包 |
 
-安装包包含管理器、`cli/mawe.exe` 和 `skills/multiawe`。在「设置 → CLI 与 Skill」复制 CLI 和 Skill 的路径。用户无需安装 JavaScript 运行时。完整流程见 [Windows 构建与发布](docs/windows-release.md)。
+安装包包含管理器、`cli/mawe.exe` 和 `skills/multiawe`。在「设置 → AI集成」分别复制 CLI 和 Skill 的路径。用户无需安装 JavaScript 运行时。完整流程见 [Windows 构建与发布](docs/windows-release.md)。
 
 ### 项目结构
 

@@ -4,7 +4,7 @@
 
 ## 找到命令
 
-在「设置 → CLI 与 Skill」复制 CLI 路径。PowerShell 可直接按绝对路径调用。以下示例适用于全新安装的默认位置，升级用户应使用实际位置。
+打开「设置 → AI集成」，在「CLI」区域复制 CLI 路径。PowerShell 可直接按绝对路径调用。以下示例适用于全新安装的默认位置，升级用户应使用实际位置。
 
 ```powershell
 $mawe = "$env:LOCALAPPDATA\Programs\MultiAWE\cli\mawe.exe"
@@ -19,7 +19,7 @@ $mawe = "$env:LOCALAPPDATA\Programs\MultiAWE\cli\mawe.exe"
 ## 接入外部 AI
 
 1. 在本机安装 MultiAWE。选择一个允许执行本地命令的 AI 客户端。远程聊天页面无法直接调用本机程序。
-2. 在设置中复制 Skill 路径，或执行 `mawe skill path`。将该文件夹作为 Skill 添加到所选客户端。如果客户端只支持目录安装，可复制整个 `multiawe` 文件夹及其 `references`。安装器不会向每个账号注入指令。
+2. 打开「设置 → AI集成」，在「Skill」区域复制目录路径，或执行 `mawe skill path`。将该文件夹作为 Skill 添加到所选客户端。如果客户端只支持目录安装，可复制整个 `multiawe` 文件夹及其 `references`。安装器不会向每个账号注入指令。
 3. 如使用独立 Codex 实例，仅将副本放入目标实例自己的 `codex-home/skills/multiawe`。若同名目录已存在，先核对内容。复制的版本需要手动同步，更新后应重新载入技能。未注册 PATH 时，请在客户端提供经过核验的 CLI 绝对路径。
 4. 先尝试「用 MultiAWE 列出 ChatGPT 实例和运行状态」，再尝试「定位我的工作实例」。对于存在多个候选的情况，先选定目标 ID。
 5. 不支持 Skill 的工具仍可执行 `mawe --help` 和 `mawe schema --json`。命令清单见 [Skill 参考](../skills/multiawe/references/commands.md)。

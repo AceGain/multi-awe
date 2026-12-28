@@ -6,18 +6,9 @@ import { useOpenSettings, type SettingsSection } from '@/lib/settings-navigation
 import { panels, sectionIds } from './panels'
 import { SettingsSearchInput, SettingsSearchResults, useSettingsSearch } from './SettingsSearch'
 
-type NavProps = { section: SettingsSection; closeDrawer: () => void }
+type NavProps = { section: SettingsSection; collapsed: boolean; closeDrawer: () => void }
 
-export function SettingsFooter({ section, closeDrawer }: NavProps) {
-  const t = useTranslate()
-  const openSettings = useOpenSettings()
-  return <SideNavSection title={t('settings.title')} isHeaderHidden>
-    <SideNavItem label={t(panels.updates.label)} icon={<Icon icon={panels.updates.icon} size="sm" />}
-      isSelected={section === 'updates'} onClick={() => { openSettings('updates'); closeDrawer() }} />
-  </SideNavSection>
-}
-
-export default function SettingsNavigation({ section, collapsed, closeDrawer }: NavProps & { collapsed: boolean }) {
+export default function SettingsNavigation({ section, collapsed, closeDrawer }: NavProps) {
   const t = useTranslate()
   const openSettings = useOpenSettings()
   function selectPanel(id: SettingsSection, focus?: string) {
@@ -31,7 +22,7 @@ export default function SettingsNavigation({ section, collapsed, closeDrawer }: 
       {search.isActive && <SettingsSearchResults search={search} />}
     </VStack>}
     {(collapsed || !search.isActive) && <SideNavSection title={t('settings.categories')} isHeaderHidden>
-      {sectionIds.filter(id => id !== 'updates').map(id => <SideNavItem key={id} label={t(panels[id].label)}
+      {sectionIds.map(id => <SideNavItem key={id} label={t(panels[id].label)}
         icon={<Icon icon={panels[id].icon} size="sm" />} isSelected={id === section}
         onClick={() => { search.setQuery(''); selectPanel(id) }} />)}
     </SideNavSection>}

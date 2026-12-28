@@ -81,7 +81,7 @@ Activate mise in your shell or prefix commands with `mise exec --`. The project 
 | `bun run test:cli` | Test the Rust command parser and protocol |
 | `bun run desktop:build` | Build the Windows installer |
 
-The installer bundles the manager, `cli/mawe.exe` and `skills/multiawe`. Copy the CLI and Skill paths from **Settings → CLI and Skill**. Run `mawe instance list --json` using the installed CLI, or opt into user PATH registration with `/ADDPATH` during installation. End users need no JavaScript runtime. See the [Windows build and release guide](docs/windows-release.md).
+The installer bundles the manager, `cli/mawe.exe` and `skills/multiawe`. Copy the CLI and Skill paths from **Settings → AI integrations**. Run `mawe instance list --json` using the installed CLI, or opt into user PATH registration with `/ADDPATH` during installation. End users need no JavaScript runtime. See the [Windows build and release guide](docs/windows-release.md).
 
 ### Project structure
 
