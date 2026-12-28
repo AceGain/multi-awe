@@ -231,8 +231,8 @@ export default function ProfileEditorForm({ migration, defaults, editing, lockAp
               )}</form.Field>
             )}
             <form.Field name="proxy">{field => (
-              <ProxyFields key={app} app={app} sourceInstance={source === 'default'} value={field.state.value}
-                onChange={field.handleChange} status={fieldError(field.state.meta.errors)} />
+              <ProxyFields app={app} sourceInstance={source === 'default'} value={field.state.value}
+                originalUrl={defaults.proxy.url} disabled={busy} onChange={field.handleChange} invalid={!!fieldError(field.state.meta.errors)} />
             )}</form.Field>
             {!editing && <CheckboxInput id="launch-after" label={t('profile.launchAfter')} value={launchAfter} onChange={setLaunchAfter} />}
           </>}

@@ -1,6 +1,6 @@
 // Adapted from the Astryx settings-dialog template, © Meta Platforms, Inc. and affiliates.
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ChevronRight, Clock, Folder, FolderOpen, Keyboard, Languages, Monitor, Network, Paintbrush, PanelTopClose, Power, RefreshCw, Search } from 'lucide-react'
+import { ChevronRight, Clock, Folder, FolderOpen, Keyboard, Languages, Monitor, Network, Paintbrush, PanelTopClose, RefreshCw, Search } from 'lucide-react'
 import { Icon } from '@astryxdesign/core/Icon'
 import { ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
@@ -14,22 +14,21 @@ import { integrations, panels, sectionIds } from './panels'
 import { useTranslate, type MessageKey } from '@/i18n'
 
 const settings = [
-  { id: 'shortcuts', panel: 'general', label: 'shortcuts.title', icon: Keyboard, description: 'shortcuts.description' },
+  { id: 'shortcuts', panel: 'shortcuts', label: 'shortcuts.title', icon: Keyboard, description: 'shortcuts.description' },
   { id: 'language', panel: 'general', label: 'appearance.language', icon: Languages, description: 'appearance.languageDescription' },
   { id: 'theme', panel: 'general', label: 'appearance.theme', icon: Paintbrush, description: 'settings.searchTheme' },
   { id: 'close', panel: 'general', label: 'settings.windowBehavior', icon: PanelTopClose, description: 'settings.searchClose' },
   { id: 'root', panel: 'instances', label: 'settings.defaultRoot', icon: FolderOpen, description: 'settings.searchRoot' },
-  { id: 'proxy', panel: 'instances', label: 'settings.proxy', icon: Network, description: 'settings.searchProxy' },
-  { id: 'environment', panel: 'environment', label: 'settings.environment', icon: Monitor, description: 'settings.searchEnvironment' },
-  { id: 'config', panel: 'environment', label: 'settings.configFolder', icon: Folder, description: 'settings.managerData' },
-  { id: 'logs', panel: 'environment', label: 'settings.logs', icon: Folder, description: 'settings.openLogs' },
-  { id: 'quit', panel: 'environment', label: 'settings.quit', icon: Power, description: 'settings.onExitHelp' },
-  { id: 'reset', panel: 'environment', label: 'settings.reset', icon: RefreshCw, description: 'settings.reset' },
+  { id: 'proxy', panel: 'instances', label: 'settings.defaultProxy', icon: Network, description: 'settings.searchProxy' },
+  { id: 'environment', panel: 'instances', label: 'settings.detection', icon: Monitor, description: 'settings.searchEnvironment' },
+  { id: 'config', panel: 'general', label: 'settings.configFolder', icon: Folder, description: 'settings.advanced' },
+  { id: 'logs', panel: 'general', label: 'settings.logs', icon: Folder, description: 'settings.openLogs' },
+  { id: 'reset', panel: 'general', label: 'settings.reset', icon: RefreshCw, description: 'settings.reset' },
   ...(sectionIds.includes('cli') ? integrations.flatMap(({ path, example }) => [path, example]) : []),
-  { id: 'updates', panel: 'updates', label: 'updates.title', icon: RefreshCw, description: 'updates.check' },
-  { id: 'guide', panel: 'updates', label: 'settings.guide', icon: FolderOpen, description: 'settings.resources' },
-  { id: 'privacy', panel: 'updates', label: 'settings.privacy', icon: FolderOpen, description: 'settings.resources' },
-  { id: 'releases', panel: 'updates', label: 'settings.releases', icon: FolderOpen, description: 'settings.resources' },
+  { id: 'updates', panel: 'general', label: 'updates.title', icon: RefreshCw, description: 'updates.check' },
+  { id: 'guide', panel: 'general', label: 'settings.guide', icon: FolderOpen, description: 'settings.about' },
+  { id: 'privacy', panel: 'general', label: 'settings.privacy', icon: FolderOpen, description: 'settings.about' },
+  { id: 'releases', panel: 'general', label: 'settings.releases', icon: FolderOpen, description: 'settings.about' },
   { id: 'maintenance', panel: 'maintenance', label: 'settings.maintenance', icon: Clock, description: 'settings.searchMaintenance' },
 ] satisfies { id: string; panel: SettingsSection; label: MessageKey; icon: typeof Search; description: MessageKey }[]
 
@@ -39,15 +38,20 @@ export function useSettingsSearch(onSelectPanel: (panel: SettingsSection, focus:
   const source = useMemo(() => createCommandSource([
     ...settings.map(item => ({ ...item, label: t(item.label), description: t(item.description) })),
     ...navigationActions.map(action => ({
-      id: 'key-' + action, panel: 'general' as const, label: t(shortcutLabels[action]), icon: Keyboard,
+      id: 'key-' + action, panel: 'shortcuts' as const, label: t(shortcutLabels[action]), icon: Keyboard,
       description: shortcutLabel(shortcuts[action]),
     })),
   ], { keywords: item => [
     t(panels[item.panel].label),
     ...(item.panel === 'cli' ? [t('help' in item ? 'cli.usage' : 'cli.locations')] : []),
     item.description, item.description.replaceAll('+', ' '),
+    ...(item.panel === 'instances' ? [t('settings.previousInstances')] : []),
+    ...(['root', 'proxy'].includes(item.id) ? [t('settings.newDefaults'), t('settings.previousNewDefaults')] : []),
+    ...(item.id === 'root' ? [t('settings.previousDefaultRoot')] : []),
+    ...(item.id === 'proxy' ? [t('settings.proxy'), t('settings.previousDefaultProxy')] : []),
+    ...(['config', 'logs', 'reset'].includes(item.id) ? [t('settings.advanced'), t('settings.previousAdvanced')] : []),
     ...(item.id === 'config' ? [t('settings.openConfig')] : []),
-    ...(item.id === 'updates' ? [t('settings.searchUpdates')] : []),
+    ...(item.id === 'updates' ? [t('settings.searchUpdates'), t('settings.about')] : []),
     ...(item.id === 'theme' ? [t('settings.appearance')] : []),
   ] }), [t, shortcuts])
   const listId = useId()

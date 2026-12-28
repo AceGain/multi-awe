@@ -8,7 +8,7 @@ export function FieldHelp({ id, children, live }: { id: string; children: string
 }
 
 type TextFieldProps = Pick<TextInputProps,
-  'label' | 'description' | 'placeholder' | 'value' | 'onChange' | 'status' | 'isDisabled' | 'type' | 'autoComplete'
+  'label' | 'description' | 'placeholder' | 'value' | 'onChange' | 'onBlur' | 'onKeyDown' | 'status' | 'isDisabled' | 'type' | 'autoComplete'
 > & { id: string; action?: ReactNode; title?: string }
 
 export function FormTextField({ id, description, action, title, ...input }: TextFieldProps) {
@@ -39,6 +39,6 @@ function normalizeMixedPath(value: string) {
 
 export function PathField({ browseLabel, onBrowse, onChange, ...input }: PathFieldProps) {
   return <FormTextField {...input} onChange={(value, event) => onChange?.(normalizeMixedPath(value), event)} action={
-    <IconButton label={browseLabel} icon={<FolderOpen size={16} />} isDisabled={input.isDisabled} onClick={onBrowse} />
+    <IconButton data-browse="" label={browseLabel} icon={<FolderOpen size={16} />} isDisabled={input.isDisabled} onClick={onBrowse} />
   } />
 }

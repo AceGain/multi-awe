@@ -1,4 +1,4 @@
-import { CalendarClock, Folder, Info, Layers, MonitorCog, Plug, Settings2, Terminal } from 'lucide-react'
+import { CalendarClock, Folder, Keyboard, Layers, Plug, Settings2, Terminal } from 'lucide-react'
 import { matchPath } from 'react-router'
 import { settingsPaths, type SettingsSection } from '@/lib/settings-navigation'
 import { desktop } from '@/services/native'
@@ -7,10 +7,9 @@ import type { MessageKey } from '@/i18n'
 export const panels = {
   general: { label: 'settings.general', icon: Settings2 },
   instances: { label: 'settings.instances', icon: Layers },
+  shortcuts: { label: 'shortcuts.title', icon: Keyboard },
   maintenance: { label: 'settings.maintenance', icon: CalendarClock },
-  environment: { label: 'settings.environment', icon: MonitorCog },
   cli: { label: 'cli.tools', icon: Plug },
-  updates: { label: 'settings.updates', icon: Info },
 } as const satisfies Record<SettingsSection, { label: MessageKey; icon: typeof Settings2 }>
 
 export const sectionIds = (Object.keys(panels) as SettingsSection[]).filter(id => desktop || id !== 'cli')
@@ -29,5 +28,6 @@ export const integrations = [
 ] as const
 
 export function settingsSectionForPath(pathname: string): SettingsSection {
+  if (matchPath('/settings/environment', pathname)) return 'instances'
   return sectionIds.find(id => matchPath(settingsPaths[id], pathname)) ?? 'general'
 }

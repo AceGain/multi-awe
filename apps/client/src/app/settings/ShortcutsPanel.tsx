@@ -7,9 +7,8 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { Kbd } from '@astryxdesign/core/Kbd'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
-import { Text } from '@astryxdesign/core/Text'
+import { Heading, Text } from '@astryxdesign/core/Text'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
-import { SettingsGroup } from '@/components/SettingsRow'
 import { useTranslate } from '@/i18n'
 import {
   defaultNavigationShortcuts, shortcutLabels, isReservedShortcut, navigationActions, shortcutFromEvent, shortcutLabel,
@@ -73,9 +72,12 @@ export default function ShortcutsPanel() {
   const [confirm, setConfirm] = useState(false)
   const changed = navigationActions.some(action => shortcuts[action] !== defaultNavigationShortcuts[action])
   return <>
-    <SettingsGroup title={t('shortcuts.title')} target="shortcuts" compact
-      action={<Button size="sm" variant="ghost" label={t('shortcuts.reset')} isDisabled={!changed} onClick={() => setConfirm(true)} />}>
-      {navigationActions.map(action => <HStack key={action} data-setting={'key-' + action} align="center" justify="between" gap={2} wrap="wrap">
+    <HStack align="center" justify="between" wrap="wrap" gap={2}>
+      <Heading level={2} data-setting="shortcuts">{t('shortcuts.title')}</Heading>
+      <Button size="sm" variant="ghost" label={t('shortcuts.reset')} isDisabled={!changed} onClick={() => setConfirm(true)} />
+    </HStack>
+    <VStack gap={0} className="divide-y divide-(--color-border)">
+      {navigationActions.map(action => <HStack key={action} data-setting={'key-' + action} paddingBlock={3} align="center" justify="between" gap={2} wrap="wrap">
         <Text type="body">{t(shortcutLabels[action])}</Text>
         <HStack gap={2} align="center" className="ms-auto">
           <Kbd keys={shortcutLabel(shortcuts[action])} />
@@ -85,7 +87,7 @@ export default function ShortcutsPanel() {
           </Tooltip>
         </HStack>
       </HStack>)}
-    </SettingsGroup>
+    </VStack>
     {editing && <ShortcutEditor action={editing} close={() => setEditing(undefined)} />}
     <AlertDialog isOpen={confirm} onOpenChange={setConfirm} title={t('shortcuts.resetConfirm')}
       description={t('shortcuts.resetHelp')} actionLabel={t('settings.resetAction')} cancelLabel={t('common.cancel')}

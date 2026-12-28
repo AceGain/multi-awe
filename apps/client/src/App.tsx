@@ -63,7 +63,7 @@ function WorkspaceContent({ version, settings }: {
     <h1 className="sr-only">{t('settings.title')}</h1>
     <VStack id="main-content" isScrollable className="min-h-0 flex-1 overscroll-contain">
       <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
-        <SettingsPage />
+        <SettingsPage version={version} />
       </Suspense>
     </VStack>
   </VStack>
@@ -162,6 +162,6 @@ export default function App() {
       close={() => setEditor(undefined)} imported={id => void navigate('/instances/' + encodeURIComponent(id))} />}
     <SourceReview />
     {desktop && <CliRequests />}
-    <AppNotifications inlineRecovery={settings} />
+    <AppNotifications inSettings={settings} />
   </>
 }

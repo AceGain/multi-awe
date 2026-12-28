@@ -4,10 +4,9 @@ import { matchPath, useLocation, useNavigate } from 'react-router'
 export const settingsPaths = {
   general: '/settings',
   instances: '/settings/instances',
-  environment: '/settings/environment',
+  shortcuts: '/settings/shortcuts',
   maintenance: '/settings/maintenance',
   cli: '/settings/cli',
-  updates: '/settings/updates',
 } as const
 
 export type SettingsSection = keyof typeof settingsPaths

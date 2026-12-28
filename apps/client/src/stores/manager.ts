@@ -22,7 +22,6 @@ import { translate as t } from '@/i18n'
 function createManagerStore() {
   const state = proxy({
     config: null as Config | null,
-    settingsResetCount: 0,
     installations: { chatgpt: null, antigravity: null, claude: null } as Record<ProfileInput['app'], Installation | null>,
     sources: [] as Bootstrap['sources'],
     candidates: [] as Bootstrap['candidates'],
@@ -194,7 +193,6 @@ function createManagerStore() {
       state.config = parseConfig(await native<Config>({ action: 'resetSettings' }))
       applyPreferences(state.config.settings)
       getPreferencesStore().setShortcuts(defaultNavigationShortcuts)
-      state.settingsResetCount++
       state.notice = t('settings.restored')
       return true
     })

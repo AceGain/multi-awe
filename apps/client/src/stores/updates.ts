@@ -23,3 +23,7 @@ export const { getStore: getUpdateStore, useStore: useUpdateStore } = bindStore(
     },
   })
 })
+
+export function hasUpdate(status: UpdateStatus | null) {
+  return !!status?.version && ['available', 'ready', 'downloadFailed', 'installFailed'].includes(status.phase)
+}

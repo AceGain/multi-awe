@@ -12,7 +12,7 @@ import { useTranslate } from '@/i18n'
 
 const icons = { success: CircleCheck, warning: TriangleAlert, error: CircleAlert, info: Info }
 
-export default function AppNotifications({ inlineRecovery }: { inlineRecovery: boolean }) {
+export default function AppNotifications({ inSettings }: { inSettings: boolean }) {
   const t = useTranslate()
   const manager = useManagerStore()
   const openSettings = useOpenSettings()
@@ -45,14 +45,19 @@ export default function AppNotifications({ inlineRecovery }: { inlineRecovery: b
   }), [toast])
 
   useEffect(() => {
-    if (update?.phase !== 'available' || !update.version || notifiedVersion.current === update.version) return
+    if (inSettings || update?.phase !== 'available') {
+      notify.dismiss('desktop-update')
+      if (inSettings && update?.phase === 'available' && update.version) notifiedVersion.current = update.version
+      return
+    }
+    if (!update.version || notifiedVersion.current === update.version) return
     notifiedVersion.current = update.version
     notify.info(t('updates.phase.available', { version: update.version }), {
       id: 'desktop-update',
       duration: 10000,
-      action: { label: t('updates.title'), onClick: () => latestOpenSettings.current('updates') },
+      action: { label: t('updates.title'), onClick: () => latestOpenSettings.current('general', 'updates') },
     })
-  }, [t, update])
+  }, [t, update, inSettings])
 
   const { notice, error, errorCode, monitorError } = manager
   const configured = !!manager.config
@@ -88,7 +93,7 @@ export default function AppNotifications({ inlineRecovery }: { inlineRecovery: b
     notify.info(t('workspace.browserPreview'), { id: 'preview', description: t('workspace.browserPreviewHelp'), duration: 8000 })
     return () => notify.dismiss('preview')
   }, [t])
-  return <Dialog isOpen={!inlineRecovery && recoveryOpen} purpose="required" role="alertdialog" aria-label={t('settings.configFailed')}
+  return <Dialog isOpen={!inSettings && recoveryOpen} purpose="required" role="alertdialog" aria-label={t('settings.configFailed')}
     onOpenChange={open => { if (!manager.loading) setRecoveryOpen(open) }}>
     <DialogHeader title={t('settings.configFailed')} />
     <p className="whitespace-pre-wrap break-all">{error}</p>

@@ -39,13 +39,14 @@ test('source detail hides instead of deleting, then restores from the editor wit
   assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => ['setSourceVisible', 'removeProfile'].includes(r.action)).map(r => r.visible)), [false, true])
 })
 
-test('本机环境收起安装路径并保留源实例的确认、隐藏和重新接入操作', async ({ openWorkspace }) => {
+test('旧本机环境链接定位到「实例」设置页，收起安装路径并保留源实例的确认、隐藏和重新接入操作', async ({ openWorkspace }) => {
   const page = await open(openWorkspace, { path: '/settings/environment', profiles: [original], sources: [source] })
   const apps = page.getByRole('region', { name: '应用检测' })
   const chatgpt = apps.locator('summary').filter({ hasText: 'ChatGPT' })
   await chatgpt.getByText('已接入', { exact: true }).waitFor()
   const path = apps.getByText('C:/fixture', { exact: true })
   assert.equal(await path.isVisible(), false)
+  await chatgpt.locator('svg.lucide-chevron-down').waitFor()
   await chatgpt.press('Enter')
   await path.waitFor()
   await button(apps, '隐藏源实例').click()

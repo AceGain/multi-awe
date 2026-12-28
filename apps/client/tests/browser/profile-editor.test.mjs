@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from './workspace.mjs'
-import { assertFieldLayout } from './field-layout.mjs'
+import { assertFieldLayout, assertProxyLayout } from './field-layout.mjs'
 
 function requests(page, action) {
   return page.evaluate(action => window.testRequests.filter(request => request.action === action), action)
@@ -34,12 +34,18 @@ test('new profile validates its proxy, guards pending saves, and starts after sa
   assert.equal(await editor.getByRole('textbox', { name: '资料目录' }).inputValue(), 'C:/fixture/chosen')
 
   await editor.getByRole('radio', { name: '手动指定' }).click()
-  const proxy = editor.getByRole('textbox', { name: 'HTTP 代理地址' })
-  await proxy.fill('invalid proxy')
+  await assertProxyLayout(editor)
+  const ip = editor.getByLabel('IP 地址', { exact: true })
+  const port = editor.getByLabel('端口', { exact: true })
+  await ip.fill('invalid proxy')
+  await port.fill('65536')
+  assert.ok(await editor.getByRole('button', { name: '检查代理' }).isDisabled())
   await editor.getByRole('button', { name: '保存实例' }).click()
-  await editor.locator('form').getByText('手动代理须为无认证的 HTTP 地址', { exact: false }).waitFor()
+  await editor.locator('form').getByText('请输入有效的 IP 地址。', { exact: true }).waitFor()
+  await editor.locator('form').getByText('请输入 1 至 65535 的整数。', { exact: true }).waitFor()
   assert.deepEqual(await requests(page, 'saveProfile'), [])
-  await proxy.fill('http://127.0.0.1:1234')
+  await ip.fill('127.0.0.1')
+  await port.fill('1234')
   await editor.getByRole('button', { name: '检查代理' }).click()
   await editor.locator('form').getByRole('status').filter({ hasText: '代理可用' }).waitFor()
   await name.fill('测试历史实例')
@@ -57,6 +63,40 @@ test('new profile validates its proxy, guards pending saves, and starts after sa
   assert.equal(save.profile.root, 'C:/fixture/chosen')
   assert.deepEqual(save.profile.proxy, { mode: 'manual', url: 'http://127.0.0.1:1234' })
   assert.equal((await requests(page, 'start')).length, 1)
+})
+
+test('新增继承默认代理，清空端口时不能提交旧地址，取消不修改默认设置', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ defaultProxy: { mode: 'manual', url: 'http://127.0.0.1:7890' } })
+  const editor = await openCreate(page)
+  assert.equal(await editor.getByLabel('IP 地址', { exact: true }).inputValue(), '127.0.0.1')
+  const port = editor.getByLabel('端口', { exact: true })
+  assert.equal(await port.inputValue(), '7890')
+  await port.fill('')
+  await editor.getByRole('button', { name: '保存实例' }).click()
+  await editor.locator('form').getByText('请输入 1 至 65535 的整数。', { exact: true }).waitFor()
+  await port.fill('8080')
+  await editor.getByRole('button', { name: '取消' }).click()
+  await editor.waitFor({ state: 'detached' })
+  assert.deepEqual(await requests(page, 'saveProfile'), [])
+  assert.deepEqual(await requests(page, 'saveSettings'), [])
+})
+
+test('编辑实例检查 IPv6 代理后仅在保存时写入', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
+  await page.locator('[data-profile-id]').first().getByRole('button', { name: '编辑', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: '编辑实例' })
+  await editor.getByRole('radio', { name: '手动指定' }).click()
+  await editor.getByLabel('IP 地址', { exact: true }).fill('::1')
+  await editor.getByLabel('端口', { exact: true }).fill('8080')
+  await editor.getByRole('button', { name: '检查代理' }).click()
+  await editor.getByRole('status').filter({ hasText: '代理可用' }).waitFor()
+  const proxy = { mode: 'manual', url: 'http://[::1]:8080' }
+  assert.deepEqual(await requests(page, 'checkProxy'), [{ action: 'checkProxy', proxy, app: 'chatgpt' }])
+  assert.deepEqual(await requests(page, 'saveProfile'), [])
+  await editor.getByRole('button', { name: '保存实例' }).click()
+  await editor.waitFor({ state: 'detached' })
+  const [save] = await requests(page, 'saveProfile')
+  assert.deepEqual(save.profile.proxy, proxy)
 })
 
 test('editing locks the directory and cancelling discards changes', async ({ openWorkspace }) => {
@@ -85,7 +125,8 @@ test('Antigravity uses its own configuration, navigation group, and detail actio
   assert.equal(await editor.getByRole('textbox', { name: '资料目录' }).count(), 0)
   const proxy = { mode: 'manual', url: 'http://127.0.0.1:7890' }
   await editor.getByRole('radio', { name: '手动指定' }).click()
-  await editor.getByRole('textbox', { name: 'HTTP 代理地址' }).fill(proxy.url)
+  await editor.getByLabel('IP 地址', { exact: true }).fill('127.0.0.1')
+  await editor.getByLabel('端口', { exact: true }).fill('7890')
   await editor.getByRole('button', { name: '检查代理' }).click()
   await editor.getByRole('status').filter({ hasText: '代理可用' }).waitFor()
   assert.deepEqual(await requests(page, 'checkProxy'), [{ action: 'checkProxy', proxy, app: 'antigravity' }])
@@ -117,7 +158,9 @@ test('Antigravity uses its own configuration, navigation group, and detail actio
   const editing = page.getByRole('dialog', { name: '编辑实例' })
   await editing.getByText('应用类型 · Antigravity').waitFor()
   assert.equal(await editing.getByRole('radio', { name: 'ChatGPT' }).count(), 0)
-  assert.equal(await editing.getByRole('textbox', { name: 'HTTP 代理地址' }).inputValue(), proxy.url)
+  await assertProxyLayout(editing)
+  assert.equal(await editing.getByLabel('IP 地址', { exact: true }).inputValue(), '127.0.0.1')
+  assert.equal(await editing.getByLabel('端口', { exact: true }).inputValue(), '7890')
   await editing.getByRole('radio', { name: '直连' }).click()
   await editing.getByRole('button', { name: '保存实例' }).click()
   await editing.waitFor({ state: 'detached' })

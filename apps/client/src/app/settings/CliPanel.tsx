@@ -46,7 +46,7 @@ export default function CliPanel() {
     const location = paths[path.key]
     const isCommand = example.id === 'cli-command'
     const value = isCommand ? command : t('cli.prompt')
-    return <SettingsGroup key={title} title={title}>
+    return <SettingsGroup key={title} title={title} framed>
       <SettingsItem target={path.id} icon={<Icon size={18} />} label={t(path.label)}
         description={<Text type="supporting" color="secondary" className="select-text break-all">{location}</Text>}
         end={<Button size="sm" label={t(copied === path.id ? 'cli.copied' : path.description)} onClick={() => void copy(path.id, location)} />} />

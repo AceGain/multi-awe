@@ -4,28 +4,37 @@ import { Divider } from '@astryxdesign/core/Divider'
 import { Heading, Text } from '@astryxdesign/core/Text'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 
-type SettingsGroupProps = { title: string; children: ReactNode; action?: ReactNode; target?: string; compact?: boolean }
+type SettingsGroupProps = {
+  title: string
+  description?: string
+  children: ReactNode
+  action?: ReactNode
+  target?: string
+  framed?: boolean
+}
 
-export function SettingsGroup({ title, children, action, target, compact }: SettingsGroupProps) {
-  return <VStack as="section" aria-label={title} gap={2} data-setting={target}>
+export function SettingsGroup({ title, description, children, action, target, framed }: SettingsGroupProps) {
+  const rows = Children.toArray(children).map((child, index) => <Fragment key={index}>
+    {index > 0 && <Divider />}
+    <VStack paddingInline={framed ? 4 : 0} paddingBlock={3} gap={2}>{child}</VStack>
+  </Fragment>)
+  return <VStack as="section" aria-label={title} gap={framed ? 2 : 1} data-setting={target}>
     <HStack align="center" justify="between" wrap="wrap" gap={2}>
       <Heading level={3}>{title}</Heading>
       {action}
     </HStack>
-    <VStack gap={0} className="rounded-lg border border-(--color-border)">
-      {Children.map(children, (child, index) => child && <Fragment>
-        {index > 0 && <Divider />}
-        <VStack paddingInline={4} paddingBlock={compact ? 1.5 : 3} gap={2}>{child}</VStack>
-      </Fragment>)}
+    {description && <Text type="supporting" color="secondary">{description}</Text>}
+    <VStack gap={0} className={framed ? 'rounded-lg border border-(--color-border)' : undefined}>
+      {rows}
     </VStack>
   </VStack>
 }
 
-type ItemProps = { icon: ReactNode; label: string; description?: ReactNode; status?: ReactNode; end?: ReactNode; target?: string }
+type ItemProps = { icon?: ReactNode; label: string; description?: ReactNode; status?: ReactNode; end?: ReactNode; target?: string }
 
 export function SettingsItem({ icon, label, description, status, end, target }: ItemProps) {
   return <HStack align="center" gap={3} data-setting={target}>
-    <HStack justify="center" className="w-5 shrink-0 text-muted-foreground" aria-hidden="true">{icon}</HStack>
+    {icon && <HStack justify="center" className="w-5 shrink-0 text-muted-foreground" aria-hidden="true">{icon}</HStack>}
     <HStack align="center" wrap="wrap" gap={1} className="min-w-0 flex-1">
       <VStack gap={0.5} className="min-w-0 grow basis-48">
         <Text weight="medium" className="wrap-anywhere">{label}</Text>
@@ -49,8 +58,4 @@ export function SettingsDisclosure({ children, defaultOpen = false, ...item }: O
     </summary>
     <VStack className="mt-3 min-w-0 border-t pt-3" gap={3}>{children}</VStack>
   </details>
-}
-
-export default function SettingsRow({ children, ...props }: SettingsGroupProps) {
-  return <SettingsGroup {...props}><VStack gap={3}>{children}</VStack></SettingsGroup>
 }

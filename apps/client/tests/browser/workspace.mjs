@@ -47,7 +47,7 @@ function installDesktop(options) {
   const config = {
     version: 1, revision: 1, profiles: options.profiles ?? initialProfiles,
     settings: {
-      defaultRoot: 'C:/fixture', defaultProxy: proxy, closeBehavior: 'tray', theme: options.theme ?? 'auto',
+      defaultRoot: 'C:/fixture', defaultProxy: options.defaultProxy ?? proxy, closeBehavior: 'tray', theme: options.theme ?? 'auto',
       ...(options.locale ? { locale: options.locale } : {}),
     },
   }

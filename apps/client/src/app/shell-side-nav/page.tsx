@@ -13,6 +13,7 @@ import { VStack } from '@astryxdesign/core/Stack'
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router'
 import { appLabels, ProfileAppSchema, type Profile } from '@multi-awe/shared'
 import { ArrowLeft, Boxes, Crosshair, FolderOpen, Info, Pencil, Play, Plus, Search, Settings } from 'lucide-react'
+import { hasUpdate, useUpdateStore } from '@/stores/updates'
 import SettingsNavigation from '@/app/settings/SettingsNavigation'
 import { settingsSectionForPath } from '@/app/settings/panels'
 import CommandSearchInput from '@/components/CommandSearchInput'
@@ -120,6 +121,7 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
   const { pathname } = useLocation()
   const detail = useMatch('/instances/:id')
   const settings = useMatch('/settings/*')
+  const updateAvailable = hasUpdate(useUpdateStore().status)
   const { isMobile } = useAppShellMobile()
   const defaultWidth = settings ? 224 : 256
   const previousWidth = useRef(defaultWidth)
@@ -194,7 +196,11 @@ export default function AppSidebar({ collapsed, setCollapsed, closeDrawer, comma
     header={settings && back}
     footer={!settings && <SideNavSection title={t('settings.title')} isHeaderHidden>
       <SideNavItem {...shortcutProps('settings')} href={'#' + settingsPaths.general}
-        icon={<Icon icon={Settings} size="sm" />} onClick={event => {
+        aria-description={updateAvailable ? t('updates.available') : undefined}
+        icon={<span className="relative inline-flex">
+          <Icon icon={Settings} size="sm" />
+          {updateAvailable && <span aria-hidden="true" className="absolute -end-1 -top-1 size-2 rounded-full bg-(--color-text-info)" />}
+        </span>} onClick={event => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
           event.preventDefault()
           closeDrawer()

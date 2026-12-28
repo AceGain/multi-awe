@@ -1,4 +1,4 @@
-import { Languages, Monitor, Moon, Palette, PanelTopClose, Sun } from 'lucide-react'
+import { Monitor, Moon, Sun } from 'lucide-react'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Selector } from '@astryxdesign/core/Selector'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
@@ -46,15 +46,33 @@ export default function AppearancePanel() {
   }
 
   return <>
+    <SettingsGroup title={t('settings.appearance')}>
+      <HStack data-setting="theme" justify="between" align="center" wrap="wrap" gap={3}>
+        <VStack gap={0.5}>
+          <Text weight="medium">{t('appearance.theme')}</Text>
+          <Text type="supporting" color="secondary">{hint}</Text>
+        </VStack>
+        <VStack isScrollable className="scrollable-settings max-w-full">
+          <SegmentedControl label={t('appearance.theme')} value={preferences.theme} isDisabled={disabled} onChange={updateTheme}>
+            {themes.map(({ value, label, icon: Icon }) =>
+              <SegmentedControlItem key={value} value={value} label={t(label)} icon={<Icon size={15} aria-hidden="true" />} />)}
+          </SegmentedControl>
+        </VStack>
+      </HStack>
+      <HStack data-setting="language" justify="between" align="center" wrap="wrap" gap={3}>
+        <Text weight="medium">{t('appearance.language')}</Text>
+        <VStack className="w-40 max-w-full">
+          <Selector label={t('appearance.language')} isLabelHidden value={preferences.locale} isDisabled={disabled}
+            onChange={updateLocale} options={LocaleSchema.options.map(value => ({ value, label: languageNames[value] }))} />
+        </VStack>
+      </HStack>
+    </SettingsGroup>
     {settings && <SettingsGroup title={t('settings.windowBehavior')} target="close">
       <HStack align="center" justify="between" wrap="wrap" gap={3}>
-        <HStack align="center" gap={3} className="min-w-0 grow basis-64">
-          <PanelTopClose size={18} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-          <VStack gap={0.5}>
-            <Text weight="medium">{t('settings.onClose')}</Text>
-            <Text type="supporting" color="secondary" id="close-help">{t(settings.closeBehavior === 'tray' ? 'settings.onCloseHelp' : 'settings.onExitHelp')}</Text>
-          </VStack>
-        </HStack>
+        <VStack gap={0.5} className="min-w-0 grow basis-64">
+          <Text weight="medium">{t('settings.onClose')}</Text>
+          <Text type="supporting" color="secondary" id="close-help">{t(settings.closeBehavior === 'tray' ? 'settings.onCloseHelp' : 'settings.onExitHelp')}</Text>
+        </VStack>
         <SegmentedControl label={t('settings.onClose')} aria-describedby="close-help" value={settings.closeBehavior}
           isDisabled={disabled} onChange={value => {
             if ((value === 'tray' || value === 'exit') && value !== settings.closeBehavior) void manager.saveSettings({ ...settings, closeBehavior: value })
@@ -64,31 +82,5 @@ export default function AppearancePanel() {
         </SegmentedControl>
       </HStack>
     </SettingsGroup>}
-    <SettingsGroup title={t('settings.appearance')}>
-      <HStack data-setting="theme" justify="between" align="center" wrap="wrap" gap={3}>
-        <HStack gap={3} align="center">
-          <Palette size={18} aria-hidden="true" className="text-muted-foreground" />
-          <VStack gap={0.5}>
-            <Text weight="medium">{t('appearance.theme')}</Text>
-            <Text type="supporting" color="secondary">{hint}</Text>
-          </VStack>
-        </HStack>
-        <VStack isScrollable className="scrollable-settings max-w-full">
-          <SegmentedControl label={t('appearance.theme')} value={preferences.theme} isDisabled={disabled} onChange={updateTheme}>
-            {themes.map(({ value, label, icon: Icon }) =>
-              <SegmentedControlItem key={value} value={value} label={t(label)} icon={<Icon size={15} aria-hidden="true" />} />)}
-          </SegmentedControl>
-        </VStack>
-      </HStack>
-      <HStack data-setting="language" justify="between" align="center" wrap="wrap" gap={3}>
-        <HStack gap={3} align="center"><Languages size={18} aria-hidden="true" className="text-muted-foreground" />
-          <Text weight="medium">{t('appearance.language')}</Text>
-        </HStack>
-        <VStack className="w-40 max-w-full">
-          <Selector label={t('appearance.language')} isLabelHidden value={preferences.locale} isDisabled={disabled}
-            onChange={updateLocale} options={LocaleSchema.options.map(value => ({ value, label: languageNames[value] }))} />
-        </VStack>
-      </HStack>
-    </SettingsGroup>
   </>
 }

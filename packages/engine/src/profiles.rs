@@ -91,7 +91,7 @@ pub fn save(
         if let Some(prefs) = &mut config.sources {
             require(
                 !prefs.hidden.contains(&input.app),
-                "请在本机环境恢复隐藏的源实例。",
+                "请在「设置 → 实例」恢复隐藏的源实例。",
             )?;
             prefs.pending.retain(|app| app != &input.app);
         }

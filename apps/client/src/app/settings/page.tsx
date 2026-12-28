@@ -14,7 +14,7 @@ import AppearancePanel from './AppearancePanel'
 import ShortcutsPanel from './ShortcutsPanel'
 import SessionMaintenancePanel from './SessionMaintenancePanel'
 import MaintenanceGuide from './MaintenanceGuide'
-import EnvironmentPanel from './EnvironmentPanel'
+import { AdvancedPanel, DetectionPanel } from './EnvironmentPanel'
 import CliPanel from './CliPanel'
 import SettingsDrafts from './SettingsDrafts'
 import UpdatePanel from './UpdatePanel'
@@ -25,7 +25,10 @@ import { useTranslate } from '@/i18n'
 // A result can target an asynchronously loaded form or a closed disclosure.
 function useSettingsFocus() {
   const { key, pathname, state } = useLocation()
-  const focus = state?.settingsFocus ?? (pathname === '/settings/shortcuts' ? 'shortcuts' : undefined)
+  const legacyFocus: Record<string, string> = {
+    '/settings/updates': 'updates', '/settings/environment': 'environment',
+  }
+  const focus = state?.settingsFocus ?? legacyFocus[pathname]
   useLayoutEffect(() => {
     const main = document.getElementById('main-content')
     if (!main) return
@@ -61,7 +64,7 @@ function useSettingsFocus() {
   }, [key, focus])
 }
 
-export default function SettingsPage() {
+export default function SettingsPage({ version }: { version: string }) {
   const t = useTranslate()
   const manager = useManagerStore()
   const { pathname, search, state } = useLocation()
@@ -83,7 +86,7 @@ export default function SettingsPage() {
     className="mx-auto shrink-0 px-4 py-5 sm:px-6 lg:px-9">
     <SettingsDrafts>
       <VStack as="section" key={section} aria-label={t(panel.label)} gap={5} className="@container/settings">
-        {reading ? <MaintenanceGuide /> : header}
+        {reading ? <MaintenanceGuide /> : section !== 'shortcuts' && header}
         {failed && !reading && <Banner collapsible={false} status="error" title={t('settings.configFailed')} description={manager.error}>
           <HStack gap={2} wrap="wrap">
             <Button size="sm" label={t('settings.reload')} isDisabled={manager.loading} onClick={() => manager.load()} />
@@ -91,16 +94,19 @@ export default function SettingsPage() {
               <Button size="sm" label={t('settings.restore')} isDisabled={manager.loading} onClick={() => manager.load('restore')} />}
           </HStack>
         </Banner>}
-        {section === 'general' && <><AppearancePanel /><ShortcutsPanel /></>}
+        {section === 'general' && <>
+          <AppearancePanel />
+          <AdvancedPanel />
+          <UpdatePanel version={version} />
+        </>}
         {section === 'instances' && !failed && (!desktop ? <Text>{t('settings.desktopRequired')}</Text> :
-          manager.config ? <ManagerSettings settings={manager.config.settings} /> :
+          manager.config ? <><DetectionPanel /><ManagerSettings settings={manager.config.settings} /></> :
             <Text role="status">{t('workspace.readingConfig')}</Text>)}
-        {section === 'environment' && <EnvironmentPanel />}
+        {section === 'shortcuts' && <ShortcutsPanel />}
         {section === 'cli' && <CliPanel />}
         {section === 'maintenance' && <div hidden={reading}>
           <SessionMaintenancePanel />
         </div>}
-        {section === 'updates' && <UpdatePanel />}
       </VStack>
     </SettingsDrafts>
   </VStack>

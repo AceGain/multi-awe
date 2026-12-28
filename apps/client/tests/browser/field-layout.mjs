@@ -19,3 +19,17 @@ export async function assertFieldLayout(scope, id, browseLabel) {
     assert.ok(item.top >= box.y + box.height, id + ' hint or error should be below the input')
   }
 }
+
+export async function assertProxyLayout(scope) {
+  const modes = await scope.getByRole('radiogroup', { name: '代理模式' }).boundingBox()
+  const check = await scope.getByRole('button', { name: '检查代理' }).boundingBox()
+  const center = box => box.y + box.height / 2
+  assert.ok(modes.x + modes.width < check.x && Math.abs(center(modes) - center(check)) <= 1)
+  const [ipLabel, ip, portLabel, port] = await Promise.all(['IP 地址', '端口'].flatMap(label => [
+    scope.getByText(label, { exact: true }).boundingBox(),
+    scope.getByLabel(label, { exact: true }).boundingBox(),
+  ]))
+  assert.ok(ip.y >= modes.y + modes.height && ip.width > port.width)
+  assert.ok(ipLabel.x + ipLabel.width <= ip.x && ip.x + ip.width <= portLabel.x && portLabel.x + portLabel.width <= port.x)
+  assert.ok([ipLabel, portLabel, port].every(box => Math.abs(center(box) - center(ip)) <= 1))
+}
