@@ -1,5 +1,5 @@
 mod operations;
-use crate::{AppState, commands, lifecycle};
+use crate::{AppState, commands, lifecycle, session};
 use mawe_protocol::{pipe::Endpoint, *};
 use multi_awe_engine::{error::Error, logging, models::Config};
 use operations::{Action, target};
@@ -116,6 +116,33 @@ fn engine_error(e: Error) -> Failure {
         "MultiAWE could not complete the operation. Check the manager locally.",
     )
 }
+#[test]
+fn desktop_warnings_match_the_confirmed_operation() {
+    assert_eq!(warning_key(true, "replace"), "cli.local");
+    for (impact, key) in [
+        ("hideSource", "cli.hide"),
+        ("unregisterKeepFiles", "cli.remove"),
+        ("replace", "cli.replace"),
+        ("titles", "cli.titles"),
+        ("interrupt", "cli.warning"),
+        ("requestedAction", "cli.warning"),
+    ] {
+        assert_eq!(warning_key(false, impact), key);
+    }
+}
+
+fn warning_key(form: bool, impact: &str) -> &'static str {
+    if form {
+        return "cli.local";
+    }
+    match impact {
+        "hideSource" => "cli.hide",
+        "unregisterKeepFiles" => "cli.remove",
+        "replace" => "cli.replace",
+        "titles" => "cli.titles",
+        _ => "cli.warning",
+    }
+}
 async fn config(app: &AppHandle) -> Result<Config> {
     let engine = app.state::<AppState>().engine.clone();
     tauri::async_runtime::spawn_blocking(move || engine.storage.read())
@@ -196,7 +223,7 @@ async fn run(app: &AppHandle, c: &Call, conn: &mut NamedPipeServer) -> Result<Va
         "codex list" => "titles",
         _ => "requestedAction",
     };
-    let view = json!({
+    let mut view = json!({
         "requestId": c.request_id, "command": c.command, "args": c.args, "revision": cfg.revision,
         "impact":impact,
         "target":p.map(|p|json!({"id":p.id,"name":p.name,"source":p.source,"app":p.app})),
@@ -206,6 +233,8 @@ async fn run(app: &AppHandle, c: &Call, conn: &mut NamedPipeServer) -> Result<Va
         return Ok(view);
     }
     if needs {
+        // Keep the command-line preview independent of desktop translation keys.
+        view["warningKey"] = json!(warning_key(spec.policy == Policy::Form, impact));
         approve(app, c, view, conn).await?;
         if config(app).await?.revision != cfg.revision {
             return Err(fail("CONFLICT", "Configuration changed. Preview again."));
@@ -243,13 +272,13 @@ async fn perform(app: &AppHandle, c: &Call, action: Action, cfg: &Config) -> Res
         Action::Open => {
             lifecycle::show(app);
             if let Some(id) = c.get("profile") {
-                let _ = app.emit("launch-request", vec!["--profile", id, "--details"]);
+                session::enqueue(app, session::Launch::Details(id.into()));
             }
             json!({"accepted":true})
         }
         Action::Exit => json!({"accepted":true}),
-        Action::Migration => {
-            app.emit("cli-form", json!({"command":c.command,"id":id}))
+        Action::Migration(kind) => {
+            app.emit("cli-form", json!({"kind":kind,"id":id}))
                 .map_err(|_| busy())?;
             json!({"status":"formOpened","completed":false})
         }

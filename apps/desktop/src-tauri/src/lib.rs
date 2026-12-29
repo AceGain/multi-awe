@@ -2,13 +2,14 @@ mod commands;
 mod control;
 mod lifecycle;
 mod migration_password;
+mod session;
 #[cfg(windows)]
 mod title_bar;
 mod tray;
 mod tray_chats;
 mod updates;
 mod webview;
-use multi_awe_engine::Engine;
+use multi_awe_engine::{Engine, migration::ExportSessions};
 use std::sync::{Arc, atomic::AtomicBool};
 use tauri::{Emitter, Manager};
 
@@ -34,6 +35,15 @@ pub fn run() {
     }
     tauri::Builder::default()
         .manage(control::Control::default())
+        .manage(session::Session::new(&std::env::args().collect::<Vec<_>>()))
+        .manage(Arc::new(ExportSessions::default()))
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                webview.state::<Arc<ExportSessions>>().clear();
+            }
+        })
         .on_menu_event(tray::on_menu_event)
         .on_tray_icon_event(tray::on_tray_event)
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -41,7 +51,9 @@ pub fn run() {
                 return;
             }
             lifecycle::show(app);
-            let _ = app.emit("launch-request", args);
+            if let Some(launch) = session::Launch::parse(&args) {
+                session::enqueue(app, launch);
+            }
         }))
         .invoke_handler(tauri::generate_handler![
             #[cfg(windows)]
@@ -51,16 +63,16 @@ pub fn run() {
             #[cfg(windows)]
             title_bar::show_window_system_menu,
             commands::engine_request,
-            migration_password::generate_migration_password,
+            migration_password::export_migration,
+            migration_password::discard_migration_export,
             commands::reveal_migration_package,
-            commands::startup_arguments,
+            session::take_launches,
             commands::exit_manager,
             commands::open_project_page,
             commands::set_monitor_visible,
             control::cli_paths,
             control::cli_pending,
             control::cli_answer,
-            tray::set_tray_profiles,
             updates::update_status,
             updates::check_update,
             updates::download_update,
@@ -121,6 +133,7 @@ pub fn run() {
                 close_to_tray: AtomicBool::new(close_to_tray),
             });
             tray::create(app.handle(), config.as_ref())?;
+            session::initialize(app.handle().clone());
             if let Some(window) = app.get_webview_window("main") {
                 webview::configure(&window)?;
             }

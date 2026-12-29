@@ -5,7 +5,7 @@ use std::path::Path;
 
 pub enum Action {
     Engine(Box<Request>),
-    Migration,
+    Migration(&'static str),
     Open,
     Exit,
     Chats,
@@ -88,7 +88,10 @@ pub fn plan(c: &Call, cfg: &Config, plan_revision: u32) -> Result<Action> {
                     app,
                     name: c.arg("name").into(),
                     note: c.arg("note").into(),
-                    color: c.get("color").unwrap_or("#2563EB").into(),
+                    color: c
+                        .get("color")
+                        .unwrap_or(multi_awe_engine::profiles::defaults::CLI_COLOR)
+                        .into(),
                     source: if attach { "imported" } else { "managed" }.into(),
                     root,
                     proxy: cfg.settings.default_proxy.clone(),
@@ -169,7 +172,10 @@ pub fn plan(c: &Call, cfg: &Config, plan_revision: u32) -> Result<Action> {
         "maintenance status" => GetSessionMaintenance,
         "maintenance configure" => {
             let enabled_ids = list(c.arg("ids"));
-            if !matches!(c.arg("interval-days").parse::<u8>(), Ok(1..=30)) {
+            if !matches!(
+                c.arg("interval-days").parse::<u8>(),
+                Ok(1..=MAINTENANCE_DAYS_MAX)
+            ) {
                 return Err(invalid());
             }
             if !enabled_ids
@@ -214,9 +220,9 @@ pub fn plan(c: &Call, cfg: &Config, plan_revision: u32) -> Result<Action> {
         }
         "manager open" => return Ok(Action::Open),
         "manager exit" => return Ok(Action::Exit),
-        "migration export" | "migration import" | "migration update-login" => {
-            return Ok(Action::Migration);
-        }
+        "migration export" => return Ok(Action::Migration("export")),
+        "migration import" => return Ok(Action::Migration("import")),
+        "migration update-login" => return Ok(Action::Migration("updateLogin")),
         "codex list" | "codex open" | "codex new" => {
             if profile()?.app != CHATGPT || profile()?.source == "default" {
                 return Err(fail(
@@ -266,12 +272,17 @@ pub fn project(c: &Call, cfg: &Config, v: Value) -> Result<Value> {
                 "instances":profiles
             });
             if matches!(c.command.as_str(), "status" | "process list") {
-                data["processes"] = Value::Array(rows("processes")
-                    .filter(|x| profiles.iter().any(|p|x["profileId"]==p["id"]))
-                    .map(|x| json!({
-                        "profileId":x["profileId"], "pid":x["pid"], "role":x["role"],
-                        "memory":x["memory"], "cpu":x["cpu"]
-                    })).collect());
+                data["processes"] = Value::Array(
+                    rows("processes")
+                        .filter(|x| profiles.iter().any(|p| x["profileId"] == p["id"]))
+                        .map(|x| {
+                            json!({
+                                "profileId":x["profileId"], "pid":x["pid"], "role":x["role"],
+                                "memory":x["memory"], "cpu":x["cpu"]
+                            })
+                        })
+                        .collect(),
+                );
             }
             data
         }
@@ -443,10 +454,13 @@ mod tests {
         assert_eq!(profile.name, "Renamed");
         assert_eq!(profile.root, "C:/secret");
         assert_eq!(profile.note, "private");
-        for command in ["migration export", "migration update-login"] {
+        for (command, kind) in [
+            ("migration export", "export"),
+            ("migration update-login", "updateLogin"),
+        ] {
             let c = call(command, &[("id", "a")]);
             assert_eq!(c.validate().unwrap().policy, Policy::Form);
-            assert!(matches!(plan(&c, &cfg, 0), Ok(Action::Migration)));
+            assert!(matches!(plan(&c, &cfg, 0), Ok(Action::Migration(actual)) if actual == kind));
         }
     }
     #[test]

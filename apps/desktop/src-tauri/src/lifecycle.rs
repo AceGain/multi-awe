@@ -49,7 +49,8 @@ pub fn show(app: &tauri::AppHandle) {
             return;
         }
         app.state::<AppState>().engine.set_visible(true);
-        let _ = app.emit("manager-visible", ());
+        let restored = app.state::<crate::session::Session>().show();
+        let _ = app.emit("manager-visible", restored);
     }
 }
 
@@ -66,8 +67,8 @@ pub fn on_window_event(window: &Window, event: &tauri::WindowEvent) {
                     log::warn!("Could not hide the manager window: {error}");
                     return;
                 }
+                window.state::<crate::session::Session>().hide();
                 state.engine.set_visible(false);
-                let _ = window.emit("hidden-to-tray", ());
             }
         }
         tauri::WindowEvent::Focused(true) => {

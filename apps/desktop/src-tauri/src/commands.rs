@@ -1,53 +1,65 @@
-use crate::{AppState, tray_chats};
+use crate::{AppState, session::Session, tray, tray_chats};
 use multi_awe_engine::{Request, error::Error, profiles};
 use serde_json::Value;
-use std::sync::atomic::Ordering;
 use tauri::Manager;
 #[tauri::command]
 pub async fn engine_request(
     app: tauri::AppHandle,
     request: Request,
     expected_revision: Option<u32>,
+    launch_after: Option<bool>,
 ) -> Result<Value, Error> {
-    // The first GUI discovery creates the source records. Publishing the pipe
-    // earlier can report an empty inventory to the CLI that started us.
-    static LISTENER: std::sync::Once = std::sync::Once::new();
-    let discovery = matches!(request, Request::DiscoverSources);
-    let response = dispatch(app.clone(), request, expected_revision).await;
-    if discovery {
-        LISTENER.call_once(|| crate::control::start(app));
+    if matches!(request, Request::DiscoverSources)
+        && expected_revision.is_none()
+        && let Some(initial) = app.state::<Session>().initial()
+        && let Ok(result) = initial.await
+    {
+        return result;
     }
-    response
+    dispatch_inner(
+        app,
+        request,
+        expected_revision,
+        launch_after.unwrap_or(false),
+    )
+    .await
 }
 pub(crate) async fn dispatch(
     app: tauri::AppHandle,
     request: Request,
     expected_revision: Option<u32>,
 ) -> Result<Value, Error> {
+    dispatch_inner(app, request, expected_revision, false).await
+}
+
+async fn dispatch_inner(
+    app: tauri::AppHandle,
+    request: Request,
+    expected_revision: Option<u32>,
+    launch_after: bool,
+) -> Result<Value, Error> {
     let state = app.state::<AppState>();
     if matches!(request, Request::Start { .. } | Request::Restart { .. }) {
         state.companion.ensure_running(|| true);
     }
     let engine = state.engine.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        engine.execute_checked(request, expected_revision)
+    let companion = state.companion.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = if launch_after {
+            engine.execute_with_launch(request, expected_revision, |start| {
+                companion.ensure_running(|| true);
+                engine.execute(start)
+            })
+        } else {
+            engine.execute_checked(request, expected_revision)
+        }?;
+        if result.get("config").is_some() || result.get("settings").is_some() {
+            tray::sync_manager(&app);
+        }
+        Ok(result)
     })
     .await
-    .map_err(|e| Error::new(e.to_string()))??;
-    if let Some(mode) = result
-        .pointer("/config/settings/closeBehavior")
-        .or_else(|| result.pointer("/settings/closeBehavior"))
-        .and_then(Value::as_str)
-    {
-        app.state::<AppState>()
-            .close_to_tray
-            .store(mode == "tray", Ordering::Relaxed);
-    }
-    Ok(result)
-}
-#[tauri::command]
-pub fn startup_arguments() -> Vec<String> {
-    std::env::args().collect()
+    .map_err(|e| Error::new(e.to_string()))?
 }
 #[tauri::command]
 pub fn exit_manager(app: tauri::AppHandle) {
@@ -105,7 +117,9 @@ pub fn open_project_page(page: &str) -> Result<(), Error> {
 
 #[tauri::command]
 pub fn set_monitor_visible(app: tauri::AppHandle, visible: bool) {
-    app.state::<AppState>().engine.set_visible(visible)
+    app.state::<AppState>()
+        .engine
+        .set_visible(app.state::<Session>().visible(visible))
 }
 
 pub(crate) async fn recent_codex_chats(

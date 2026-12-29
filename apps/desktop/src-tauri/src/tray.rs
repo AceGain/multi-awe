@@ -1,4 +1,4 @@
-use crate::{AppState, lifecycle, tray_chats};
+use crate::{AppState, lifecycle, session, tray_chats};
 use multi_awe_engine::{
     Engine, Request, Storage,
     helpers::appearance_paused,
@@ -103,7 +103,7 @@ pub(crate) fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         _ => {
             if let Some(profile) = id.strip_prefix("profile:") {
                 lifecycle::show(app);
-                let _ = app.emit("launch-request", vec!["--profile", profile, "--focus"]);
+                session::enqueue(app, session::Launch::FocusOrStart(profile.into()));
             }
         }
     }
@@ -142,21 +142,63 @@ pub(crate) fn create(app: &AppHandle, config: Option<&Config>) -> tauri::Result<
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
+    app.manage(Mutex::new(ManagerMenu::new(profiles, locale)));
     Ok(())
 }
 
-#[tauri::command]
-pub fn set_tray_profiles(app: AppHandle) -> Result<(), String> {
-    let engine = &app.state::<AppState>().engine;
-    let config = engine.storage.read().map_err(|error| error.message)?;
+#[derive(Debug, PartialEq, Eq)]
+struct ManagerMenu {
+    locale: Locale,
+    entries: Vec<(String, String)>,
+}
+
+impl ManagerMenu {
+    fn new(profiles: &[Profile], locale: Locale) -> Self {
+        Self {
+            locale,
+            entries: profiles
+                .iter()
+                .map(|p| (p.id.clone(), p.name.clone()))
+                .collect(),
+        }
+    }
+}
+
+// Config writes and bootstrap responses from the GUI and CLI share this path.
+// Reload under the menu lock so a late auto-launch result cannot undo a newer menu.
+pub(crate) fn sync_manager(app: &AppHandle) {
+    let menu = app.state::<Mutex<ManagerMenu>>();
+    let mut previous = menu.lock().unwrap();
+    let state = app.state::<AppState>();
+    let config = match state.engine.storage.read() {
+        Ok(config) => config,
+        Err(error) => {
+            let _ = app.emit("tray-error", error);
+            return;
+        }
+    };
+    state.close_to_tray.store(
+        config.settings.close_behavior == "tray",
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let current = ManagerMenu::new(&config.profiles, config.settings.locale);
+    if *previous == current {
+        return;
+    }
+    match apply_manager_menu(app, &config) {
+        Ok(()) => *previous = current,
+        Err(error) => {
+            let _ = app.emit("tray-error", error.to_string());
+        }
+    }
+}
+
+fn apply_manager_menu(app: &AppHandle, config: &Config) -> tauri::Result<()> {
     if let Some(tray) = app.tray_by_id(MANAGER) {
         let locale = config.settings.locale;
-        let menu =
-            manager_menu(&app, &config.profiles, locale).map_err(|error| error.to_string())?;
-        tray.set_menu(Some(menu))
-            .map_err(|error| error.to_string())?;
-        tray.set_tooltip(Some(manager_tooltip(locale)))
-            .map_err(|error| error.to_string())?;
+        let menu = manager_menu(app, &config.profiles, locale)?;
+        tray.set_menu(Some(menu))?;
+        tray.set_tooltip(Some(manager_tooltip(locale)))?;
     }
     Ok(())
 }
@@ -627,6 +669,37 @@ fn message_box(text: &str, style: u32) -> i32 {
 mod tests {
     use super::*;
     use multi_awe_engine::models::{ANTIGRAVITY, CLAUDE};
+
+    #[test]
+    fn manager_menu_tracks_only_the_displayed_names_order_identity_and_locale() {
+        let mut profiles: Vec<Profile> = ["one", "two"]
+            .into_iter()
+            .map(|id| {
+                serde_json::from_value(serde_json::json!({
+                    "id":id, "app":CHATGPT, "source":"default", "root":"", "name":id,
+                    "color":"#ab1234", "note":"", "createdAt":"", "proxy":{"mode":"system","url":""}
+                }))
+                .unwrap()
+            })
+            .collect();
+        let menu = |profiles: &[Profile]| ManagerMenu::new(profiles, Locale::default());
+        let initial = menu(&profiles);
+        profiles[0].input.note = "unrelated".into();
+        assert_eq!(initial, menu(&profiles));
+        assert_ne!(
+            initial,
+            ManagerMenu::new(&profiles, Locale::AmericanEnglish)
+        );
+        profiles.reverse();
+        assert_ne!(initial, menu(&profiles));
+        profiles.reverse();
+        profiles[0].input.name = "renamed".into();
+        assert_ne!(initial, menu(&profiles));
+        profiles[0].input.name = "one".into();
+        profiles[0].id = "replacement".into();
+        assert_ne!(initial, menu(&profiles));
+        assert_ne!(initial, menu(&profiles[1..]));
+    }
 
     #[test]
     fn only_independent_tray_icons_use_the_same_pixels_as_the_profile_shortcut() {
