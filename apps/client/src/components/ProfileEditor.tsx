@@ -4,7 +4,7 @@ import { chooseDirectory, native } from '@/services/native'
 import { notify } from '@/services/notifications'
 import { useManagerStore } from '@/stores/manager'
 import { suggestProfileName } from '@/lib/profile-name'
-import ProfileEditorForm from './ProfileEditorForm'
+import { ProfileEditorForm } from './InstanceForms'
 import { useTranslate } from '@/i18n'
 
 export interface EditorOptions {

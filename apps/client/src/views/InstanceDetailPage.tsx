@@ -11,8 +11,7 @@ import {
   type LogEntry, type ProcessInfo, type Profile, type ProfileRuntime,
 } from '@multi-awe/shared'
 import InstanceProcessTable from '@/components/InstanceProcessTable'
-import InstanceExportDialog from '@/components/InstanceExportDialog'
-import InstanceLoginUpdateDialog from '@/components/InstanceLoginUpdateDialog'
+import { InstanceExportDialog, InstanceLoginUpdateDialog } from '@/components/InstanceForms'
 import { notify } from '@/services/notifications'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useTranslate } from '@/i18n'

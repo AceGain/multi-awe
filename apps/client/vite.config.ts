@@ -8,6 +8,20 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   clearScreen: false,
   assetsInclude: ['**/licenses/*.txt'],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /[\\/]node_modules[\\/](?:react|react-dom|react-router|scheduler)[\\/]/ },
+            { name: 'i18n', test: /[\\/](?:intl-messageformat|i18n[\\/](?:messages|generated-locales))[\\/]/ },
+            // Keep components used only by lazy pages and forms out of the initial UI bundle.
+            { name: 'astryx', test: /[\\/]node_modules[\\/]@astryxdesign[\\/]/, tags: ['$initial'], minShareCount: 2 },
+          ],
+        },
+      },
+    },
+  },
   plugins: [
     react(), tailwindcss(),
     {

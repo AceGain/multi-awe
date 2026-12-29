@@ -5,8 +5,7 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Button } from '@astryxdesign/core/Button'
 import { useTranslate } from '@/i18n'
 import { getManagerStore, useManagerStore } from '@/stores/manager'
-import InstanceExportDialog from './InstanceExportDialog'
-import InstanceLoginUpdateDialog from './InstanceLoginUpdateDialog'
+import { InstanceExportDialog, InstanceLoginUpdateDialog } from './InstanceForms'
 import ProfileEditor from './ProfileEditor'
 
 type Pending = {
