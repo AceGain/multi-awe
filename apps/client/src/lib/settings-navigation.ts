@@ -7,6 +7,7 @@ export const settingsPaths = {
   shortcuts: '/settings/shortcuts',
   maintenance: '/settings/maintenance',
   cli: '/settings/cli',
+  about: '/settings/about',
 } as const
 
 export type SettingsSection = keyof typeof settingsPaths

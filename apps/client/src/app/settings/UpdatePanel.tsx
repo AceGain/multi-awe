@@ -1,36 +1,11 @@
-import { ArrowUpRight, ChevronDown } from 'lucide-react'
-import { desktop } from '@/services/native'
 import { useState } from 'react'
+import { ChevronDown, Download, RefreshCw } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { Button } from '@astryxdesign/core/Button'
-import { HStack, VStack } from '@astryxdesign/core/Stack'
-import { Text } from '@astryxdesign/core/Text'
-import { SettingsGroup } from '@/components/SettingsRow'
+import { desktop } from '@/services/native'
 import { getManagerStore } from '@/stores/manager'
-import { hasUpdate, useUpdateStore } from '@/stores/updates'
+import { hasUpdate, type UpdateStatus } from '@/stores/updates'
 import { useTranslate } from '@/i18n'
-
-const resources = [
-  ['releases', 'settings.releases', 'releases'],
-  ['guide', 'settings.guide', 'blob/main/docs/user-guide.md'],
-  ['privacy', 'settings.privacy', 'blob/main/docs/privacy-policy.md'],
-] as const
-
-export default function UpdatePanel({ version }: { version: string }) {
-  const t = useTranslate()
-  const manager = getManagerStore()
-  return <SettingsGroup title={t('settings.about')}>
-    <VStack gap={2} data-setting="updates"><VersionDetails fallbackVersion={version} /></VStack>
-    <HStack align="center" wrap="wrap" gap={2}>
-      {resources.map(([id, label, path]) => <span key={id} data-setting={id}>
-        <Button size="sm" variant="ghost" label={t(label)} endContent={<ArrowUpRight size={14} />} onClick={() => {
-          if (desktop) void invoke('open_project_page', { page: id }).catch(manager.report)
-          else window.open('https://github.com/AceGain/multi-awe/' + path, '_blank', 'noopener,noreferrer')
-        }} />
-      </span>)}
-    </HStack>
-  </SettingsGroup>
-}
 
 // Render the headings and bullets used in the release feed as plain React text.
 function ReleaseNotes({ notes }: { notes: string }) {
@@ -51,15 +26,12 @@ function ReleaseNotes({ notes }: { notes: string }) {
   </details>
 }
 
-function VersionDetails({ fallbackVersion }: { fallbackVersion: string }) {
+export default function UpdatePanel({ status }: { status: UpdateStatus | null }) {
   const t = useTranslate()
-  const { status } = useUpdateStore()
   const [requested, setRequested] = useState(false)
   const [message, setMessage] = useState('')
 
-  const { phase, version, notes, currentVersion, total, downloaded, detail } = status ?? {
-    phase: 'unconfigured', currentVersion: fallbackVersion, version: null, notes: null, total: null, downloaded: 0, detail: null,
-  }
+  const { phase = 'unconfigured', version, notes, total, downloaded, detail } = status ?? {}
   const working = phase === 'checking' || phase === 'downloading' || phase === 'installing'
   const offer = hasUpdate(status)
 
@@ -93,18 +65,23 @@ function VersionDetails({ fallbackVersion }: { fallbackVersion: string }) {
     }
   }
 
-  return <>
-    <HStack align="center" justify="between" wrap="wrap" gap={3}>
-      <VStack gap={1} className="grow">
-        <Text weight="semibold" className="tabular-nums">MultiAWE {currentVersion}</Text>
-        <Text type="supporting" color="secondary" aria-live="polite">{t(`updates.phase.${phase}`, { version })}</Text>
-      </VStack>
-      {offer ? <Button size="sm" variant="primary" label={t('updates.apply')} isDisabled={requested} onClick={() => void apply()} />
-        : phase !== 'unconfigured' && !working && <Button size="sm" label={t('updates.check')} isDisabled={requested} onClick={() => void check()} />}
-    </HStack>
+  return <div data-setting="updates" className="-mx-2 grid grid-cols-1 gap-3 border-b px-2 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="grid min-w-0 grow basis-64 gap-1">
+        <p className="flex items-center gap-1.5 text-sm font-medium" aria-live="polite">
+          {desktop ? t(`updates.phase.${phase}`, { version }) : t('workspace.browserPreview')}
+          {working && <RefreshCw size={16} className="motion-safe:animate-spin" aria-hidden="true" />}
+        </p>
+        {phase !== 'unconfigured' && <p className="text-xs leading-5 text-muted-foreground">{t('about.updateSchedule')}</p>}
+      </div>
+      {offer ? <Button variant="primary" icon={<Download size={15} />} label={t('updates.apply')} isDisabled={requested}
+        onClick={() => void apply()} />
+        : phase !== 'unconfigured' && !working && <Button icon={<RefreshCw size={15} />} label={t('updates.check')} isDisabled={requested}
+          onClick={() => void check()} />}
+    </div>
     {phase === 'downloading' && <progress className="w-full" aria-label={t('updates.phase.downloading', { version })}
       max={total || undefined} value={total ? downloaded : undefined} />}
     {(message || detail) && <p className="break-words text-sm" role="status">{message || detail}</p>}
     {offer && notes && <ReleaseNotes notes={notes} />}
-  </>
+  </div>
 }

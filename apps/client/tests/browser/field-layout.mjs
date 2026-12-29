@@ -1,5 +1,16 @@
 import assert from 'node:assert/strict'
 
+export async function assertNoFrame(row) {
+  await row.waitFor()
+  assert.equal(await row.evaluate(el => {
+    for (let node = el; node && node.id !== 'main-content'; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      if (parseFloat(style.borderLeftWidth) && parseFloat(style.borderRightWidth)) return true
+    }
+    return false
+  }), false, row.toString())
+}
+
 export async function assertFieldLayout(scope, id, browseLabel) {
   const input = scope.locator('#' + id)
   const box = await input.boundingBox()

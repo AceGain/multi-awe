@@ -55,7 +55,7 @@ export default function AppNotifications({ inSettings }: { inSettings: boolean }
     notify.info(t('updates.phase.available', { version: update.version }), {
       id: 'desktop-update',
       duration: 10000,
-      action: { label: t('updates.title'), onClick: () => latestOpenSettings.current('general', 'updates') },
+      action: { label: t('updates.title'), onClick: () => latestOpenSettings.current('about', 'updates') },
     })
   }, [t, update, inSettings])
 

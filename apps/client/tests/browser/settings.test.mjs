@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from './workspace.mjs'
-import { assertFieldLayout, assertProxyLayout } from './field-layout.mjs'
+import { assertFieldLayout, assertNoFrame, assertProxyLayout } from './field-layout.mjs'
 
 function installSettingsFixture(options = {}) {
   let update = options.update
@@ -78,23 +78,12 @@ test('恢复默认设置需要确认，同时恢复常规表单、外观和快�
   await page.getByRole('link', { name: '测试 A', exact: true }).waitFor()
 })
 
-test('「常规」和「实例」去掉设置分组外框，侧栏直接打开快捷键', async ({ openWorkspace }) => {
+test('设置分组无外框，侧栏可独立打开快捷键和关于', async ({ openWorkspace }) => {
   const page = await openWorkspace({ path: '/settings' })
   const nav = page.getByRole('navigation', { name: '设置分类' })
   const main = page.locator('#main-content')
-  async function assertNoFrame(selector) {
-    const row = main.locator(selector)
-    await row.waitFor()
-    assert.equal(await row.evaluate(el => {
-      for (let node = el; node && node.id !== 'main-content'; node = node.parentElement) {
-        const style = getComputedStyle(node)
-        if (parseFloat(style.borderLeftWidth) && parseFloat(style.borderRightWidth)) return true
-      }
-      return false
-    }), false, selector)
-  }
-  for (const name of ['theme', 'language', 'close', 'advanced', 'updates']) {
-    await assertNoFrame('[data-setting="' + name + '"]')
+  for (const name of ['theme', 'language', 'close', 'advanced']) {
+    await assertNoFrame(main.locator('[data-setting="' + name + '"]'))
   }
   assert.equal(await main.getByText('快捷键', { exact: true }).count(), 0)
   const left = (await main.getByRole('heading', { name: '外观与语言' }).boundingBox()).x
@@ -104,16 +93,31 @@ test('「常规」和「实例」去掉设置分组外框，侧栏直接打开�
   }
   assert.equal(await main.locator('[data-setting="theme"] [role="radio"] svg').count(), 3)
   await main.getByRole('combobox', { name: /界面语言/ }).waitFor()
-  await main.getByRole('button', { name: '版本记录' }).locator('svg').waitFor()
+  assert.equal(await main.locator('[data-setting="updates"], [data-setting="releases"]').count(), 0)
   await nav.getByRole('button', { name: '实例', exact: true }).click()
-  await assertNoFrame('[data-setting="root"]')
+  await assertNoFrame(main.locator('[data-setting="root"]'))
   const browse = main.getByRole('button', { name: '选择默认资料目录' })
   await browse.locator('svg').waitFor()
   await main.getByRole('button', { name: '重新检测' }).locator('svg').waitFor()
   await nav.getByRole('button', { name: '快捷键', exact: true }).click()
   await page.waitForURL('**/#/settings/shortcuts')
-  await assertNoFrame('[data-setting="key-search"]')
   await main.getByRole('button', { name: '修改“打开设置”的快捷键' }).waitFor()
+  const about = nav.getByRole('button', { name: '关于', exact: true })
+  await about.click()
+  await page.waitForURL('**/#/settings/about')
+  assert.equal(await about.getAttribute('aria-current'), 'page')
+  await main.getByRole('heading', { name: '关于', level: 2 }).waitFor()
+  assert.deepEqual(await main.getByRole('heading', { level: 3 }).allTextContents(),
+    ['MultiAWE 1.5.0', '版本与更新', '帮助与反馈', '开源与隐私'])
+  await assertNoFrame(main.locator('[data-setting="updates"]'))
+  const updates = main.getByRole('region', { name: '版本与更新' })
+  await updates.getByRole('button', { name: '版本记录' }).locator('svg.lucide-arrow-up-right').waitFor()
+  for (const label of ['版本记录', '使用指南', '反馈问题', 'GitHub 仓库', '隐私政策', '开源许可与致谢']) {
+    const row = main.getByRole('button', { name: label, exact: true })
+    assert.equal(await row.locator('svg').count(), 1, label)
+    assert.equal((await row.getByText(label, { exact: true }).boundingBox()).x, left, label)
+  }
+  assert.equal(await main.locator('[data-setting="theme"]').count(), 0)
 })
 
 test('快捷键独立页面直接显示全部命令，窄屏可通过抽屉搜索更新', async ({ openWorkspace }) => {
@@ -132,26 +136,37 @@ test('快捷键独立页面直接显示全部命令，窄屏可通过抽屉搜�
   assert.ok(input.width <= 976 && input.width > 700)
   assert.ok(Math.abs(input.x + input.width / 2 - content.x - content.width / 2) < 16)
   assert.equal(await keys.getByRole('button', { name: /修改.*快捷键/ }).count(), 4)
-  await keys.getByRole('heading', { name: '快捷键', level: 2 }).waitFor()
+  const heading = keys.getByRole('heading', { name: '快捷键', level: 2 })
+  async function checkRows() {
+    const left = (await heading.boundingBox()).x
+    for (const label of ['新增实例', '搜索实例和页面', '打开实例列表', '打开设置']) {
+      const text = keys.getByText(label, { exact: true })
+      await assertNoFrame(text)
+      assert.equal((await text.boundingBox()).x, left, label)
+    }
+  }
+  await checkRows()
   assert.equal(await keys.locator('details').count(), 0)
   assert.equal(await keys.getByRole('button', { name: /修改.*快捷键/ }).locator('svg').count(), 4)
   assert.equal(await page.getByRole('button', { name: '快捷键', exact: true }).getAttribute('aria-current'), 'page')
   await keys.getByRole('button', { name: '恢复默认快捷键' }).waitFor()
   await page.setViewportSize({ width: 390, height: 650 })
+  await page.getByRole('navigation', { name: '设置分类' }).waitFor({ state: 'hidden' })
+  await checkRows()
   assert.ok(await main.evaluate(el => el.scrollWidth <= el.clientWidth))
   await page.locator('.window-titlebar').getByRole('button', { name: '展开或折叠侧栏' }).click()
   const nav = page.getByRole('dialog').getByRole('navigation')
   const filter = nav.getByRole('combobox', { name: '搜索设置' })
   await filter.fill('更新')
   await filter.press('Enter')
-  await page.waitForURL('**/#/settings')
+  await page.waitForURL('**/#/settings/about')
   await main.getByRole('heading', { name: '关于', exact: true }).waitFor()
   await main.locator('[data-setting="updates"][data-located]').waitFor()
   assert.equal((await main.boundingBox()).y, titleBar.y + titleBar.height)
   assert.ok(await main.evaluate(el => el.scrollWidth <= el.clientWidth))
 })
 
-test('设置显示五个分类，搜索可定位并复制 CLI 和 Skill 各自的路径', async ({ openWorkspace }) => {
+test('设置显示六个分类，搜索可定位并复制 CLI 和 Skill 各自的路径', async ({ openWorkspace }) => {
   const cliPaths = {
     path: String.raw`C:\Program Files\MultiAWE\cli\mawe.exe`,
     skill: String.raw`C:\Program Files\MultiAWE\skills\multiawe`,
@@ -161,7 +176,7 @@ test('设置显示五个分类，搜索可定位并复制 CLI 和 Skill 各自�
   const nav = page.getByRole('navigation', { name: '设置分类' })
   const integrations = nav.getByRole('button', { name: 'AI集成' })
   assert.equal(await integrations.getAttribute('aria-current'), 'page')
-  assert.deepEqual(await nav.getByRole('button').allTextContents(), ['返回工作区', '常规', '实例', '快捷键', '登录维护', 'AI集成'])
+  assert.deepEqual(await nav.getByRole('button').allTextContents(), ['返回工作区', '常规', '实例', '快捷键', '登录维护', 'AI集成', '关于'])
   const search = nav.getByRole('combobox', { name: '搜索设置' })
   await search.fill('AI集成')
   assert.equal(await nav.getByRole('option').count(), 4)
@@ -177,6 +192,12 @@ test('设置显示五个分类，搜索可定位并复制 CLI 和 Skill 各自�
     const group = settings.getByRole('region', { name: term, exact: true })
     const copy = group.getByRole('button', { name: '复制 ' + term + ' 路径' })
     await group.locator('[data-located]').filter({ hasText: path }).waitFor()
+    const example = group.getByText(term === 'CLI' ? '在 PowerShell 中使用 CLI' : '在 AI 客户端中使用 Skill')
+    const pathText = group.getByText(path, { exact: true })
+    await assertNoFrame(pathText)
+    const left = (await group.getByRole('heading', { name: term, exact: true }).boundingBox()).x
+    assert.equal((await pathText.boundingBox()).x, left)
+    assert.equal((await example.boundingBox()).x, left)
     assert.ok(await copy.evaluate(el => el === document.activeElement))
     await copy.click()
     await settings.getByRole('button', { name: '已复制' }).waitFor()
@@ -219,7 +240,58 @@ test('浏览器模式不显示 AI集成菜单和搜索结果', async ({ openWork
   assert.equal(await nav.getByRole('option').count(), 0)
 })
 
-test('更新通知直接定位常规中的关于，更新失败可重试', async ({ openWorkspace }) => {
+test('关于页在宽屏和窄屏下顶部背景透明，各分组左对齐并纵向排列', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path: '/settings/about' })
+  const about = page.getByRole('region', { name: '关于', exact: true })
+  const header = about.locator('header')
+  for (const width of [1440, 1100, 390]) {
+    await page.setViewportSize({ width, height: 760 })
+    const help = await about.getByRole('region', { name: '帮助与反馈' }).boundingBox()
+    const project = await about.getByRole('region', { name: '开源与隐私' }).boundingBox()
+    assert.equal(await header.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)')
+    assert.equal((await header.locator('img').boundingBox()).x, help.x)
+    assert.ok(project.y >= help.y + help.height, String(width))
+    assert.equal(project.x, help.x)
+    assert.equal(project.width, help.width)
+  }
+})
+
+test('关于页的版本记录、帮助、反馈和项目链接支持搜索定位', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path: '/settings', initialize: installSettingsFixture })
+  const nav = page.getByRole('navigation', { name: '设置分类' })
+  const search = nav.getByRole('combobox', { name: '搜索设置' })
+  const about = page.getByRole('region', { name: '关于', exact: true })
+  for (const label of ['版本记录', '使用指南', '隐私政策', '反馈问题', 'GitHub 仓库']) {
+    await search.fill(label)
+    await nav.getByRole('option').getByText('关于', { exact: true }).waitFor()
+    assert.equal(await nav.getByRole('option').locator('svg').count(), 1, label)
+    await search.press('Enter')
+    await page.waitForURL('**/#/settings/about')
+    await about.locator('[data-located]').getByRole('button', { name: label }).click()
+  }
+  assert.deepEqual(await page.evaluate(() => window.settingsCalls.filter(c => c.cmd === 'open_project_page').map(c => c.args.page)),
+    ['releases', 'guide', 'privacy', 'issues', 'repository'])
+})
+
+test('关于页可离线切换开源许可，窄屏和浏览器预览不依赖桌面接口', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path: '/settings/about', desktop: false, viewport: { width: 390, height: 650 } })
+  const about = page.getByRole('region', { name: '关于', exact: true })
+  await about.getByText('浏览器预览', { exact: true }).waitFor()
+  assert.equal(await about.getByRole('button', { name: '检查更新' }).count(), 0)
+  await page.context().setOffline(true)
+  await about.getByRole('button', { name: '开源许可与致谢' }).click()
+  const dialog = page.getByRole('dialog', { name: '开源许可与致谢' })
+  const text = dialog.getByRole('article')
+  assert.match(await text.textContent(), /Copyright \(c\) 2026 AceGain/)
+  await dialog.getByRole('combobox', { name: /项目或组件/ }).click()
+  await page.getByRole('option', { name: /Figtree/ }).click()
+  await text.filter({ hasText: 'SIL OPEN FONT LICENSE' }).waitFor()
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+})
+
+test('更新通知和新版本提示指向关于页，更新失败可重试', async ({ openWorkspace }) => {
   const page = await openWorkspace({ initialize: installSettingsFixture, fixture: {
     update: { revision: 1, currentVersion: '1.8.0', phase: 'available', version: '1.8.1', notes: '## 修复示例\n- 修复路径', downloaded: 0, total: null, detail: null },
     failDownload: true,
@@ -227,7 +299,10 @@ test('更新通知直接定位常规中的关于，更新失败可重试', async
   const entry = page.getByRole('link', { name: '设置', exact: true })
   assert.equal(await entry.getAttribute('aria-description'), '有新版本')
   await page.getByRole('button', { name: '版本与更新' }).click()
-  await page.waitForURL('**/#/settings')
+  await page.waitForURL('**/#/settings/about')
+  const about = page.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: '关于' })
+  await about.getByRole('img', { name: '有新版本' }).waitFor()
+  assert.equal(await about.getAttribute('aria-current'), 'page')
   const updates = page.getByRole('region', { name: '关于', exact: true })
   await updates.locator('[data-setting="updates"][data-located]').waitFor()
   await updates.getByText('MultiAWE 1.8.0', { exact: true }).waitFor()
@@ -266,15 +341,17 @@ test('搜索新旧设置名称都显示精简后的标签', async ({ openWorkspa
   await page.getByRole('radiogroup', { name: '代理模式', exact: true }).waitFor()
 })
 
-test('旧更新链接和配置与日志搜索能定位到常规下的对应行', async ({ openWorkspace }) => {
+test('旧更新链接打开关于页，搜索运行日志回到常规页', async ({ openWorkspace }) => {
   const page = await openWorkspace({ path: '/settings/updates', initialize: installSettingsFixture,
     fixture: { update: { revision: 1, currentVersion: '2.3.1', phase: 'current' } } })
-  const updates = page.locator('[data-setting="updates"][data-located]')
+  const updates = page.getByRole('region', { name: '关于', exact: true }).locator('[data-setting="updates"][data-located]')
   await updates.getByRole('button', { name: '检查更新' }).click()
+  assert.equal(await updates.locator('[aria-live="polite"] svg').count(), 0)
   assert.ok(await page.evaluate(() => window.settingsCalls.some(call => call.cmd === 'check_update')))
   const search = page.getByRole('combobox', { name: '搜索设置' })
   await search.fill('运行日志')
   await search.press('Enter')
+  await page.waitForURL('**/#/settings')
   await page.locator('[data-setting="logs"][data-located]').getByRole('button', { name: '打开日志' }).click()
   assert.ok(await page.evaluate(() => window.testRequests.some(r => r.action === 'openFolder' && r.target === 'logs')))
 })

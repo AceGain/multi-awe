@@ -42,12 +42,11 @@ export default function CliPanel() {
   // PowerShell treats both straight and curly apostrophes as quote delimiters.
   const command = `& '${paths.path.replace(/['‘’‚‛]/g, quote => quote + quote)}' instance list`
   return integrations.map(({ title, path, example }) => {
-    const Icon = path.icon
     const location = paths[path.key]
     const isCommand = example.id === 'cli-command'
     const value = isCommand ? command : t('cli.prompt')
-    return <SettingsGroup key={title} title={title} framed>
-      <SettingsItem target={path.id} icon={<Icon size={18} />} label={t(path.label)}
+    return <SettingsGroup key={title} title={title}>
+      <SettingsItem target={path.id} label={t(path.label)}
         description={<Text type="supporting" color="secondary" className="select-text break-all">{location}</Text>}
         end={<Button size="sm" label={t(copied === path.id ? 'cli.copied' : path.description)} onClick={() => void copy(path.id, location)} />} />
       <VStack gap={2} data-setting={example.id}>

@@ -1,6 +1,6 @@
 // Adapted from the Astryx settings-dialog template, © Meta Platforms, Inc. and affiliates.
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ChevronRight, Clock, Folder, FolderOpen, Keyboard, Languages, Monitor, Network, Paintbrush, PanelTopClose, RefreshCw, Search } from 'lucide-react'
+import { ChevronRight, Search } from 'lucide-react'
 import { Icon } from '@astryxdesign/core/Icon'
 import { ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
@@ -10,27 +10,27 @@ import { navigationActions, shortcutLabels, shortcutLabel } from '@/lib/navigati
 import { usePreferencesStore } from '@/stores/preferences'
 import { createCommandSource } from '@/lib/command-search'
 import type { SettingsSection } from '@/lib/settings-navigation'
-import { integrations, panels, sectionIds } from './panels'
+import { aboutGroups, integrations, panels, sectionIds } from './panels'
 import { useTranslate, type MessageKey } from '@/i18n'
 
 const settings = [
-  { id: 'shortcuts', panel: 'shortcuts', label: 'shortcuts.title', icon: Keyboard, description: 'shortcuts.description' },
-  { id: 'language', panel: 'general', label: 'appearance.language', icon: Languages, description: 'appearance.languageDescription' },
-  { id: 'theme', panel: 'general', label: 'appearance.theme', icon: Paintbrush, description: 'settings.searchTheme' },
-  { id: 'close', panel: 'general', label: 'settings.windowBehavior', icon: PanelTopClose, description: 'settings.searchClose' },
-  { id: 'root', panel: 'instances', label: 'settings.defaultRoot', icon: FolderOpen, description: 'settings.searchRoot' },
-  { id: 'proxy', panel: 'instances', label: 'settings.defaultProxy', icon: Network, description: 'settings.searchProxy' },
-  { id: 'environment', panel: 'instances', label: 'settings.detection', icon: Monitor, description: 'settings.searchEnvironment' },
-  { id: 'config', panel: 'general', label: 'settings.configFolder', icon: Folder, description: 'settings.advanced' },
-  { id: 'logs', panel: 'general', label: 'settings.logs', icon: Folder, description: 'settings.openLogs' },
-  { id: 'reset', panel: 'general', label: 'settings.reset', icon: RefreshCw, description: 'settings.reset' },
+  { id: 'shortcuts', panel: 'shortcuts', label: 'shortcuts.title', description: 'shortcuts.description' },
+  { id: 'language', panel: 'general', label: 'appearance.language', description: 'appearance.languageDescription' },
+  { id: 'theme', panel: 'general', label: 'appearance.theme', description: 'settings.searchTheme' },
+  { id: 'close', panel: 'general', label: 'settings.windowBehavior', description: 'settings.searchClose' },
+  { id: 'root', panel: 'instances', label: 'settings.defaultRoot', description: 'settings.searchRoot' },
+  { id: 'proxy', panel: 'instances', label: 'settings.defaultProxy', description: 'settings.searchProxy' },
+  { id: 'environment', panel: 'instances', label: 'settings.detection', description: 'settings.searchEnvironment' },
+  { id: 'config', panel: 'general', label: 'settings.configFolder', description: 'settings.advanced' },
+  { id: 'logs', panel: 'general', label: 'settings.logs', description: 'settings.openLogs' },
+  { id: 'reset', panel: 'general', label: 'settings.reset', description: 'settings.reset' },
   ...(sectionIds.includes('cli') ? integrations.flatMap(({ path, example }) => [path, example]) : []),
-  { id: 'updates', panel: 'general', label: 'updates.title', icon: RefreshCw, description: 'updates.check' },
-  { id: 'guide', panel: 'general', label: 'settings.guide', icon: FolderOpen, description: 'settings.about' },
-  { id: 'privacy', panel: 'general', label: 'settings.privacy', icon: FolderOpen, description: 'settings.about' },
-  { id: 'releases', panel: 'general', label: 'settings.releases', icon: FolderOpen, description: 'settings.about' },
-  { id: 'maintenance', panel: 'maintenance', label: 'settings.maintenance', icon: Clock, description: 'settings.searchMaintenance' },
-] satisfies { id: string; panel: SettingsSection; label: MessageKey; icon: typeof Search; description: MessageKey }[]
+  { id: 'updates', panel: 'about', label: 'updates.title', description: 'updates.check' },
+  ...aboutGroups.flatMap(group => group.items.map(({ id, label }) => ({
+    id, panel: 'about' as const, label, description: label,
+  }))),
+  { id: 'maintenance', panel: 'maintenance', label: 'settings.maintenance', description: 'settings.searchMaintenance' },
+] satisfies { id: string; panel: SettingsSection; label: MessageKey; description: MessageKey }[]
 
 export function useSettingsSearch(onSelectPanel: (panel: SettingsSection, focus: string) => void) {
   const t = useTranslate()
@@ -38,7 +38,7 @@ export function useSettingsSearch(onSelectPanel: (panel: SettingsSection, focus:
   const source = useMemo(() => createCommandSource([
     ...settings.map(item => ({ ...item, label: t(item.label), description: t(item.description) })),
     ...navigationActions.map(action => ({
-      id: 'key-' + action, panel: 'shortcuts' as const, label: t(shortcutLabels[action]), icon: Keyboard,
+      id: 'key-' + action, panel: 'shortcuts' as const, label: t(shortcutLabels[action]),
       description: shortcutLabel(shortcuts[action]),
     })),
   ], { keywords: item => [
@@ -51,7 +51,8 @@ export function useSettingsSearch(onSelectPanel: (panel: SettingsSection, focus:
     ...(item.id === 'proxy' ? [t('settings.proxy'), t('settings.previousDefaultProxy')] : []),
     ...(['config', 'logs', 'reset'].includes(item.id) ? [t('settings.advanced'), t('settings.previousAdvanced')] : []),
     ...(item.id === 'config' ? [t('settings.openConfig')] : []),
-    ...(item.id === 'updates' ? [t('settings.searchUpdates'), t('settings.about')] : []),
+    ...(item.id === 'updates' ? ['MultiAWE', t('settings.searchUpdates')] : []),
+    ...(item.id === 'licenses' ? [t('about.licensesHint')] : []),
     ...(item.id === 'theme' ? [t('settings.appearance')] : []),
   ] }), [t, shortcuts])
   const listId = useId()
@@ -113,7 +114,6 @@ export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
       {search.results.map((setting, index) => (
         <ListItem key={setting.id} id={search.optionId(setting.id)} role="option" aria-selected={index === search.activeIndex}
           label={setting.label} description={t(panels[setting.panel].label) + (setting.description === setting.label ? '' : ' · ' + setting.description)}
-          startContent={<Icon icon={setting.icon} size="sm" color="secondary" />}
           endContent={<Icon icon={ChevronRight} size="sm" color="secondary" />}
           isSelected={index === search.activeIndex} onMouseEnter={() => search.setActiveIndex(index)}
           onClick={() => search.select(setting.panel, setting.id)} />

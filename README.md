@@ -39,7 +39,7 @@ Keep your personal ChatGPT account signed in while you open a second instance fo
 If an app is missing, go to **Settings → Instances** and select **Detect again**. If you already have an independent profile or an encrypted migration package, you can [link existing data](docs/user-guide.md#接入历史实例) or [import a package](docs/login-migration.md#导入实例).
 
 > [!NOTE]
-> Windows may show “Unknown publisher” because the installer currently lacks an Authenticode signature. Download it from this repository’s release page. In-app updates verify signatures for both the installer and the version. To check for updates, open **Settings → General → About**. See the [code signing policy](docs/code-signing-policy.md) for details.
+> Windows may show “Unknown publisher” because the installer currently lacks an Authenticode signature. Download it from this repository’s release page. In-app updates verify signatures for both the installer and the version. To check for updates, open **Settings → About**. See the [code signing policy](docs/code-signing-policy.md) for details.
 
 ## Documentation
 

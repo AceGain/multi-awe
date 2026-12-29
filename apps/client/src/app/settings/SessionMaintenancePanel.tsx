@@ -1,29 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import { AlertDialog } from '@astryxdesign/core/AlertDialog'
-import { VStack } from '@astryxdesign/core/Stack'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
 import { Switch } from '@astryxdesign/core/Switch'
-import { CalendarClock, CircleAlert, CircleCheck, CircleX, Info, LoaderCircle, Play, Power, ShieldCheck, type LucideIcon } from 'lucide-react'
+import { LoaderCircle, Play } from 'lucide-react'
 import { SettingsItem } from '@/components/SettingsRow'
 import { appLabels, type Locale, type MaintenanceStatus, type Request, type SessionMaintenance, type SessionMaintenanceProfile } from '@multi-awe/shared'
-import { AppMark } from '@/components/InstanceMark'
 import { desktop, native } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useSettingsDraft } from './SettingsDrafts'
 import { useTranslate, type MessageKey } from '@/i18n'
 
-const info = { icon: Info, color: 'text-(--color-text-info)' }
-const warning = { icon: CircleAlert, color: 'text-warning' }
 const statuses = {
-  idle: { label: 'maintenance.neverRun', icon: null, color: '' },
-  running: { label: 'maintenance.running', icon: LoaderCircle, color: info.color },
-  completed: { label: 'maintenance.completed', icon: CircleCheck, color: 'text-(--color-text-success)' },
-  takenOver: { label: 'maintenance.takenOver', ...info },
-  interrupted: { label: 'maintenance.interrupted', ...warning },
-  error: { label: 'maintenance.failed', icon: CircleX, color: 'text-destructive' },
-} satisfies Record<MaintenanceStatus, { label: MessageKey; icon: LucideIcon | null; color: string }>
+  idle: { label: 'maintenance.neverRun', color: '' },
+  running: { label: 'maintenance.running', color: 'text-(--color-text-info)' },
+  completed: { label: 'maintenance.completed', color: 'text-(--color-text-success)' },
+  takenOver: { label: 'maintenance.takenOver', color: 'text-(--color-text-info)' },
+  interrupted: { label: 'maintenance.interrupted', color: 'text-warning' },
+  error: { label: 'maintenance.failed', color: 'text-destructive' },
+} satisfies Record<MaintenanceStatus, { label: MessageKey; color: string }>
 
 type Change = Extract<Request, { action: 'setMaintenanceEnabled' | 'setMaintenanceAutoBackup' | 'setSessionMaintenance' | 'disableSessionMaintenance' | 'runSessionMaintenance' | 'restoreMaintenanceBackup' | 'takeOverSessionMaintenance' }>
 
@@ -43,7 +39,7 @@ function MaintenanceResult({ item, running, selected, enabled, locale }: {
   const status = running ? 'running' : item.status
   const starting = running && item.status !== 'running'
   const trigger = starting ? 'manual' : item.lastTrigger
-  const { label, icon: Icon, color } = statuses[status]
+  const { label, color } = statuses[status]
   const reason = status === 'idle'
     ? t(!selected ? 'maintenance.disabled' : enabled ? 'maintenance.waiting' : 'maintenance.paused')
     : status === 'running'
@@ -51,8 +47,8 @@ function MaintenanceResult({ item, running, selected, enabled, locale }: {
       : item.message
   const summary = <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
     <span role="status" className={`inline-flex items-center gap-1 ${color}`}>
-      {Icon && <Icon size={14} aria-hidden="true" className={running ? 'shrink-0 motion-safe:animate-spin' : 'shrink-0'} />}
       {t(label)}
+      {running && <LoaderCircle size={14} aria-hidden="true" className="shrink-0 motion-safe:animate-spin" />}
     </span>
     {status !== 'idle' && <span>
       {t(trigger === 'automatic' ? 'maintenance.bySchedule' : trigger === 'manual' ? 'maintenance.byHand' : 'maintenance.unknownTrigger')}
@@ -215,23 +211,21 @@ export default function SessionMaintenancePanel() {
     return profile ? [{ item, profile }] : []
   })
 
-  return <div className="grid min-w-0 gap-6">
-    <VStack paddingInline={4} gap={0} data-setting="maintenance" className="divide-y divide-border rounded-lg border">
+  return <div className="grid min-w-0 gap-5">
+    <div data-setting="maintenance" className="divide-y divide-border">
       <div className="py-3">
-        <SettingsItem icon={<Power size={18} />} label={t('maintenance.enable')} description={t('maintenance.enableHelp')}
+        <SettingsItem label={t('maintenance.enable')} description={t('maintenance.enableHelp')}
           end={<Switch label={t('maintenance.enable')} isLabelHidden value={enabled} isDisabled={busy.has('master')}
             onChange={value => void change({ action: 'setMaintenanceEnabled', enabled: value })} />} />
       </div>
       <div className="py-3">
-        <SettingsItem icon={<ShieldCheck size={18} />} label={t('maintenance.autoBackup')} description={t('maintenance.backupHelp')}
+        <SettingsItem label={t('maintenance.autoBackup')} description={t('maintenance.backupHelp')}
           end={<Switch label={t('maintenance.autoBackup')} isLabelHidden value={snapshot.autoBackup} isDisabled={!enabled || !!pending}
             onChange={value => void change({ action: 'setMaintenanceAutoBackup', enabled: value })} />} />
       </div>
       <div className="grid gap-1.5 py-3 text-sm">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <h3 className="flex items-center gap-3 font-medium">
-            <CalendarClock size={20} aria-hidden="true" className="text-muted-foreground" />{t('maintenance.frequency')}
-          </h3>
+          <h3 className="font-medium">{t('maintenance.frequency')}</h3>
           <label className="flex items-center gap-2">
             {t('maintenance.every')}
             <input type="number" min={1} max={30} step={1} aria-label={t('maintenance.interval')}
@@ -258,21 +252,17 @@ export default function SessionMaintenancePanel() {
           }} />
         </div>}
         {!valid && <div id="maintenance-interval-error" role="alert" className="text-destructive">{t('maintenance.invalidInterval')}</div>}
-        {enabled && <p className="text-xs leading-5 text-muted-foreground @sm/settings:ms-8">{t('maintenance.saveHelp')}</p>}
+        {enabled && <p className="text-xs leading-5 text-muted-foreground">{t('maintenance.saveHelp')}</p>}
       </div>
-    </VStack>
+    </div>
     {controlError && <div role="alert" className="text-sm text-destructive">{controlError}</div>}
     {(actionError || readError) && <div role="alert" className="text-sm text-destructive">{actionError || readError}</div>}
     {providers.map(app => {
       const group = entries.filter(({ profile }) => profile.app === app)
       if (!group.length) return null
       return <section key={app} aria-label={appLabels[app]}>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-          <h3 className="flex items-center gap-2.5 text-base font-semibold">
-            <AppMark app={app} branded />{appLabels[app]}
-          </h3>
-        </div>
-        <div className="divide-y divide-border rounded-lg border px-4">
+        <h3 className="mb-1 text-base font-semibold">{appLabels[app]}</h3>
+        <div className="divide-y divide-border">
           {group.map(({ item, profile }) => {
             const running = pending === item.id || item.status === 'running'
             return <section key={item.id} aria-label={profile.name}

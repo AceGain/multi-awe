@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from './workspace.mjs'
+import { assertNoFrame } from './field-layout.mjs'
 
 const chat = '11111111-1111-4111-8111-111111111111'
 const antigravity = '22222222-2222-4222-8222-222222222222'
@@ -77,6 +78,27 @@ async function openMaintenance(openWorkspace) {
   const backup = panel.getByRole('switch', { name: '自动备份' })
   return { page, panel, work, home, master, backup }
 }
+
+test('登录维护的设置和实例分组无外框，名称和提示与标题左对齐', async ({ openWorkspace }) => {
+  const { page, panel, master, work } = await openMaintenance(openWorkspace)
+  await master.check()
+  const options = panel.locator('[data-setting="maintenance"]')
+  const help = options.getByText(/勾选实例或修改间隔后请保存计划/)
+  await help.waitFor()
+  for (const width of [1100, 390]) {
+    await page.setViewportSize({ width, height: 760 })
+    await page.getByRole('navigation', { name: '设置分类' }).waitFor({ state: width === 390 ? 'hidden' : 'visible' })
+    await assertNoFrame(options)
+    await assertNoFrame(work)
+    const left = (await panel.getByRole('heading', { name: '登录维护', exact: true }).boundingBox()).x
+    assert.equal((await work.getByRole('heading', { name: 'Work' }).boundingBox()).x, left)
+    for (const label of ['启用登录维护', '自动备份', '维护间隔']) {
+      const text = options.getByText(label, { exact: true }).first()
+      assert.equal((await text.boundingBox()).x, left, label)
+    }
+    assert.equal((await help.boundingBox()).x, left)
+  }
+})
 
 test('master switch gates scheduling, retains choices and saves backup changes independently', async ({ openWorkspace }) => {
   const { page, panel, work, home, master, backup } = await openMaintenance(openWorkspace)

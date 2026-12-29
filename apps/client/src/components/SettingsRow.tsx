@@ -10,31 +10,31 @@ type SettingsGroupProps = {
   children: ReactNode
   action?: ReactNode
   target?: string
-  framed?: boolean
 }
 
-export function SettingsGroup({ title, description, children, action, target, framed }: SettingsGroupProps) {
+export function SettingsRows({ children }: { children: ReactNode }) {
   const rows = Children.toArray(children).map((child, index) => <Fragment key={index}>
     {index > 0 && <Divider />}
-    <VStack paddingInline={framed ? 4 : 0} paddingBlock={3} gap={2}>{child}</VStack>
+    <VStack paddingBlock={3} gap={2}>{child}</VStack>
   </Fragment>)
-  return <VStack as="section" aria-label={title} gap={framed ? 2 : 1} data-setting={target}>
+  return <VStack gap={0}>{rows}</VStack>
+}
+
+export function SettingsGroup({ title, description, children, action, target }: SettingsGroupProps) {
+  return <VStack as="section" aria-label={title} gap={1} data-setting={target}>
     <HStack align="center" justify="between" wrap="wrap" gap={2}>
       <Heading level={3}>{title}</Heading>
       {action}
     </HStack>
     {description && <Text type="supporting" color="secondary">{description}</Text>}
-    <VStack gap={0} className={framed ? 'rounded-lg border border-(--color-border)' : undefined}>
-      {rows}
-    </VStack>
+    <SettingsRows>{children}</SettingsRows>
   </VStack>
 }
 
-type ItemProps = { icon?: ReactNode; label: string; description?: ReactNode; status?: ReactNode; end?: ReactNode; target?: string }
+type ItemProps = { label: string; description?: ReactNode; status?: ReactNode; end?: ReactNode; target?: string }
 
-export function SettingsItem({ icon, label, description, status, end, target }: ItemProps) {
+export function SettingsItem({ label, description, status, end, target }: ItemProps) {
   return <HStack align="center" gap={3} data-setting={target}>
-    {icon && <HStack justify="center" className="w-5 shrink-0 text-muted-foreground" aria-hidden="true">{icon}</HStack>}
     <HStack align="center" wrap="wrap" gap={1} className="min-w-0 flex-1">
       <VStack gap={0.5} className="min-w-0 grow basis-48">
         <Text weight="medium" className="wrap-anywhere">{label}</Text>

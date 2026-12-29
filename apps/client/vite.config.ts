@@ -5,6 +5,7 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   clearScreen: false,
+  assetsInclude: ['**/licenses/*.txt'],
   plugins: [
     react(), tailwindcss(),
     {

@@ -17,7 +17,7 @@ import MaintenanceGuide from './MaintenanceGuide'
 import { AdvancedPanel, DetectionPanel } from './EnvironmentPanel'
 import CliPanel from './CliPanel'
 import SettingsDrafts from './SettingsDrafts'
-import UpdatePanel from './UpdatePanel'
+import AboutPanel from './AboutPanel'
 import { panels, settingsSectionForPath } from './panels'
 import { useTranslate } from '@/i18n'
 
@@ -97,7 +97,6 @@ export default function SettingsPage({ version }: { version: string }) {
         {section === 'general' && <>
           <AppearancePanel />
           <AdvancedPanel />
-          <UpdatePanel version={version} />
         </>}
         {section === 'instances' && !failed && (!desktop ? <Text>{t('settings.desktopRequired')}</Text> :
           manager.config ? <><DetectionPanel /><ManagerSettings settings={manager.config.settings} /></> :
@@ -107,6 +106,7 @@ export default function SettingsPage({ version }: { version: string }) {
         {section === 'maintenance' && <div hidden={reading}>
           <SessionMaintenancePanel />
         </div>}
+        {section === 'about' && <AboutPanel version={version} />}
       </VStack>
     </SettingsDrafts>
   </VStack>

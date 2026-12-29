@@ -80,6 +80,8 @@ pub fn open_project_page(page: &str) -> Result<(), Error> {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
     let url = match page {
+        "repository" => "https://github.com/AceGain/multi-awe",
+        "issues" => "https://github.com/AceGain/multi-awe/issues",
         "releases" => "https://github.com/AceGain/multi-awe/releases",
         "guide" => "https://github.com/AceGain/multi-awe/blob/main/docs/user-guide.md",
         "privacy" => "https://github.com/AceGain/multi-awe/blob/main/docs/privacy-policy.md",

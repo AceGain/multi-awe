@@ -38,7 +38,7 @@
 未找到应用时，请在「设置 → 实例」点击「重新检测」。已有资料或迁移包的用户可直接[接入历史实例](docs/user-guide.md#接入历史实例)或[导入迁移包](docs/login-migration.md#导入实例)。
 
 > [!NOTE]
-> 当前安装包未使用 Windows Authenticode 签名，手动安装时可能显示“未知发布者”。请从本仓库的发布页下载。应用内更新会验证安装包和版本签名，入口在「设置 → 常规 → 关于」。详见[签名政策](docs/code-signing-policy.md)。
+> 当前安装包未使用 Windows Authenticode 签名，手动安装时可能显示“未知发布者”。请从本仓库的发布页下载。应用内更新会验证安装包和版本签名，入口在「设置 → 关于」。详见[签名政策](docs/code-signing-policy.md)。
 
 ## 使用文档
 
