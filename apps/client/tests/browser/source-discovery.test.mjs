@@ -36,7 +36,10 @@ test('source detail hides instead of deleting, then restores from the editor wit
   await dialog.getByRole('radio', { name: '源实例' }).click()
   await button(dialog, '显示源实例').click()
   await page.locator('[data-profile-id="' + original.id + '"]').waitFor()
-  assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => ['setSourceVisible', 'removeProfile'].includes(r.action)).map(r => r.visible)), [false, true])
+  assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => ['setSourceVisible', 'removeProfile'].includes(r.action))), [
+    { action: 'removeProfile', id: original.id },
+    { action: 'setSourceVisible', app: original.app, visible: true },
+  ])
 })
 
 test('旧本机环境链接定位到「实例」设置页，收起安装路径并保留源实例的确认、隐藏和重新接入操作', async ({ openWorkspace }) => {
@@ -78,10 +81,7 @@ test('unavailable app disables launch and allows validated folder repair through
 test('reopening from tray discovers again and an existing source links to details', async ({ openWorkspace }) => {
   const page = await open(openWorkspace, { profiles: [original], sources: [source] })
   await page.locator('[data-profile-id]').waitFor()
-  await page.evaluate(() => {
-    window.emitDesktopEvent('hidden-to-tray')
-    window.emitDesktopEvent('manager-visible')
-  })
+  await page.evaluate(() => window.emitDesktopEvent('manager-visible', true))
   await page.waitForFunction(() => window.testRequests.filter(r => r.action === 'discoverSources').length === 2)
   await button(page, '新增').click()
   const dialog = page.getByRole('dialog', { name: '新增实例' })
@@ -95,9 +95,17 @@ test('deferring upgrade does not opt in or suppress a source on refresh', async 
   const dialog = page.getByRole('alertdialog', { name: '发现尚未接入的源实例' })
   await button(dialog, '稍后').click()
   await dialog.waitFor({ state: 'detached' })
-  await page.evaluate(() => { window.emitDesktopEvent('hidden-to-tray'); window.emitDesktopEvent('manager-visible') })
+  await page.evaluate(() => window.emitDesktopEvent('manager-visible', true))
   await page.waitForFunction(() => window.testRequests.filter(r => r.action === 'discoverSources').length === 2)
   assert.equal(await page.evaluate(() => window.testRequests.some(r => ['reviewSources', 'setSourceVisible'].includes(r.action))), false)
+})
+
+test('普通窗口激活只刷新运行信息，避免重复发现应用', async ({ openWorkspace }) => {
+  const page = await open(openWorkspace, { profiles: [original], sources: [source] })
+  await page.waitForFunction(() => window.testRequests.some(r => r.action === 'snapshot'))
+  await page.evaluate(() => window.emitDesktopEvent('manager-visible', false))
+  await page.waitForFunction(() => window.testRequests.filter(r => r.action === 'snapshot').length === 2)
+  assert.equal(await page.evaluate(() => window.testRequests.filter(r => r.action === 'discoverSources').length), 1)
 })
 
 test('missing Windows package gives recovery instructions without a raw executable picker', async ({ openWorkspace }) => {

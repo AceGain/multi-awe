@@ -19,6 +19,64 @@ async function openImport(page) {
   return editor
 }
 
+async function prepareLoginImport(page) {
+  const editor = await openImport(page)
+  await editor.getByRole('checkbox', { name: '登录状态' }).check()
+  await editor.getByRole('button', { name: '选择导入文件' }).click()
+  await editor.getByRole('checkbox', { name: '保存后启动' }).uncheck()
+  await editor.getByLabel('导入密码', { exact: true }).fill('test-input')
+  return editor
+}
+
+async function changeSettingsExternally(page) {
+  await page.evaluate(async () => {
+    const invoke = request => window.__TAURI_INTERNALS__.invoke('engine_request', { request })
+    const { config } = await invoke({ action: 'bootstrap' })
+    await invoke({ action: 'saveSettings', settings: { ...config.settings, closeBehavior: 'exit' } })
+  })
+}
+
+test('导入中外部配置变更后仍一次完成，保留其他设置且不重复写入', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
+  const editor = await prepareLoginImport(page)
+  await changeSettingsExternally(page)
+  await page.evaluate(() => window.testRuntime({}))
+  await page.waitForFunction(() => window.testRequests.filter(r => r.action === 'bootstrap').length >= 2)
+  await editor.getByRole('button', { name: '导入并创建实例' }).click()
+  await page.waitForURL(/#\/instances\/[0-9a-f-]+$/, { timeout: 4000 })
+  assert.equal((await requests(page, 'importInstance')).length, 1)
+  const { config } = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('engine_request', { request: { action: 'bootstrap' } }))
+  assert.equal(config.settings.closeBehavior, 'exit')
+  assert.equal(config.profiles.length, 3)
+})
+
+test('导入成功后日志读取未返回也会关闭密码表单并进入详情', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ holdLogsOnce: true })
+  const editor = await prepareLoginImport(page)
+  await editor.getByRole('button', { name: '导入并创建实例' }).click()
+  await page.waitForFunction(() => !!window.releaseLogs)
+  await editor.waitFor({ state: 'detached', timeout: 4000 })
+  await page.waitForURL(/#\/instances\/[0-9a-f-]+$/)
+  assert.equal(await page.locator('#migration-password').count(), 0)
+  await page.evaluate(() => window.releaseLogs())
+  assert.equal((await requests(page, 'importInstance')).length, 1)
+})
+
+test('新增表单在外部更新尚未同步时照常打开，提交普通草稿仍有版本保护', async ({ openWorkspace }) => {
+  const page = await openWorkspace()
+  const create = page.getByRole('button', { name: '新增', exact: true })
+  await create.waitFor()
+  await changeSettingsExternally(page)
+  await create.click()
+  const name = page.locator('#profile-name')
+  await name.waitFor({ timeout: 4000 })
+  assert.equal(await name.inputValue(), 'ChatGPT 3')
+  await page.getByRole('button', { name: '保存实例' }).click()
+  await page.locator('dialog[open] p[role="alert"]').filter({ hasText: '配置已更改' }).waitFor()
+  assert.equal(await name.inputValue(), 'ChatGPT 3')
+  assert.deepEqual(await page.evaluate(() => window.testLaunches), [])
+})
+
 test('new profile validates its proxy, guards pending saves, and starts after saving', async ({ openWorkspace }) => {
   const page = await openWorkspace({ holdSave: true })
   const editor = await openCreate(page)
@@ -62,7 +120,9 @@ test('new profile validates its proxy, guards pending saves, and starts after sa
   assert.equal(save.profile.source, 'imported')
   assert.equal(save.profile.root, 'C:/fixture/chosen')
   assert.deepEqual(save.profile.proxy, { mode: 'manual', url: 'http://127.0.0.1:1234' })
-  assert.equal((await requests(page, 'start')).length, 1)
+  assert.deepEqual(await page.evaluate(() => window.testSubmissions), [{ action: 'saveProfile', revision: 1, launchAfter: true }])
+  assert.equal(await page.evaluate(() => window.testLaunches.length), 1)
+  assert.deepEqual(await requests(page, 'start'), [])
 })
 
 test('新增继承默认代理，清空端口时不能提交旧地址，取消不修改默认设置', async ({ openWorkspace }) => {
@@ -149,7 +209,7 @@ test('Antigravity uses its own configuration, navigation group, and detail actio
   await page.evaluate(async id => {
     const { profiles } = await window.__TAURI_INTERNALS__.invoke('engine_request', { request: { action: 'snapshot' } })
     const runtime = profiles.find(profile => profile.id === id)
-    Object.assign(runtime, { state: 'running', appliedProxy: { mode: 'system', url: '' } })
+    Object.assign(runtime, { state: 'running', appliedProxy: { mode: 'system', url: '' }, proxyPending: true, launchProxyMode: 'system' })
     window.testRuntime({ profiles })
   }, id)
   await detail.getByText('跟随系统', { exact: true }).waitFor()
@@ -168,6 +228,8 @@ test('Antigravity uses its own configuration, navigation group, and detail actio
   const [, update] = await requests(page, 'saveProfile')
   assert.equal(update.id, id)
   assert.equal(update.profile.proxy.mode, 'direct')
+  assert.deepEqual(await page.evaluate(() => window.testLaunches), [])
+  assert.deepEqual(await page.evaluate(() => window.testSubmissions.map(r => r.launchAfter)), [false, false])
 })
 
 test('Claude Desktop creates an independent instance with its own historical directory layout', async ({ openWorkspace }) => {
@@ -189,8 +251,8 @@ test('Claude Desktop creates an independent instance with its own historical dir
   await nav.getByRole('link', { name: 'Claude 1' }).click()
   const detail = page.getByRole('region', { name: '实例详情' })
   await detail.getByText('Claude', { exact: true }).waitFor()
-  const [start] = await requests(page, 'start')
-  assert.equal(start.id, new URL(page.url()).hash.split('/').at(-1))
+  assert.deepEqual(await page.evaluate(() => window.testLaunches), [new URL(page.url()).hash.split('/').at(-1)])
+  assert.deepEqual(await requests(page, 'start'), [])
 })
 
 test('directory and save failures stay visible inside the open editor and the draft can be retried', async ({ openWorkspace }) => {
@@ -218,6 +280,7 @@ test('directory and save failures stay visible inside the open editor and the dr
   const [first, second] = await requests(page, 'saveProfile')
   assert.equal(second.profile.name, '重试后的实例')
   assert.deepEqual(first.profile, second.profile)
+  assert.deepEqual(await page.evaluate(() => window.testLaunches), [])
   assert.deepEqual(await requests(page, 'start'), [])
 })
 
@@ -276,6 +339,8 @@ test('login-only import opens the instance details and honors the start preferen
   assert.equal(request.app, 'chatgpt')
   assert.equal(request.scope, 'login')
   assert.equal(request.name, '登录迁移测试')
+  assert.deepEqual(await page.evaluate(() => window.testSubmissions), [{ action: 'importInstance', revision: undefined, launchAfter: false }])
+  assert.deepEqual(await page.evaluate(() => window.testLaunches), [])
   assert.equal(request.path, String.raw`C:\fixture\transfer.mawemig`)
   assert.deepEqual(await requests(page, 'start'), [])
 })
@@ -315,7 +380,7 @@ for (const [app, label] of [['antigravity', 'Antigravity'], ['claude', 'Claude']
     await success.getByRole('button', { name: '复制密码' }).click()
     await success.getByRole('button', { name: '完成' }).click()
     await success.waitFor({ state: 'hidden' })
-    const [exported] = await requests(page, 'exportInstance')
+    const [exported] = await page.evaluate(() => window.testExports)
     assert.equal(exported.id, id)
     assert.equal(exported.scope, 'instance')
   })
@@ -346,7 +411,7 @@ for (const [app, label] of [['antigravity', 'Antigravity'], ['claude', 'Claude']
     await success.getByRole('button', { name: '复制密码' }).click()
     await success.getByRole('button', { name: '完成' }).click()
     await success.waitFor({ state: 'hidden' })
-    const [exported] = await requests(page, 'exportInstance')
+    const [exported] = await page.evaluate(() => window.testExports)
     assert.equal(exported.id, id)
     assert.equal(exported.scope, 'login')
 
@@ -362,6 +427,19 @@ for (const [app, label] of [['antigravity', 'Antigravity'], ['claude', 'Claude']
   })
 }
 
+test('保存后的自动启动失败保留新实例，关闭编辑器且不重复发送启动命令', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ startError: '启动不可用' })
+  const editor = await openCreate(page)
+  await editor.getByRole('textbox', { name: '实例名称' }).fill('已保存实例')
+  await editor.getByRole('button', { name: '保存实例' }).click()
+  await editor.waitFor({ state: 'detached' })
+  await page.getByRole('region', { name: '通知' }).getByText('启动不可用', { exact: true }).waitFor()
+  await page.getByRole('navigation', { name: '工作空间导航' }).getByRole('link', { name: '已保存实例' }).click()
+  assert.deepEqual(await page.evaluate(() => window.testLaunches), [new URL(page.url()).hash.split('/').at(-1)])
+  assert.equal((await requests(page, 'saveProfile')).length, 1)
+  assert.deepEqual(await requests(page, 'start'), [])
+})
+
 test('a failed automatic start still opens the imported instance and explains the failure', async ({ openWorkspace }) => {
   const page = await openWorkspace({ startError: '启动不可用' })
   const editor = await openImport(page)
@@ -373,7 +451,8 @@ test('a failed automatic start still opens the imported instance and explains th
   assert.deepEqual(await editor.locator('p[role="alert"]').allTextContents(), [])
   await page.waitForURL(/#\/instances\/[0-9a-f-]+$/)
   const id = new URL(page.url()).hash.split('/').at(-1)
-  const [start] = await requests(page, 'start')
-  assert.equal(start.id, id)
+  assert.deepEqual(await page.evaluate(() => window.testSubmissions), [{ action: 'importInstance', revision: undefined, launchAfter: true }])
+  assert.deepEqual(await page.evaluate(() => window.testLaunches), [id])
+  assert.deepEqual(await requests(page, 'start'), [])
   await page.getByText('实例已导入，启动请求失败', { exact: true }).first().waitFor()
 })

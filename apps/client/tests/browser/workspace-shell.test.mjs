@@ -618,7 +618,7 @@ test('窄窗口抽屉可导航，实例右键菜单保留资料目录操作', as
 })
 
 test('已显示的通知跟随系统主题，错误图标与正文颜色不同', async ({ openWorkspace }) => {
-  const page = await openWorkspace({ theme: 'auto' })
+  const page = await openWorkspace({ theme: 'auto', mica: true })
   await page.getByRole('region', { name: '实例列表' }).waitFor()
   await page.evaluate(() => window.emitDesktopEvent('runtime-error', { message: '读取采样失败' }))
   const toast = page.locator('.astryx-toast[data-type="error"]')
@@ -646,7 +646,7 @@ test('监控错误通知可重试，停止超时通知可强制结束', async ({
   await page.getByText('监控暂不可用', { exact: true }).waitFor()
   await page.getByRole('button', { name: '重试', exact: true }).click()
   await page.getByText('监控暂不可用', { exact: true }).waitFor({ state: 'hidden' })
-  await page.evaluate(id => window.testRuntime({ profiles: [{ id, state: 'running', error: '停止超时' }] }), id)
+  await page.evaluate(id => window.testRuntime({ profiles: [{ id, state: 'running', errorCode: 'STOP_TIMEOUT', error: 'Stop timed out' }] }), id)
   await page.getByText('测试 A 停止超时', { exact: true }).waitFor()
   await page.getByRole('button', { name: '强制结束', exact: true }).click()
   await page.waitForFunction(() => window.testRequests.some(r => r.action === 'forceStop'))
@@ -654,13 +654,13 @@ test('监控错误通知可重试，停止超时通知可强制结束', async ({
 
 test('桌面快捷方式区分详情和定位，导航后仍响应原生事件', async ({ openWorkspace }) => {
   const id = '11111111-1111-4111-8111-111111111111'
-  const page = await openWorkspace({ startupArguments: ['--profile', id, '--details'],
+  const page = await openWorkspace({ destinations: [{ kind: 'open', id, action: null }],
     runtimes: [{ id, state: 'running', visible: true }] })
   await page.waitForURL('**/#/instances/' + id)
   assert.equal(await page.evaluate(() => window.testRequests.some(r => ['start', 'focus'].includes(r.action))), false)
   await page.getByRole('link', { name: '实例', exact: true }).click()
   await page.getByRole('region', { name: '实例列表' }).waitFor()
-  await page.evaluate(id => window.emitDesktopEvent('launch-request', ['--profile', id, '--focus']), id)
+  await page.evaluate(id => window.testLaunch({ kind: 'open', id, action: 'focus' }), id)
   await page.waitForURL('**/#/instances/' + id)
   await page.waitForFunction(() => window.testRequests.some(r => r.action === 'focus'))
 })
