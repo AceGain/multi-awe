@@ -1,7 +1,7 @@
 fn main() {
     if std::env::var("PROFILE").as_deref() == Ok("release") && tauri_build::is_dev() {
         panic!(
-            "Release builds must embed frontend assets. Use `bun run desktop:build` or enable `--features custom-protocol`."
+            "Release builds must embed frontend assets. Use `pnpm run desktop:build` or enable `--features custom-protocol`."
         );
     }
     println!("cargo:rerun-if-changed=icons");

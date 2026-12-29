@@ -12,7 +12,7 @@ if ($bins.Count -ne 1 -or $bins[0].name -ne 'multi-awe') { throw 'Unexpected des
 if ('url' -in $desktop.dependencies.name) { throw 'Review the retired desktop URL dependency.' }
 $client = Join-Path $repo 'apps/client'
 $package = Get-Content -LiteralPath (Join-Path $client 'package.json') -Raw | ConvertFrom-Json
-# Only check direct dependencies. For example, the icon library also pulls in Shiki.
+# Check the client's direct dependencies independently of transitive packages.
 $dependencies = @($package.dependencies.PSObject.Properties.Name) + @($package.devDependencies.PSObject.Properties.Name)
 $retired = $dependencies | Where-Object {
     $_ -in @('class-variance-authority', 'cmdk', 'cn', 'radix-ui', 'ai', 'shiki', 'comark', '@comark/react',

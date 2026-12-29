@@ -63,23 +63,23 @@ On Windows x64, install Git, [mise](https://mise.jdx.dev/), Rust 1.90 or later w
 git clone https://github.com/AceGain/multi-awe.git
 Set-Location multi-awe
 mise install
-bun install --frozen-lockfile
-bun run dev
+pnpm install --frozen-lockfile
+pnpm run dev
 ```
 
-Activate mise in your shell or prefix commands with `mise exec --`. The project pins Bun 1.5.0 and the Rust Tauri CLI 2.12.4 in `mise.toml`.
+Activate mise in your shell or prefix commands with `mise exec --`. The project pins Node.js 26.15.1, pnpm 12.30.1 and the Rust Tauri CLI 2.12.4 in `mise.toml`.
 
-`bun run dev` starts Vite and opens the Tauri desktop window. Press `F12` to open WebView2 DevTools.
+`pnpm run dev` starts Vite and opens the Tauri desktop window. Press `F12` to open WebView2 DevTools.
 
 | Command from the repository root | Purpose |
 | --- | --- |
-| `bun run typecheck` | Check TypeScript types |
-| `bun run test` | Run shared and client tests |
-| `bun run test:engine` | Run Rust engine tests, skipping live app tests by default |
-| `bun run test:ui` | Run browser tests with a simulated desktop API |
-| `bun run build` | Check the shared package and build the client |
-| `bun run test:cli` | Test the Rust command parser and protocol |
-| `bun run desktop:build` | Build the Windows installer |
+| `pnpm run typecheck` | Check TypeScript types |
+| `pnpm run test` | Run shared and client tests |
+| `pnpm run test:engine` | Run Rust engine tests, skipping live app tests by default |
+| `pnpm run test:ui` | Run browser tests with a simulated desktop API |
+| `pnpm run build` | Check the shared package and build the client |
+| `pnpm run test:cli` | Test the Rust command parser and protocol |
+| `pnpm run desktop:build` | Build the Windows installer |
 
 The installer bundles the manager, `cli/mawe.exe` and `skills/multiawe`. Copy the CLI and Skill paths from **Settings → AI integrations**. Run `mawe instance list --json` using the installed CLI, or opt into user PATH registration with `/ADDPATH` during installation. End users need no JavaScript runtime. See the [Windows build and release guide](docs/windows-release.md).
 
@@ -99,12 +99,13 @@ tests/             Shared model tests and Windows verification scripts
 <details>
 <summary>Additional commands and design documents</summary>
 
-- After changing the Rust communication models, run `bun run types:generate` to regenerate the TypeScript types.
-- After updating the icon library, run `bun run icons:generate` to regenerate the ICO files or `bun run icons:generate --check` to verify the existing files.
-- `bun run test:windows` uses isolated directories and simulated processes. The three commands below start and stop real instances of ChatGPT, Antigravity, and Claude Desktop, respectively. Install the corresponding app before running each test.
+- After changing the Rust communication models, run `pnpm run types:generate` to regenerate the TypeScript types.
+- After updating the icon library, run `pnpm run icons:generate` to regenerate the ICO files or `pnpm run icons:generate --check` to verify the existing files.
+- The generated Astryx theme configuration is checked in. To change themes, run `pnpm --dir apps/client dlx --allow-build='!@astryxdesign/cli,!esbuild' @astryxdesign/cli@0.7.17 theme --help` to see the available commands.
+- `pnpm run test:windows` uses isolated directories and simulated processes. The three commands below start and stop real instances of ChatGPT, Antigravity, and Claude Desktop, respectively. Install the corresponding app before running each test.
 
 ```powershell
-bun run test:windows:live
+pnpm run test:windows:live
 cargo test -p multi-awe-engine --test antigravity_live -- --ignored
 cargo test -p multi-awe-engine --test claude_live -- --ignored
 ```

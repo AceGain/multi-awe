@@ -5,17 +5,16 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "dev": "bun run --bun vite",
-    "build": "bun run typecheck && bun run --bun vite build",
-    "typecheck": "bun run --bun tsc --noEmit",
-    "test": "bun test --isolate --timeout 30000 ./tests/*.test.mjs",
-    "test:ui": "bun run build && bun run --bun playwright test",
-    "preview": "bun run --bun vite preview"
+    "dev": "vite",
+    "build": "pnpm run typecheck && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-timeout=30000 tests/*.test.mjs",
+    "test:ui": "pnpm run build && playwright test",
+    "preview": "vite preview"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.17",
     "@astryxdesign/theme-neutral": "0.7.17",
-    "@heroicons/react": "^2.2.0",
     "@lobehub/icons": "^6.20.0",
     "@multi-awe/shared": "workspace:*",
     "@stylexjs/stylex": "^0.19.0",
@@ -31,7 +30,6 @@
     "valtio": "^2"
   },
   "devDependencies": {
-    "@astryxdesign/cli": "0.7.17",
     "@playwright/test": "1.65.1",
     "@tailwindcss/vite": "^4",
     "@types/node": "^26.6.6",
@@ -39,6 +37,7 @@
     "@types/react-dom": "^19",
     "@types/sortablejs": "^1.15.9",
     "@vitejs/plugin-react": "^6",
+    "markdown-it": "^15.2.2",
     "tailwindcss": "^4",
     "typescript": "~6.0.2",
     "vite": "^8"

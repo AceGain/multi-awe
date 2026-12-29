@@ -60,23 +60,23 @@
 git clone https://github.com/AceGain/multi-awe.git
 Set-Location multi-awe
 mise install
-bun install --frozen-lockfile
-bun run dev
+pnpm install --frozen-lockfile
+pnpm run dev
 ```
 
-请在终端启用 mise，或在命令前加 `mise exec --`。`mise.toml` 为本项目指定 Bun 1.5.0 和 Rust Tauri CLI 2.12.4。
+请在终端启用 mise，或在命令前加 `mise exec --`。`mise.toml` 为本项目指定 Node.js 26.15.1、pnpm 12.30.1 和 Rust Tauri CLI 2.12.4。
 
-`bun run dev` 启动 Vite 并打开 Tauri 桌面窗口。按 `F12` 打开 WebView2 开发者工具。
+`pnpm run dev` 启动 Vite 并打开 Tauri 桌面窗口。按 `F12` 打开 WebView2 开发者工具。
 
 | 根目录命令 | 用途 |
 | --- | --- |
-| `bun run typecheck` | 检查 TypeScript 类型 |
-| `bun run test` | 运行共享包和客户端测试 |
-| `bun run test:engine` | 运行 Rust 引擎测试，默认跳过真实应用用例 |
-| `bun run test:ui` | 通过浏览器和模拟桌面接口测试界面 |
-| `bun run build` | 检查共享包并构建客户端 |
-| `bun run test:cli` | 运行 CLI 与协议测试 |
-| `bun run desktop:build` | 构建 Windows 安装包 |
+| `pnpm run typecheck` | 检查 TypeScript 类型 |
+| `pnpm run test` | 运行共享包和客户端测试 |
+| `pnpm run test:engine` | 运行 Rust 引擎测试，默认跳过真实应用用例 |
+| `pnpm run test:ui` | 通过浏览器和模拟桌面接口测试界面 |
+| `pnpm run build` | 检查共享包并构建客户端 |
+| `pnpm run test:cli` | 运行 CLI 与协议测试 |
+| `pnpm run desktop:build` | 构建 Windows 安装包 |
 
 安装包包含管理器、`cli/mawe.exe` 和 `skills/multiawe`。在「设置 → AI集成」分别复制 CLI 和 Skill 的路径。用户无需安装 JavaScript 运行时。完整流程见 [Windows 构建与发布](docs/windows-release.md)。
 
@@ -96,12 +96,13 @@ tests/             共享模型测试和 Windows 验证脚本
 <details>
 <summary>更多开发命令与设计文档</summary>
 
-- 修改 Rust 通信模型后，运行 `bun run types:generate` 生成 TypeScript 类型。
-- 升级图标库后，运行 `bun run icons:generate` 生成 ICO 文件，或用 `bun run icons:generate --check` 检查现有文件。
-- `bun run test:windows` 使用隔离目录和模拟进程。以下三条命令分别启动并停止真实的 ChatGPT、Antigravity 和 Claude Desktop，请先安装相应应用。
+- 修改 Rust 通信模型后，运行 `pnpm run types:generate` 生成 TypeScript 类型。
+- 升级图标库后，运行 `pnpm run icons:generate` 生成 ICO 文件，或用 `pnpm run icons:generate --check` 检查现有文件。
+- 仓库已包含生成的 Astryx 主题配置。需要切换主题时，可运行 `pnpm --dir apps/client dlx --allow-build='!@astryxdesign/cli,!esbuild' @astryxdesign/cli@0.7.17 theme --help` 查看可用命令。
+- `pnpm run test:windows` 使用隔离目录和模拟进程。以下三条命令分别启动并停止真实的 ChatGPT、Antigravity 和 Claude Desktop，请先安装相应应用。
 
 ```powershell
-bun run test:windows:live
+pnpm run test:windows:live
 cargo test -p multi-awe-engine --test antigravity_live -- --ignored
 cargo test -p multi-awe-engine --test claude_live -- --ignored
 ```

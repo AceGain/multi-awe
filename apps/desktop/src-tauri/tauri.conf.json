@@ -14,8 +14,8 @@
   "build": {
     "frontendDist": "../../client/dist",
     "devUrl": "http://localhost:1420",
-    "beforeDevCommand": "bun run --cwd ../client dev",
-    "beforeBuildCommand": "bun run cli:package && bun run --cwd ../client build"
+    "beforeDevCommand": "pnpm --filter @multi-awe/client run dev",
+    "beforeBuildCommand": "pnpm run cli:package && pnpm --filter @multi-awe/client run build"
   },
   "app": {
     "windows": [

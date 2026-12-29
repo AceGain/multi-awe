@@ -1,4 +1,4 @@
-import { test } from 'bun:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseConfig, parsePreferences, parseProfileInput } from '../packages/shared/src/schemas/index.ts'
 import { formatUptime } from '../packages/shared/src/format.ts'

@@ -1,0 +1,16 @@
+packages:
+  - apps/*
+  - packages/*
+
+minimumReleaseAge: 1440
+
+# Only the standalone Mono and Color components are used. Avatars and
+# provider helpers would also need @lobehub/ui.
+packageExtensions:
+  '@lobehub/icons@6':
+    peerDependenciesMeta:
+      '@lobehub/ui':
+        optional: true
+
+allowBuilds:
+  '@astryxdesign/core': false

@@ -92,7 +92,7 @@ try {
     $previousSigner = $env:MULTIAWE_RELEASE_CLI_SIGN
     try {
         $env:MULTIAWE_RELEASE_CLI_SIGN = if (!$SkipAuthenticode) { ConvertTo-Json -InputObject $signer -Compress -Depth 5 }
-        & bun run desktop:build --target x86_64-pc-windows-msvc --bundles nsis --config $overlay
+        & pnpm run desktop:build --target x86_64-pc-windows-msvc --bundles nsis --config $overlay
     } finally { $env:MULTIAWE_RELEASE_CLI_SIGN = $previousSigner }
     if ($LASTEXITCODE -ne 0) { throw "Tauri build failed ($LASTEXITCODE)." }
 

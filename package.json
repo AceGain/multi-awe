@@ -3,25 +3,20 @@
   "version": "2.3.3",
   "private": true,
   "license": "MIT",
-  "packageManager": "bun@1.5.0",
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
-  "trustedDependencies": [],
+  "packageManager": "pnpm@12.30.1",
   "scripts": {
-    "typecheck": "bun run --cwd packages/shared typecheck && bun run --cwd apps/client typecheck",
-    "build": "bun run --cwd packages/shared build && bun run --cwd apps/client build",
-    "icons:generate": "bun apps/client/scripts/generate-instance-icons.mjs",
+    "typecheck": "pnpm --filter @multi-awe/client... run typecheck",
+    "build": "pnpm --filter @multi-awe/client... run build",
+    "icons:generate": "node apps/client/scripts/generate-instance-icons.mjs",
     "test:windows": "cargo test -p multi-awe-engine --test windows -- --test-threads=1",
     "test:engine": "cargo test -p multi-awe-engine",
     "test:windows:live": "cargo test -p multi-awe-engine --test live -- --ignored --test-threads=1",
-    "desktop:build": "bun run --cwd apps/desktop build",
+    "desktop:build": "pnpm --filter @multi-awe/desktop run build",
     "desktop:release": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/desktop/scripts/release-windows.ps1",
-    "dev": "bun run --cwd apps/desktop dev",
-    "test": "bun test ./tests/shared.test.mjs && bun run --cwd apps/client test",
+    "dev": "pnpm --filter @multi-awe/desktop run dev",
+    "test": "node --test tests/shared.test.mjs && pnpm --filter @multi-awe/client run test",
     "types:generate": "cargo test -p multi-awe-engine --lib models::bindings::export_types",
-    "test:ui": "bun run --cwd apps/client test:ui",
+    "test:ui": "pnpm --filter @multi-awe/client run test:ui",
     "test:cli": "cargo test -p mawe -p mawe-protocol"
   }
 }

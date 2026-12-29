@@ -8,6 +8,6 @@
     "build": "cargo tauri build",
     "dev": "cargo tauri dev",
     "tauri": "cargo tauri",
-    "cli:package": "bun scripts/package-cli.mjs"
+    "cli:package": "node scripts/package-cli.mjs"
   }
 }

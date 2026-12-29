@@ -36,15 +36,15 @@ Windows 使用一个 NSIS EXE 安装和更新。当前工作流跳过 Windows Au
 
 旧版应用内更新依赖现有的公钥、[更新清单地址](https://github.com/AceGain/multi-awe/releases/latest/download/latest.json)和安装包命名规则。覆盖升级依赖产品名、应用标识及 NSIS 安装记录。如果发版涉及改名、搬迁仓库或改动安装器，在打标签前用已有版本验证这些兼容条件。
 
-本地和 CI 均使用 mise 按 `mise.toml` 安装 Bun 和 Rust Tauri CLI。准备 Windows x64 和 Rust MSVC 构建工具。升级 Bun 时同步更新 `package.json` 的 `packageManager`。
+本地和 CI 均使用 mise 按 `mise.toml` 安装 Node.js、pnpm 和 Rust Tauri CLI。准备 Windows x64 和 Rust MSVC 构建工具。升级 pnpm 时同步更新 `package.json` 的 `packageManager`。
 
 ~~~powershell
 mise install
-bun install --frozen-lockfile
-bun run typecheck
-bun run test
-bun run test:ui
-bun run desktop:build --target x86_64-pc-windows-msvc --bundles nsis
+pnpm install --frozen-lockfile
+pnpm run typecheck
+pnpm run test
+pnpm run test:ui
+pnpm run desktop:build --target x86_64-pc-windows-msvc --bundles nsis
 cargo test --workspace --locked
 powershell.exe -NoProfile -File tests/windows/cli.ps1 -Root apps/desktop/src-tauri/cli-resources
 cargo test --locked --release --target x86_64-pc-windows-msvc -p multi-awe --test updater
@@ -76,7 +76,7 @@ WebView2 测试使用本机回环地址模拟下载失败、引导程序报错�
 
 本机复测时，在完成 NSIS 构建后用 PowerShell 7 运行 `./tests/windows/build-installer-system.ps1 -OutputDir "$env:TEMP/mawe-system-$([guid]::NewGuid())"`。把输出目录只读映射到全新 Windows 沙盒，在沙盒内使用 64 位 Windows PowerShell 运行其中的 `installer-system.ps1`。测试结束后销毁沙盒。系统测试会更改来宾机的 Windows Installer 状态，禁止在日常使用环境或自托管运行器执行。
 
-拉取请求、推送到 main 和发布前都会检查 Windows 安装包。日常检查工作流不签名、不发布。在本地先运行 `bun run desktop:build --target x86_64-pc-windows-msvc --bundles nsis`，再执行以下命令。检查脚本通过 7-Zip 读取最终安装包，核对文件清单、字体许可和已移除的助手资源，并测试文件占用、进程退出、升级回滚及资料隔离。如果 `7z.exe` 不在 PATH，可通过 `-SevenZip` 提供完整路径。
+拉取请求、推送到 main 和发布前都会检查 Windows 安装包。日常检查工作流不签名、不发布。在本地先运行 `pnpm run desktop:build --target x86_64-pc-windows-msvc --bundles nsis`，再执行以下命令。检查脚本通过 7-Zip 读取最终安装包，核对文件清单、字体许可和已移除的助手资源，并测试文件占用、进程退出、升级回滚及资料隔离。如果 `7z.exe` 不在 PATH，可通过 `-SevenZip` 提供完整路径。
 
 ~~~powershell
 pwsh -NoProfile -File tests/windows/check-installer.ps1
@@ -148,7 +148,7 @@ try {
 选两个递增且高于 1.10.0 的测试版本，两者使用同一个测试 HTTPS 地址和测试密钥。先将测试私钥和密码提供给当前进程的 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，并指定测试公钥文件。
 
 ~~~powershell
-bun run desktop:release -BaseUrl https://test.example.com/multiawe -UpdaterPublicKey C:\release\test.pub -SkipAuthenticode
+pnpm run desktop:release -BaseUrl https://test.example.com/multiawe -UpdaterPublicKey C:\release\test.pub -SkipAuthenticode
 ~~~
 
 脚本输出到 `dist/publish/<版本>/windows/x64`，其中安装包及签名位于 `<版本>/` 子目录内。先上传当前版本的 EXE 和 `.sig`，再替换测试源上 `windows/x64/latest.json`。安装旧测试版后，重复这个顺序发布新测试版，再从应用内下载、安装并检查重启结果。

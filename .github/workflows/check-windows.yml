@@ -21,9 +21,9 @@ jobs:
         with:
           version: '2026.11.2'
           cache: false
-      - run: bun install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - run: rustup target add x86_64-pc-windows-msvc
-      - run: bun run desktop:build --target x86_64-pc-windows-msvc --bundles nsis
+      - run: pnpm run desktop:build --target x86_64-pc-windows-msvc --bundles nsis
       - name: Check packaged files and upgrade behavior
         run: ./tests/windows/check-installer.ps1
       - name: Build isolated MSI and NSIS fixtures

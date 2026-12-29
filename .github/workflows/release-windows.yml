@@ -56,7 +56,7 @@ jobs:
             throw "Run this workflow on the stable tag v$version."
           }
 
-      - name: Install Bun and the Rust Tauri CLI from mise.toml
+      - name: Install Node.js, pnpm and the Rust Tauri CLI from mise.toml
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: '2026.11.2'
@@ -65,26 +65,22 @@ jobs:
       - name: Install build dependencies
         run: |
           $packageManager = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).packageManager
-          if ("bun@$(bun --version)" -ne $packageManager) { throw "Expected $packageManager." }
-          bun install --frozen-lockfile
+          if ("pnpm@$(pnpm --version)" -ne $packageManager) { throw "Expected $packageManager." }
+          pnpm install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { throw 'Workspace dependency installation failed.' }
           rustup target add x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Rust target setup failed.' }
           cargo tauri --version
           if ($LASTEXITCODE -ne 0) { throw 'Tauri CLI unavailable.' }
 
-      - name: Check the workspace without Node.js on PATH
+      - name: Check the workspace
         run: |
-          $env:PATH = (($env:PATH -split ';') | Where-Object {
-            $_ -and !(Test-Path -LiteralPath (Join-Path $_ 'node.exe'))
-          }) -join ';'
-          if (Get-Command node -ErrorAction SilentlyContinue) { throw 'Found Node.js on PATH.' }
-          bun run typecheck
+          pnpm run typecheck
           if ($LASTEXITCODE -ne 0) { throw 'Type check failed.' }
-          bun run test
+          pnpm run test
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
           # test:ui builds apps/client/dist, which Tauri embeds when compiling the Rust tests.
-          bun run test:ui
+          pnpm run test:ui
           if ($LASTEXITCODE -ne 0) { throw 'Browser tests failed.' }
           cargo test --workspace --locked
           if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }

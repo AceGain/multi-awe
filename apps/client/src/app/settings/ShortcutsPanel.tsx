@@ -1,5 +1,4 @@
 import { useState, type KeyboardEvent } from 'react'
-import { ExclamationCircleIcon, PencilIcon } from '@heroicons/react/24/outline'
 import { AlertDialog } from '@astryxdesign/core/AlertDialog'
 import { Button } from '@astryxdesign/core/Button'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
@@ -9,6 +8,7 @@ import { Kbd } from '@astryxdesign/core/Kbd'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Heading, Text } from '@astryxdesign/core/Text'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
+import { CircleAlert, Pencil } from 'lucide-react'
 import { SettingsRows } from '@/components/SettingsRow'
 import { useTranslate } from '@/i18n'
 import {
@@ -50,7 +50,7 @@ function ShortcutEditor({ action, close }: { action: NavigationAction; close: ()
       <VStack gap={3} align="center" paddingBlock={2} aria-live="polite">
         {draft && <Kbd keys={shortcutLabel(draft)} />}
         <HStack align="center" gap={1.5} role={error ? 'alert' : undefined}>
-          {error && <Icon icon={ExclamationCircleIcon} size="sm" color="error" />}
+          {error && <Icon icon={CircleAlert} size="sm" color="error" />}
           <Text type="supporting" color={error ? 'primary' : 'secondary'}>{t(error ?? 'shortcuts.record')}</Text>
         </HStack>
       </VStack>
@@ -84,7 +84,7 @@ export default function ShortcutsPanel() {
           <Kbd keys={shortcutLabel(shortcuts[action])} />
           <Tooltip content={t('shortcuts.editLabel')} placement="start">
             <IconButton label={t('shortcuts.edit', { command: t(shortcutLabels[action]) })}
-              icon={<Icon icon={PencilIcon} size="sm" />} size="sm" variant="ghost" onClick={() => setEditing(action)} />
+              icon={<Icon icon={Pencil} size="sm" />} size="sm" variant="ghost" onClick={() => setEditing(action)} />
           </Tooltip>
         </HStack>
       </HStack>)}
