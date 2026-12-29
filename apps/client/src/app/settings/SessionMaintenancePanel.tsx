@@ -5,7 +5,7 @@ import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
 import { Switch } from '@astryxdesign/core/Switch'
 import { LoaderCircle, Play } from 'lucide-react'
 import { SettingsItem } from '@/components/SettingsRow'
-import { appLabels, type Locale, type MaintenanceStatus, type Request, type SessionMaintenance, type SessionMaintenanceProfile } from '@multi-awe/shared'
+import { appLabels, inputLimits, type Locale, type MaintenanceStatus, type Request, type SessionMaintenance, type SessionMaintenanceProfile } from '@multi-awe/shared'
 import { desktop, native } from '@/services/native'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
@@ -175,7 +175,7 @@ export default function SessionMaintenancePanel() {
   const enabled = snapshot?.enabled ?? false
   const intervalValue = (enabled ? intervalDraft : undefined) ?? String(snapshot?.intervalDays ?? '')
   const days = Number(intervalValue)
-  const valid = Number.isInteger(days) && days >= 1 && days <= 30
+  const valid = Number.isInteger(days) && days >= 1 && days <= inputLimits.maintenanceDaysMax
   const isEnabled = (id: string) => (enabled ? enabledDraft[id] : undefined) ?? !!snapshot?.enabledIds.includes(id)
   const changed = !!snapshot?.enabled && (days !== snapshot.intervalDays || snapshot.profiles.some(({ id }) => isEnabled(id) !== snapshot.enabledIds.includes(id)))
   useEffect(() => {
@@ -228,7 +228,7 @@ export default function SessionMaintenancePanel() {
           <h3 className="font-medium">{t('maintenance.frequency')}</h3>
           <label className="flex items-center gap-2">
             {t('maintenance.every')}
-            <input type="number" min={1} max={30} step={1} aria-label={t('maintenance.interval')}
+            <input type="number" min={1} max={inputLimits.maintenanceDaysMax} step={1} aria-label={t('maintenance.interval')}
               className="h-8 w-16 rounded-md border border-(--color-border-emphasized) bg-(--color-background-surface) px-2 aria-invalid:border-destructive"
               aria-invalid={!valid} aria-describedby={valid ? undefined : 'maintenance-interval-error'}
               disabled={!enabled || !!pending} value={intervalValue} onChange={event => setIntervalDraft(event.currentTarget.value)} />

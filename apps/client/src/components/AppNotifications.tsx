@@ -79,7 +79,7 @@ export default function AppNotifications({ inSettings }: { inSettings: boolean }
       duration: Infinity, action: { label: t('common.retry'), onClick: () => void manager.refresh() } })
     return () => notify.dismiss('monitor-error')
   }, [manager, monitorError, t])
-  const timeouts = JSON.stringify((manager.snapshot?.profiles ?? []).filter(p => p.state !== 'stopped' && p.error?.includes('停止超时'))
+  const timeouts = JSON.stringify((manager.snapshot?.profiles ?? []).filter(p => p.errorCode === 'STOP_TIMEOUT')
     .map(p => [p.id, manager.profiles.find(item => item.id === p.id)?.name ?? t('instances.instance')]))
   useEffect(() => {
     const entries: [string, string][] = JSON.parse(timeouts)

@@ -6,9 +6,11 @@ import { listen, type EventCallback, type UnlistenFn } from '@tauri-apps/api/eve
 import type { Snapshot } from '@multi-awe/shared'
 import { getManagerStore } from '@/stores/manager'
 import { getUpdateStore, type UpdateStatus } from '@/stores/updates'
-import { desktop, nativeMessage, type NativeMessage } from './native'
+import { desktop, nativeError, nativeMessage, type NativeMessage } from './native'
 import { notify } from './notifications'
 import { translate as t } from '@/i18n'
+
+type Destination = { kind: 'missing' } | { kind: 'open'; id: string; action: 'start' | 'focus' | null }
 
 export function useDesktopSession() {
   const navigate = useNavigate()
@@ -18,9 +20,8 @@ export function useDesktopSession() {
   useEffect(() => {
     const manager = getManagerStore()
     let disposed = false
-    let hiddenToTray = false
     let ready = false
-    const queued: string[][] = []
+    let opening = Promise.resolve()
     const listeners: UnlistenFn[] = []
     async function register<T>(name: string, callback: EventCallback<T>) {
       const stop = await listen<T>(name, event => { if (!disposed) callback(event) })
@@ -28,19 +29,25 @@ export function useDesktopSession() {
       else listeners.push(stop)
     }
     function visibility() {
-      if (desktop) void invoke('set_monitor_visible', { visible: !hiddenToTray && document.visibilityState !== 'hidden' }).catch(manager.report)
+      if (desktop) void invoke('set_monitor_visible', { visible: document.visibilityState !== 'hidden' }).catch(manager.report)
     }
-    async function launch(args: string[]) {
-      const index = args.indexOf('--profile')
-      if (disposed || index < 0) return
-      if (!ready) { queued.push(args); return }
-      const id = args[index + 1]
-      if (!manager.profiles.some(p => p.id === id)) {
-        manager.report(new Error(t('workspace.missingShortcutInstance')))
-        return
+    async function launchPending() {
+      if (disposed) return
+      const destinations = await invoke<Destination[]>('take_launches')
+      for (const destination of destinations) {
+        if (disposed) return
+        if (destination.kind === 'missing') {
+          manager.report(new Error(t('workspace.missingShortcutInstance')))
+          continue
+        }
+        await navigateRef.current('/instances/' + encodeURIComponent(destination.id))
+        // Only navigation is ordered. The store already guards in-flight actions by instance.
+        if (destination.action) void manager.action(destination.id, destination.action)
       }
-      await navigateRef.current('/instances/' + encodeURIComponent(id))
-      if (!args.includes('--details')) await manager.action(id, args.includes('--focus') && manager.canFocus(id) ? 'focus' : 'start')
+    }
+    function openDestinations() {
+      if (!ready || disposed) return
+      opening = opening.then(launchPending).catch(reason => manager.report(nativeError(reason)))
     }
     async function start() {
       if (desktop) {
@@ -52,11 +59,9 @@ export function useDesktopSession() {
             } else manager.monitorError = nativeMessage(e.payload)
           }),
           register<Snapshot>('runtime-updated', e => void manager.acceptSnapshot(e.payload)),
-          register<string[]>('launch-request', e => void launch(e.payload).catch(manager.report)),
-          register('hidden-to-tray', () => { hiddenToTray = true; visibility() }),
-          register('manager-visible', () => {
-            const restored = hiddenToTray
-            hiddenToTray = false
+          register('launch-request', openDestinations),
+          register('tray-error', e => manager.report(nativeError(e.payload))),
+          register<boolean>('manager-visible', ({ payload: restored }) => {
             visibility()
             if (restored && ready && !manager.loading) void manager.load()
             else void manager.refresh()
@@ -73,8 +78,7 @@ export function useDesktopSession() {
       ready = true
       if (desktop) {
         visibility()
-        await launch(await invoke<string[]>('startup_arguments'))
-        for (const args of queued) await launch(args)
+        openDestinations()
       }
     }
     document.addEventListener('visibilitychange', visibility)

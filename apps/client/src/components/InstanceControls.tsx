@@ -16,9 +16,8 @@ export function instanceControlState(manager: Manager, id: string) {
   const runtime = manager.runtime(id)
   return {
     state: runtime?.state ?? 'unknown',
-    hasRuntime: Boolean(runtime),
+    capabilities: runtime?.capabilities,
     missing: missingInstallation(manager, id),
-    canFocus: manager.canFocus(id),
     disabled: Boolean(manager.busy[id] || manager.monitorError || !manager.snapshot),
     editDisabled: Boolean(manager.busy[id] || manager.busy.saveProfile),
   }
@@ -79,9 +78,8 @@ export function InstanceActionButtons({
 }: InstanceActionProps) {
   const t = useTranslate()
   const [confirm, setConfirm] = useState<ConfirmedAction>()
-  const { state, hasRuntime, canFocus, disabled, editDisabled } = controls
-  const canStart = state === 'stopped' || state === 'error'
-  const canStop = (state === 'running' || state === 'unknown') && hasRuntime
+  const { state, capabilities, disabled, editDisabled } = controls
+  const { canStart, canStop, canFocus } = capabilities ?? {}
   const transitioning = state === 'starting' || state === 'stopping'
   const label = t(canStart ? 'instances.start' : canStop ? 'instances.stop' : `status.${state}`)
   const LifecycleIcon = transitioning ? LoaderCircle : canStart ? Play : Square
@@ -104,10 +102,10 @@ export function InstanceActionButtons({
           icon={<Info size={16} />} href={detailsHref} />}
         {expanded && !canStart && <>
           <ActionButton label={t('instances.restart')} tooltip={responsive ? t('instances.restart') : undefined}
-            icon={<RotateCw size={16} />} isDisabled={disabled || controls.missing || state !== 'running'}
+            icon={<RotateCw size={16} />} isDisabled={disabled || controls.missing || !capabilities?.canRestart}
             onClick={() => setConfirm('restart')} />
           <ActionButton label={t('instances.forceStop')} variant="destructive" tooltip={responsive ? t('instances.forceStop') : undefined}
-            icon={<OctagonX size={16} />} isDisabled={disabled || state === 'starting'}
+            icon={<OctagonX size={16} />} isDisabled={disabled || !capabilities?.canForceStop}
             onClick={() => setConfirm('forceStop')} />
         </>}
       </div>

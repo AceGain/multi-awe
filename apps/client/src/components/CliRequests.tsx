@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Button } from '@astryxdesign/core/Button'
-import { useTranslate } from '@/i18n'
+import { isMessageKey, useTranslate } from '@/i18n'
 import { getManagerStore, useManagerStore } from '@/stores/manager'
 import { InstanceExportDialog, InstanceLoginUpdateDialog } from './InstanceForms'
 import ProfileEditor from './ProfileEditor'
@@ -13,10 +13,9 @@ type Pending = {
   command: string
   args: Record<string, string>
   target?: { name: string; app: string; id: string; source: string }
-  impact?: string
-  form: boolean
+  warningKey: string
 }
-type Form = { command: string; id: string }
+type Form = { kind: 'import' | 'export' | 'updateLogin'; id: string }
 
 export default function CliRequests() {
   const t = useTranslate()
@@ -48,10 +47,7 @@ export default function CliRequests() {
     }
   }, [])
 
-  const impact = pending?.impact
-  const warning = pending?.form ? 'cli.local' : impact === 'hideSource' ? 'cli.hide' :
-    impact === 'unregisterKeepFiles' ? 'cli.remove' : impact === 'replace' ? 'cli.replace' :
-    impact === 'titles' ? 'cli.titles' : 'cli.warning'
+  const warning = isMessageKey(pending?.warningKey) ? pending.warningKey : 'cli.warning'
   const answer = (allow: boolean) => {
     if (!pending) return
     setPending(undefined)
@@ -78,10 +74,10 @@ export default function CliRequests() {
         </div>
       </div>
     </Dialog>}
-    {form?.command === 'migration import' && <ProfileEditor migration close={close} />}
-    {form?.command === 'migration export' && profile && <InstanceExportDialog profile={profile} onExported={done} close={close} />}
-    {form?.command === 'migration update-login' && profile && <InstanceLoginUpdateDialog profile={profile}
-      canUpdate={['stopped', 'error'].includes(manager.runtime(profile.id)?.state ?? '') && !manager.monitorError}
+    {form?.kind === 'import' && manager.config && <ProfileEditor migration close={close} />}
+    {form?.kind === 'export' && profile && <InstanceExportDialog profile={profile} onExported={done} close={close} />}
+    {form?.kind === 'updateLogin' && profile && <InstanceLoginUpdateDialog profile={profile}
+      canUpdate={!!manager.runtime(profile.id)?.capabilities.canUpdateLogin && !manager.monitorError}
       onUpdated={done} close={close} />}
   </>
 }

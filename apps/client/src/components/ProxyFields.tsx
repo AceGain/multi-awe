@@ -7,7 +7,7 @@ import { VStack } from '@astryxdesign/core/Stack'
 import { Field } from '@astryxdesign/core/Field'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import type { ProfileInput, ProxyConfig } from '@multi-awe/shared'
+import { inputLimits, type ProfileInput, type ProxyConfig } from '@multi-awe/shared'
 import { native, nativeMessage, type NativeMessage } from '@/services/native'
 import { useTranslate } from '@/i18n'
 
@@ -62,7 +62,7 @@ function endpointValue({ ip, port }: Endpoint, originalHost: string) {
   port = port.trim()
   // Keep the hostname of an existing proxy when only its port is edited.
   const ipValid = !!ip && (ip === originalHost || v.is(ipAddress, ip))
-  const portValid = /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535
+  const portValid = /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= inputLimits.portMax
   const host = ip.includes(':') ? '[' + ip + ']' : ip
   const url = ipValid && portValid ? 'http://' + host + ':' + Number(port) : ''
   return { ipValid, portValid, url }

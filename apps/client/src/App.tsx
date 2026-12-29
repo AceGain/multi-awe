@@ -4,7 +4,6 @@ import { AppShell, useAppShellMobile } from '@astryxdesign/core/AppShell'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { Button } from '@astryxdesign/core/Button'
 import { VStack } from '@astryxdesign/core/Stack'
-import { invoke } from '@tauri-apps/api/core'
 import { PanelLeft } from 'lucide-react'
 import { useManagerStore } from '@/stores/manager'
 import { usePreferencesStore } from '@/stores/preferences'
@@ -139,13 +138,6 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [shortcuts, openSettings, editor, drawer, command, manager, navigate, search])
-  const trayProfiles = manager.config && JSON.stringify({
-    locale: manager.config.settings.locale,
-    profiles: manager.config.profiles.map(p => [p.id, p.name]),
-  })
-  useEffect(() => {
-    if (desktop && trayProfiles) void invoke('set_tray_profiles').catch(manager.report)
-  }, [manager, trayProfiles])
   return <>
     <AppShell height="fill" className={['workspace-shell', desktop && 'desktop-shell', settings && 'settings-shell'].filter(Boolean).join(' ')}
       banner={<WindowTitleBar><SidebarToggle collapsed={collapsed} setCollapsed={setCollapsed} /></WindowTitleBar>} onClick={event => {

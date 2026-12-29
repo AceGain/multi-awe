@@ -7,12 +7,11 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { FieldHelp, PathField } from './FormFields'
-import type { Profile, Request } from '@multi-awe/shared'
-import { chooseExportFile, defaultExportPath, native } from '@/services/native'
+import type { ExportReceipt, Profile, Request } from '@multi-awe/shared'
+import { chooseExportFile, defaultExportPath, discardMigrationExport, exportMigration } from '@/services/native'
 import { translate as t, useTranslate } from '@/i18n'
 
 type ExportScope = Extract<Request, { action: 'exportInstance' }>['scope']
-type ExportResult = { path: string; password: string }
 
 const validatePath = ({ value }: { value: string }) => value.trim() ? undefined : t('common.required')
 function errorStatus(errors: (string | undefined)[]) {
@@ -28,11 +27,11 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
   const t = useTranslate()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<ExportResult>()
+  const [result, setResult] = useState<ExportReceipt>()
   const [copy, setCopy] = useState<'idle' | 'busy' | 'ok' | 'failed'>('idle')
   const pending = useRef(false)
   const mounted = useRef(true)
-  const generated = useRef('')
+  const sessionId = useRef<string | null>(null)
   const copyButton = useRef<HTMLButtonElement>(null)
   const form = useForm({
     defaultValues: { scope: 'login' as ExportScope, path: '' },
@@ -42,15 +41,11 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
       setBusy(true)
       setError('')
       try {
-        // Reuse the password for retries only while this export dialog stays open.
-        generated.current ||= await invoke<string>('generate_migration_password').catch(() => '')
+        sessionId.current ??= crypto.randomUUID()
+        const receipt = await exportMigration({ sessionId: sessionId.current, id: profile.id, path, scope })
+        sessionId.current = null
         if (!mounted.current) return
-        const password = generated.current
-        if (!password) throw new Error(t('migration.generateFailed'))
-        const response = await native<{ path: string }>({
-          action: 'exportInstance', id: profile.id, path, password, scope,
-        })
-        if (mounted.current) setResult({ path: response.path, password })
+        setResult(receipt)
       } catch (reason) {
         if (mounted.current) setError(reason instanceof Error ? reason.message : t('migration.exportFailed'))
         return
@@ -63,7 +58,11 @@ export default function InstanceExportDialog({ profile, onExported, close }: {
   })
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
+    return () => {
+      mounted.current = false
+      if (sessionId.current) void discardMigrationExport(sessionId.current).catch(() => {})
+      sessionId.current = null
+    }
   }, [])
   useEffect(() => {
     let active = true

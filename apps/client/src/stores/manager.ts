@@ -3,15 +3,21 @@ import {
   parseProfileInput,
   parseSettings,
   type Bootstrap,
+  type Candidate,
   type Config,
   type Installation,
   type LogEntry,
+  type ProfileDefaults,
   type ProfileInput,
+  type ProfileRemoval,
   type Settings,
+  type SourceInventory,
   type Request,
   type Snapshot,
 } from '@multi-awe/shared'
-import { desktop, native, NativeError, nativeMessage, type NativeMessage } from '@/services/native'
+import {
+  desktop, native, NativeError, nativeError, nativeMessage, submitProfile, type NativeMessage, type ProfileSubmission,
+} from '@/services/native'
 import { getPreferencesStore } from '@/stores/preferences'
 import { defaultNavigationShortcuts } from '@/lib/navigation-shortcuts'
 import { proxy } from 'valtio/vanilla'
@@ -22,6 +28,7 @@ import { translate as t } from '@/i18n'
 function createManagerStore() {
   const state = proxy({
     config: null as Config | null,
+    profileDefaults: undefined as ProfileDefaults | undefined,
     installations: { chatgpt: null, antigravity: null, claude: null } as Record<ProfileInput['app'], Installation | null>,
     sources: [] as Bootstrap['sources'],
     candidates: [] as Bootstrap['candidates'],
@@ -46,16 +53,23 @@ function createManagerStore() {
     },
   })
 
-  function acceptBootstrap(data: Bootstrap) {
-    state.config = parseConfig(data.config, getPreferencesStore().locale)
-    applyPreferences(state.config.settings)
+  function acceptInventory(data: SourceInventory) {
     state.installations = {
       chatgpt: data.installation,
       antigravity: data.antigravityInstallation ?? null,
       claude: data.claudeInstallation ?? null,
     }
     state.sources = data.sources ?? []
-    state.candidates = data.candidates.map(candidate => ({ ...candidate, app: candidate.app ?? 'chatgpt' }))
+  }
+  function acceptCandidates(candidates: Candidate[]) {
+    state.candidates = candidates.map(candidate => ({ ...candidate, app: candidate.app ?? 'chatgpt' }))
+  }
+  function acceptBootstrap(data: Bootstrap) {
+    state.config = parseConfig(data.config, getPreferencesStore().locale)
+    state.profileDefaults = data.profileDefaults
+    applyPreferences(state.config.settings)
+    acceptInventory(data)
+    acceptCandidates(data.candidates)
     state.dataDir = data.dataDir
     state.logs = data.logs
   }
@@ -64,16 +78,20 @@ function createManagerStore() {
     preferences.setTheme(theme)
     preferences.setLocale(locale)
   }
+  function acceptSettings(data: Config) {
+    if (state.config && data.revision < state.config.revision) return
+    state.config = parseConfig(data)
+    // Settings writes only change the proxy part of the editor defaults.
+    if (state.profileDefaults) {
+      state.profileDefaults = { ...state.profileDefaults, proxy: state.config.settings.defaultProxy }
+    }
+    applyPreferences(state.config.settings)
+  }
   function runtime(id: string) {
     return state.snapshot?.profiles.find(profile => profile.id === id)
   }
-  function metrics(id?: string) {
-    const items = state.snapshot?.processes.filter(p => p.profileId === id && p.role !== 'helper') ?? []
-    return {
-      count: items.length,
-      cpu: items.length && items.every(p => p.cpu != null) ? items.reduce((sum, p) => sum + (p.cpu ?? 0), 0) : null,
-      memory: items.length && items.every(p => p.memory != null) ? items.reduce((sum, p) => sum + (p.memory ?? 0), 0) : null,
-    }
+  function metrics(id: string) {
+    return runtime(id)?.metrics ?? { count: 0, cpu: null, memory: null }
   }
   function report(reason: unknown) {
     state.error = reason instanceof Error ? reason.message : String(reason)
@@ -85,14 +103,21 @@ function createManagerStore() {
     state.errorCode = ''
     state.backupAvailable = false
   }
-  async function acceptSnapshot(next: Snapshot) {
+  function showSnapshot(next: Snapshot) {
     state.snapshot = next
     state.monitorError = ''
+  }
+  async function acceptSnapshot(next: Snapshot) {
     const current = state.config
+    // A pre-save sample can arrive after the edited proxy badge. Only accept
+    // a lower revision if the config was actually restored from backup.
+    const older = current && next.configRevision < current.revision
+    if (!older) showSnapshot(next)
     if (current && next.configRevision !== current.revision) {
       try {
         const data = await native<Bootstrap>({ action: 'bootstrap' })
         if (state.config && state.config !== current && data.config.revision < state.config.revision) return
+        if (older && next.configRevision === data.config.revision) showSnapshot(next)
         acceptBootstrap(data)
       } catch (reason) {
         report(reason)
@@ -154,18 +179,34 @@ function createManagerStore() {
   async function refreshLogs() {
     state.logs = await native<LogEntry[]>({ action: 'logs' })
   }
-  async function saveProfile(value: ProfileInput, id?: string, errorTarget: 'manager' | 'caller' = 'manager', revision = state.config?.revision) {
+  async function saveProfile(request: ProfileSubmission, launchAfter: boolean, revision?: number) {
     return execute('saveProfile', async () => {
-      const result = await native<{ config: Config; profile: Config['profiles'][number] }>({
-        action: 'saveProfile',
-        profile: parseProfileInput(value, getPreferencesStore().locale),
-        id: id ?? null,
-      }, revision)
-      state.config = parseConfig(result.config)
-      state.notice = t('profile.saved')
-      await refreshLogs().catch(report)
-      return result.profile
-    }, errorTarget)
+      const saving = request.action === 'saveProfile'
+      const result = await submitProfile(saving
+        ? { ...request, profile: parseProfileInput(request.profile, getPreferencesStore().locale) }
+        : request, launchAfter, revision)
+      if (!state.config || result.config.revision >= state.config.revision) {
+        state.config = parseConfig(result.config)
+        state.profileDefaults = result.profileDefaults
+        if (result.candidates) acceptCandidates(result.candidates)
+        if (result.proxyPending !== undefined && state.snapshot && state.snapshot.configRevision < result.config.revision) {
+          const row = runtime(result.profile.id)
+          if (row) row.proxyPending = result.proxyPending
+        }
+      }
+      if (saving) {
+        state.notice = t('profile.saved')
+        await refreshLogs().catch(reason => {
+          if (result.launch?.status !== 'failed') report(reason)
+        })
+      } else {
+        // A committed import can close the password form immediately.
+        void refreshLogs().catch(() => {})
+      }
+      if (result.launch?.status === 'submitted') state.notice = nativeMessage(result.launch.notice)
+      if (saving && result.launch?.status === 'failed') report(nativeError(result.launch.error))
+      return result
+    }, 'caller')
   }
   async function reorderProfiles(ids: string[]) {
     return execute('reorderProfiles', async () => {
@@ -180,18 +221,16 @@ function createManagerStore() {
   }
   async function saveSettings(value: Settings, errorTarget: 'manager' | 'caller' = 'manager', revision = state.config?.revision) {
     return execute('settings', async () => {
-      state.config = parseConfig(
+      acceptSettings(
         await native<Config>({ action: 'saveSettings', settings: parseSettings(value, getPreferencesStore().locale) }, revision),
       )
-      applyPreferences(state.config.settings)
       state.notice = t('settings.saved')
       return true
     }, errorTarget)
   }
   async function resetSettings() {
     return execute('settings', async () => {
-      state.config = parseConfig(await native<Config>({ action: 'resetSettings' }))
-      applyPreferences(state.config.settings)
+      acceptSettings(await native<Config>({ action: 'resetSettings' }))
       getPreferencesStore().setShortcuts(defaultNavigationShortcuts)
       state.notice = t('settings.restored')
       return true
@@ -209,12 +248,17 @@ function createManagerStore() {
     })
   }
   async function remove(id: string) {
-    const profile = state.profiles.find(item => item.id === id)
-    if (profile?.source === 'default') return changeSource({ action: 'setSourceVisible', app: profile.app, visible: false })
     return execute(id, async () => {
-      state.config = parseConfig(await native<Config>({ action: 'removeProfile', id }))
-      state.notice = t('instances.removed')
-      await refreshLogs()
+      const removed = await native<ProfileRemoval>({ action: 'removeProfile', id }, state.config?.revision)
+      if (!state.config || removed.revision >= state.config.revision) {
+        state.config = parseConfig(removed)
+        state.profileDefaults = removed.profileDefaults
+        acceptCandidates(removed.candidates)
+        if (removed.hiddenSource) acceptInventory(removed.hiddenSource)
+      }
+      if (removed.hiddenSource) await refresh()
+      else state.notice = t('instances.removed')
+      await refreshLogs().catch(report)
       return true
     })
   }
@@ -222,7 +266,7 @@ function createManagerStore() {
     return execute('folder', () => native({ action: 'openFolder', target, id: id ?? null }))
   }
   function canFocus(id: string) {
-    return runtime(id)?.state === 'running'
+    return runtime(id)?.capabilities.canFocus ?? false
   }
   return Object.assign(state, {
     report, clearError, acceptSnapshot, refresh, load, execute, refreshLogs, saveProfile,

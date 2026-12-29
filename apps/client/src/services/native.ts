@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import type { Request } from '@multi-awe/shared'
+import type { Candidate, Config, EngineError, ExportReceipt, LaunchOutcome, Profile, ProfileDefaults, Request } from '@multi-awe/shared'
 import { isMessageKey, translate as t } from '@/i18n'
 
 export class NativeError extends Error {
@@ -20,15 +20,39 @@ export function nativeMessage({ message, messageKey }: NativeMessage): string {
   return isMessageKey(messageKey) ? t(messageKey) : message
 }
 
-export async function native<T>(request: Request, expectedRevision?: number): Promise<T> {
+export function nativeError(reason: unknown): NativeError {
+  const error = reason as Partial<EngineError>
+  const message = nativeMessage({ message: error?.message ?? String(reason), messageKey: error?.messageKey })
+  return new NativeError(message, error?.code, error?.backupAvailable)
+}
+
+type DesktopRequest = Exclude<Request, { action: 'exportInstance' }>
+
+async function invokeEngine<T>(request: DesktopRequest, expectedRevision?: number, launchAfter?: boolean): Promise<T> {
   if (!desktop) throw new NativeError(t('workspace.desktopRequired'))
   try {
-    return await invoke<T>('engine_request', { request, expectedRevision })
+    return await invoke<T>('engine_request', { request, expectedRevision, launchAfter })
   } catch (reason) {
-    const error = reason as Partial<NativeMessage> & { code?: string; backupAvailable?: boolean }
-    const message = nativeMessage({ message: error?.message ?? String(reason), messageKey: error?.messageKey })
-    throw new NativeError(message, error?.code, error?.backupAvailable)
+    throw nativeError(reason)
   }
+}
+
+export function native<T>(request: DesktopRequest, expectedRevision?: number) {
+  return invokeEngine<T>(request, expectedRevision)
+}
+
+export type ProfileSubmission = Extract<Request, { action: 'saveProfile' | 'importInstance' }>
+type ProfileResult = {
+  config: Config
+  profile: Profile
+  profileDefaults: ProfileDefaults
+  proxyPending?: boolean
+  candidates?: Candidate[]
+  launch?: LaunchOutcome
+}
+
+export function submitProfile(request: ProfileSubmission, launchAfter: boolean, revision?: number) {
+  return invokeEngine<ProfileResult>(request, revision, launchAfter)
 }
 
 export const chooseDirectory = () => native<string | null>({ action: 'chooseDirectory' })
@@ -39,3 +63,17 @@ export async function defaultExportPath(id: string) {
 }
 
 export const chooseExportFile = (id?: string) => native<string | null>({ action: 'chooseMigrationFile', save: true, id })
+
+type ExportOptions = Omit<Extract<Request, { action: 'exportInstance' }>, 'action' | 'password'> & { sessionId: string }
+
+export async function exportMigration(options: ExportOptions) {
+  try {
+    return await invoke<ExportReceipt>('export_migration', options)
+  } catch (reason) {
+    throw nativeError(reason)
+  }
+}
+
+export function discardMigrationExport(sessionId: string) {
+  return invoke<void>('discard_migration_export', { sessionId })
+}

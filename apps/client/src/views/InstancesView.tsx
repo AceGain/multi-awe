@@ -30,11 +30,10 @@ export default function InstancesView() {
     return () => notify.dismiss('installation-missing')
   }, [missing, openSettings, t])
 
-  const roots = new Set(manager.profiles.map(profile => profile.root.toLowerCase()))
   const rows = manager.profiles.map(profile => ({ profile, href: '#/instances/' + encodeURIComponent(profile.id),
     metrics: manager.metrics(profile.id), controls: instanceControlState(manager, profile.id), status: instanceStatus(manager, profile.id, t) }))
   return <>
-    <InstancesPage rows={rows} candidates={manager.candidates.filter(item => !roots.has(item.root.toLowerCase()))}
+    <InstancesPage rows={rows} candidates={manager.candidates}
       loading={manager.loading} canRefresh={desktop && !manager.loading} canCreate={desktop && !!manager.config}
       dragDisabled={!desktop || manager.loading || !!manager.busy.reorderProfiles || rows.length < 2}
       reordering={!!manager.busy.reorderProfiles} onReorder={manager.reorderProfiles}

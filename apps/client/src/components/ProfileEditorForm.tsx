@@ -7,7 +7,7 @@ import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { FieldHelp, FormTextField, PathField } from './FormFields'
-import { appLabels, ProfileAppSchema, ProfileInputSchema, type ProfileInput, type Request } from '@multi-awe/shared'
+import { appLabels, inputLimits, ProfileAppSchema, ProfileInputSchema, type ProfileInput, type Request } from '@multi-awe/shared'
 import * as v from 'valibot'
 import { usePreferencesStore } from '@/stores/preferences'
 import { is } from 'valibot'
@@ -57,7 +57,7 @@ export default function ProfileEditorForm({ migration, defaults, editing, lockAp
   const importing = source === 'migration'
   const importSelectionValid = importLogin || importInstance
   const passwordLength = Array.from(password).length
-  const passwordInvalid = passwordLength < 6 || passwordLength > 1024
+  const passwordInvalid = passwordLength < inputLimits.importPasswordMin || passwordLength > inputLimits.migrationPasswordMax
   const selectionInvalid = showImportErrors && !importSelectionValid
 
   const form = useForm({
@@ -183,11 +183,11 @@ export default function ProfileEditorForm({ migration, defaults, editing, lockAp
           )}
           {sourceOptions ? <SourceOptions key={app} app={app} close={requestClose} /> : <>
             <form.Field name="name">{field => (
-              <TextInput id="profile-name" label={t('profile.name')} value={field.state.value} {...{ maxLength: 40 }}
+              <TextInput id="profile-name" label={t('profile.name')} value={field.state.value} {...{ maxLength: inputLimits.profileName }}
                 status={fieldError(field.state.meta.errors)} onBlur={field.handleBlur} onChange={field.handleChange} />
             )}</form.Field>
             <form.Field name="note">{field => (
-              <TextInput id="profile-note" label={t('profile.accountNote')} placeholder={t('profile.notePlaceholder')} {...{ maxLength: 200 }}
+              <TextInput id="profile-note" label={t('profile.accountNote')} placeholder={t('profile.notePlaceholder')} {...{ maxLength: inputLimits.profileNote }}
                 value={field.state.value} status={fieldError(field.state.meta.errors)} onChange={field.handleChange} />
             )}</form.Field>
             {source !== 'default' && (

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { FormTextField, PathField } from './FormFields'
-import type { Profile } from '@multi-awe/shared'
+import { inputLimits, type Profile } from '@multi-awe/shared'
 import { useTranslate } from '@/i18n'
 import { native } from '@/services/native'
 
@@ -17,7 +17,7 @@ export default function InstanceLoginUpdateDialog({ profile, canUpdate, onUpdate
   const [password, setPassword] = useState('')
   const [showErrors, setShowErrors] = useState(false)
   const passwordLength = Array.from(password).length
-  const passwordInvalid = passwordLength < 6 || passwordLength > 1024
+  const passwordInvalid = passwordLength < inputLimits.importPasswordMin || passwordLength > inputLimits.migrationPasswordMax
   const [error, setError] = useState('')
   const [updating, setUpdating] = useState(false)
   const pending = useRef(false)

@@ -100,13 +100,9 @@ export default function InstanceDetailPage(props: DetailProps) {
       actions={<Button href="#/instances" variant="primary" label={t('instances.back')} />} />
   )
   const uptime = formatUptime(runtime?.startedAt, sampledAt, locale)
-  const appliedProxy = runtime?.appliedProxy
   const sourceInstance = profile.source === 'default'
-  const proxyPending = appliedProxy
-    ? appliedProxy.mode !== profile.proxy.mode || (profile.proxy.mode === 'manual' && appliedProxy.url !== profile.proxy.url)
-    : sourceInstance && runtime?.state === 'running' && profile.proxy.mode !== 'system'
-  const launchProxy = appliedProxy
-    ? runtime?.proxy || t(sourceInstance && appliedProxy.mode === 'system' ? 'proxy.system' : 'proxy.direct')
+  const launchProxy = runtime?.launchProxyMode
+    ? runtime.proxy || t(`proxy.${runtime.launchProxyMode}`)
     : t('instances.launchProxyUnknown')
   return (
     <section aria-label={t('instances.detail')} className="flex min-w-0 flex-col gap-3 text-sm">
@@ -131,7 +127,7 @@ export default function InstanceDetailPage(props: DetailProps) {
             <dt>{t('instances.proxyConfiguration')}</dt><dd>
               {t(`proxy.${profile.proxy.mode}`)}
               {profile.proxy.mode === 'manual' && <span className="break-all select-text"> · {profile.proxy.url}</span>}
-              {proxyPending && <Badge className="ml-2" label={t('instances.restartPending')} />}
+              {runtime?.proxyPending && <Badge className="ml-2" label={t('instances.restartPending')} />}
             </dd>
             <dt>{t('instances.launchProxy')}</dt><dd className={runtime?.proxy ? 'break-all select-text' : ''}>{launchProxy}</dd>
             <dt>{t('instances.startedAt')}</dt><dd>{runtime?.startedAt ? new Date(runtime.startedAt).toLocaleString(locale) : '—'}</dd>
