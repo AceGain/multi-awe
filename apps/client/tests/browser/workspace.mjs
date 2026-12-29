@@ -101,7 +101,10 @@ function installDesktop(options) {
         return args.handler
       }
       if (command === 'plugin:app|version') return '1.5.0'
-      if (command === 'enable_titlebar_acrylic') return options.titlebarAcrylic ?? false
+      if (command === 'enable_window_mica') {
+        window.micaTheme = args.theme
+        return options.mica ?? false
+      }
       if (command === 'set_titlebar_bounds') { window.titlebarBounds = args; return null }
       if (command === 'plugin:window|is_focused') return true
       if (command === 'plugin:window|is_maximized') return maximized

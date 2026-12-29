@@ -45,48 +45,86 @@ test('桌面标题栏随系统状态切换还原按钮，工作区保持在可�
   assert.equal(await page.getByRole('dialog', { name: '设置', exact: true }).count(), 0)
 })
 
-test('桌面标题栏的透明效果遵循窗口焦点和系统偏好', async ({ openWorkspace }) => {
-  const page = await openWorkspace({ theme: 'light', titlebarAcrylic: true })
-  const cdp = await page.context().newCDPSession(page)
-  const emulateTransparency = value => cdp.send('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-transparency', value }],
-  })
-  await emulateTransparency('no-preference')
-  const titleBar = page.locator('.window-titlebar[data-acrylic="true"]')
-  await titleBar.waitFor()
-  const backgroundAlpha = () => titleBar.evaluate(element => {
+function backgroundAlpha(locator) {
+  return locator.evaluate(element => {
     const context = document.createElement('canvas').getContext('2d')
     context.fillStyle = getComputedStyle(element).backgroundColor
     context.fillRect(0, 0, 1, 1)
     return context.getImageData(0, 0, 1, 1).data[3]
   })
+}
 
-  assert.ok(await backgroundAlpha() < 255)
-  assert.equal(await titleBar.evaluate(element => getComputedStyle(element.parentElement).backgroundColor), 'rgba(0, 0, 0, 0)')
+async function enableTransparency(page) {
+  const cdp = await page.context().newCDPSession(page)
+  const emulate = value => cdp.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-transparency', value }],
+  })
+  await emulate('no-preference')
+  return emulate
+}
+
+test('Mica 只显示在标题栏和面板间隙，并遵循窗口焦点和系统偏好', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ theme: 'light', mica: true })
+  const emulateTransparency = await enableTransparency(page)
+  const titleBar = page.locator('.window-titlebar[data-mica="true"]')
+  const shell = page.locator('.desktop-shell')
+  await titleBar.waitFor()
+  const checkBackdrop = async alpha => {
+    assert.equal(await backgroundAlpha(shell), alpha)
+    assert.equal(await backgroundAlpha(titleBar), alpha)
+  }
+  await checkBackdrop(0)
+  for (const selector of ['.window-titlebar', '.astryx-app-shell-sidenav', '.workspace-content']) {
+    const layer = page.locator(selector)
+    if (selector !== '.window-titlebar') assert.equal(await backgroundAlpha(layer), 255)
+    const coveringParent = await layer.evaluate(element => {
+      for (let node = element.parentElement; node; node = node.parentElement) {
+        if (getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)') return node.className || node.tagName
+      }
+      return null
+    })
+    assert.equal(coveringParent, null, selector)
+  }
 
   await page.evaluate(() => window.emitDesktopEvent('tauri://blur'))
   await titleBar.and(page.locator('[data-focused="false"]')).waitFor()
-  assert.equal(await backgroundAlpha(), 255)
+  await checkBackdrop(255)
 
   await page.evaluate(() => window.emitDesktopEvent('tauri://focus'))
   await titleBar.and(page.locator('[data-focused="true"]')).waitFor()
+  await checkBackdrop(0)
   await emulateTransparency('reduce')
-  assert.equal(await backgroundAlpha(), 255)
+  await checkBackdrop(255)
 
   await emulateTransparency('no-preference')
   await page.emulateMedia({ forcedColors: 'active' })
-  assert.equal(await backgroundAlpha(), 255)
+  await checkBackdrop(255)
+})
+
+test('Mica 跟随应用主题，系统不支持时保留不透明背景', async ({ openWorkspace }) => {
+  const page = await openWorkspace({ path: '/settings', theme: 'light', mica: true })
+  await enableTransparency(page)
+  const themes = page.getByRole('radiogroup', { name: '界面主题' })
+  await page.waitForFunction(() => window.micaTheme === 'light')
+  await themes.getByText('深色', { exact: true }).click()
+  await page.waitForFunction(() => window.micaTheme === 'dark')
+  assert.equal(await backgroundAlpha(page.locator('.desktop-shell')), 0)
+  await themes.getByText('系统', { exact: true }).click()
+  await page.waitForFunction(() => window.micaTheme === null)
+
+  const fallback = await openWorkspace({ mica: false })
+  await enableTransparency(fallback)
+  await fallback.waitForFunction(() => window.micaTheme === null)
+  assert.equal(await backgroundAlpha(fallback.locator('.desktop-shell')), 255)
+  assert.equal(await backgroundAlpha(fallback.locator('.window-titlebar')), 255)
 })
 
 test('导出弹窗按整窗居中，遮罩覆盖标题栏并在关闭后消失', async ({ openWorkspace }) => {
   for (const [theme, alpha, width, height] of [['light', 0.3, 1100, 760], ['dark', 0.45, 720, 520]]) {
     const page = await openWorkspace({
-      path: '/instances/11111111-1111-4111-8111-111111111111', theme, viewport: { width, height },
+      path: '/instances/11111111-1111-4111-8111-111111111111', theme, mica: true, viewport: { width, height },
     })
-    const cdp = await page.context().newCDPSession(page)
-    await cdp.send('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }],
-    })
+    await enableTransparency(page)
     await page.getByRole('button', { name: '导出', exact: true }).click()
     const dialog = page.locator('dialog:modal')
     await dialog.waitFor()

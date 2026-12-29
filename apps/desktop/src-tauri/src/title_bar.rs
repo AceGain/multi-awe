@@ -30,7 +30,7 @@ use windows_sys::{
 
 const WINDOW_CLASS: *const u16 = w!("MultiAweTitleBar");
 const INTERACTION_EVENT: &str = "titlebar-interaction";
-const DEFAULT_HEIGHT: i32 = 36;
+const DEFAULT_HEIGHT: i32 = 32;
 
 thread_local! {
     // The main window, its title bar child, and both callbacks live on the UI thread.
@@ -551,8 +551,8 @@ mod tests {
     #[test]
     fn sidebar_clicks_reach_webview_after_dpi_change() {
         let size = Size {
-            height: 36,
-            sidebar: [96, 132],
+            height: DEFAULT_HEIGHT,
+            sidebar: [96, 128],
             ..Size::default()
         }
         .scaled(144, 96);
@@ -563,7 +563,7 @@ mod tests {
                 top,
             };
             let region = layout.native_region();
-            for (x, native) in [(143, true), (144, false), (197, false), (198, true)] {
+            for (x, native) in [(143, true), (144, false), (191, false), (192, true)] {
                 for y in [top, size.height - 1] {
                     assert_eq!(layout.includes(POINT { x, y }), native);
                     assert_eq!(unsafe { PtInRegion(region, x, y - top) } != 0, native);

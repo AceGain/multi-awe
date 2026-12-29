@@ -5,19 +5,20 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import appIcon from '../../../desktop/src-tauri/icons/32x32.png'
 import { useTranslate } from '@/i18n'
 import { desktop } from '@/services/native'
+import { usePreferencesStore } from '@/stores/preferences'
 
 type WindowButton = 'menu' | 'minimize' | 'maximize' | 'close'
 type Interaction = { button: WindowButton; state: 'hovered' | 'pressed' } | null
 
 const captionPaths = {
-  minimize: 'M1 6.5h10',
-  maximize: 'M1.5 1.5h9v9h-9z',
-  restore: 'M3.5 3.5v-2h7v7h-2M1.5 3.5h7v7h-7z',
-  close: 'M2 2l8 8M10 2l-8 8',
+  minimize: 'M2 8.5h12',
+  maximize: 'M2.5 2.5h11v11h-11z',
+  restore: 'M5.5 5.5v-3h8v8h-3M2.5 5.5h8v8h-8z',
+  close: 'M3 3l10 10M13 3L3 13',
 }
 
 function CaptionGlyph({ name }: { name: keyof typeof captionPaths }) {
-  return <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true">
+  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
     <path d={captionPaths[name]} />
   </svg>
 }
@@ -37,19 +38,26 @@ export default function WindowTitleBar({ children }: { children: ReactNode }) {
 
 function DesktopTitleBar({ children }: { children: ReactNode }) {
   const t = useTranslate()
+  const { theme } = usePreferencesStore()
   const [appWindow] = useState(getCurrentWindow)
   const [maximized, setMaximized] = useState(false)
   const [focused, setFocused] = useState(true)
-  const [acrylic, setAcrylic] = useState(false)
+  const [mica, setMica] = useState(false)
   const [interaction, setInteraction] = useState<Interaction>(null)
   const titleBar = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let disposed = false
+    void invoke<boolean>('enable_window_mica', { theme: theme === 'auto' ? null : theme })
+      .catch(report).then(enabled => {
+        if (!disposed) setMica(enabled === true)
+      })
+    return () => { disposed = true }
+  }, [theme])
+
+  useEffect(() => {
+    let disposed = false
     const unlisten: UnlistenFn[] = []
-    void invoke<boolean>('enable_titlebar_acrylic').then(enabled => {
-      if (!disposed) setAcrylic(enabled === true)
-    }).catch(report)
     function subscribe(register: Promise<UnlistenFn>) {
       return register.then(stop => {
         if (disposed) stop()
@@ -129,7 +137,7 @@ function DesktopTitleBar({ children }: { children: ReactNode }) {
   }
 
   const maximizeLabel = t(maximized ? 'window.restore' : 'window.maximize')
-  return <div ref={titleBar} className="window-titlebar" data-focused={focused} data-acrylic={acrylic || undefined}
+  return <div ref={titleBar} className="window-titlebar" data-focused={focused} data-mica={mica || undefined}
     data-tauri-drag-region onContextMenu={event => {
       if (event.target instanceof Element && event.target.hasAttribute('data-tauri-drag-region')) openSystemMenu(event)
     }}>

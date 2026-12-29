@@ -13,12 +13,12 @@ use webview2_com::{
 use windows_core::Interface;
 #[cfg(windows)]
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmSetWindowAttribute,
+    DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmSetWindowAttribute,
 };
 
 #[cfg(windows)]
 #[tauri::command]
-pub(crate) fn enable_titlebar_acrylic(window: WebviewWindow) -> bool {
+pub(crate) fn enable_window_mica(window: WebviewWindow, theme: Option<tauri::Theme>) -> bool {
     if window.label() != "main" {
         return false;
     }
@@ -26,16 +26,17 @@ pub(crate) fn enable_titlebar_acrylic(window: WebviewWindow) -> bool {
         return false;
     };
 
-    // DWM supplies the backdrop. The webview reveals it only in the title bar.
-    let backdrop = DWMSBT_TRANSIENTWINDOW;
-    unsafe {
+    // DWM paints Mica from the wallpaper behind the title bar and panel gaps.
+    let backdrop = DWMSBT_MAINWINDOW;
+    let applied = unsafe {
         DwmSetWindowAttribute(
             hwnd.0,
             DWMWA_SYSTEMBACKDROP_TYPE as u32,
             (&raw const backdrop).cast(),
             std::mem::size_of_val(&backdrop) as u32,
         ) >= 0
-    }
+    };
+    applied && window.set_theme(theme).is_ok()
 }
 
 pub(crate) fn configure(window: &WebviewWindow) -> tauri::Result<()> {

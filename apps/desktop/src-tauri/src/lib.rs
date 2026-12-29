@@ -45,7 +45,7 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             #[cfg(windows)]
-            webview::enable_titlebar_acrylic,
+            webview::enable_window_mica,
             #[cfg(windows)]
             title_bar::set_titlebar_bounds,
             #[cfg(windows)]

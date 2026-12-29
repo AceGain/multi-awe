@@ -13,7 +13,7 @@
 }
 
 html:has(.workspace-shell) {
-  --window-titlebar-height: 36px;
+  --window-titlebar-height: 32px;
   --modal-height: calc(100dvh - 2 * (var(--window-titlebar-height) + var(--spacing-2)));
 }
 
@@ -264,21 +264,11 @@ html:has(.workspace-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
 }
 
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-  html:has(.window-titlebar[data-acrylic="true"][data-focused="true"]) body {
+  body:has(.desktop-shell .window-titlebar[data-mica="true"][data-focused="true"]) {
     background: transparent;
-  }
 
-  .desktop-shell:has(.window-titlebar[data-acrylic="true"][data-focused="true"]) {
-    background: color-mix(in srgb, var(--shell-backdrop) 70%, transparent);
-  }
-
-  .astryx-app-shell-header:has(.window-titlebar[data-acrylic="true"][data-focused="true"]),
-  .astryx-app-shell-header :has(> .window-titlebar[data-acrylic="true"][data-focused="true"]) {
-    background: transparent;
-  }
-
-  .window-titlebar[data-acrylic="true"][data-focused="true"] {
-    background: transparent;
+    /* Mica already includes the window theme and wallpaper tint. */
+    & .desktop-shell { --shell-backdrop: transparent; }
   }
 }
 
@@ -289,6 +279,7 @@ html:has(.workspace-shell) :is(.astryx-mobile-nav, .astryx-drawer):modal {
   font-family: "Segoe UI", var(--font-family-body), sans-serif;
   font-size: 12px;
   font-weight: 400;
+  line-height: 16px;
 }
 
 .window-titlebar-controls {
