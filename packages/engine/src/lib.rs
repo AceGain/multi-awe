@@ -37,6 +37,8 @@ fn notice(message_key: &str, message: &str) -> Value {
 pub enum Request {
     #[serde(rename = "bootstrap")]
     Bootstrap,
+    #[serde(rename = "profileDefaults")]
+    ProfileDefaults,
     #[serde(rename = "discoverSources")]
     DiscoverSources,
     #[serde(rename = "reviewSources")]
@@ -352,6 +354,7 @@ impl Engine {
         if !matches!(
             request,
             Request::Bootstrap
+                | Request::ProfileDefaults
                 | Request::DiscoverSources
                 | Request::Logs
                 | Request::Snapshot
@@ -483,7 +486,7 @@ impl Engine {
             }
             _ => {}
         }
-        let result = match request {
+        let mut result = match request {
             Request::GetSessionMaintenance => {
                 return Ok(json!(session_maintenance::load(&self.storage, &config)?));
             }
@@ -521,6 +524,7 @@ impl Engine {
                     *plan_revision
                 )?));
             }
+            Request::ProfileDefaults => return Ok(json!(profiles::defaults::editor(&config))),
             Request::Bootstrap | Request::Restore => {
                 let scan = sources::Scan::new(&config);
                 return Ok(json!(self.bootstrap(config, scan)));
@@ -587,14 +591,19 @@ impl Engine {
                 let target = profiles::get(&config, id)?;
                 if target.source == "default" {
                     let app = target.app.clone();
-                    self.update_sources(
+                    let scan = self.update_sources(
                         &mut config,
                         &Request::SetSourceVisible {
                             app,
                             visible: false,
                         },
                     )?;
-                    return Ok(json!(config));
+                    return Ok(json!(ProfileRemoval {
+                        config: &config,
+                        profile_defaults: profiles::defaults::editor(&config),
+                        candidates: profiles::candidates(&config),
+                        hidden_source: Some(scan.inventory()),
+                    }));
                 }
                 let snapshot = self.sample(&config)?;
                 error::require(
@@ -602,12 +611,17 @@ impl Engine {
                         .profiles
                         .iter()
                         .find(|p| p.id == *id)
-                        .is_some_and(|p| ["stopped", "error"].contains(&p.state.as_str())),
+                        .is_some_and(|p| p.capabilities.can_remove),
                     "请先停止实例，再移除管理记录。",
                 )?;
                 config.profiles.retain(|p| p.id != *id);
                 self.storage.save(&mut config)?;
-                Ok(json!(config))
+                Ok(json!(ProfileRemoval {
+                    config: &config,
+                    profile_defaults: profiles::defaults::editor(&config),
+                    candidates: profiles::candidates(&config),
+                    hidden_source: None,
+                }))
             }
             Request::ReorderProfiles { ids } => {
                 if !profiles::reorder(&mut config, ids)? {
@@ -667,6 +681,18 @@ impl Engine {
             }
             _ => unreachable!(),
         };
+        // Keep editor suggestions with the exact revision that produced them.
+        // Renames affect suggestions even when the candidate list is unchanged.
+        if matches!(
+            request,
+            Request::SaveProfile { .. } | Request::ImportInstance { .. }
+        ) && let Ok(value) = &mut result
+        {
+            value["profileDefaults"] = json!(profiles::defaults::editor(&config));
+            if request.creates_profile() {
+                value["candidates"] = json!(profiles::candidates(&config));
+            }
+        }
         // A successful user action under the gate wins over a pending close.
         // Explicit takeover remains independent of this gate.
         if result.is_ok()
@@ -690,62 +716,13 @@ impl Engine {
         }
         result
     }
-    fn bootstrap(&self, config: Config, mut scan: sources::Scan) -> Bootstrap {
-        use platform::windows::paths::path_string;
-
-        let mut candidates = Vec::new();
-        if let Some(local) = std::env::var_os("LOCALAPPDATA")
-            && let Ok(dir) = std::fs::read_dir(PathBuf::from(local).join("ChatGPT-Profiles"))
-        {
-            for item in dir.flatten() {
-                let root = item.path();
-                if root.join("codex-home").is_dir() && root.join("desktop-data").is_dir() {
-                    candidates.push(Candidate {
-                        app: CHATGPT.into(),
-                        name: format!(
-                            "ChatGPT {}",
-                            item.file_name().to_string_lossy().replace("Account-", "")
-                        ),
-                        root: path_string(&root),
-                    });
-                }
-            }
-        }
-        if let Ok(dir) = std::fs::read_dir(&config.settings.default_root) {
-            for item in dir.flatten() {
-                let root = item.path();
-                if root.join("desktop-data").is_dir() && !root.join("codex-home").exists() {
-                    let (app, title) = match (
-                        root.join("home/.gemini/antigravity").is_dir(),
-                        root.join("claude-config").is_dir(),
-                    ) {
-                        (true, false) => (ANTIGRAVITY, "Antigravity"),
-                        (false, true) => (CLAUDE, "Claude"),
-                        _ => continue,
-                    };
-                    let directory = item.file_name();
-                    let directory = directory.to_string_lossy();
-                    let label: String = if uuid::Uuid::parse_str(&directory).is_ok() {
-                        directory.chars().take(8).collect()
-                    } else {
-                        directory.chars().take(27).collect()
-                    };
-                    candidates.push(Candidate {
-                        app: app.into(),
-                        name: format!("{title} {label}"),
-                        root: path_string(&root),
-                    });
-                }
-            }
-        }
+    fn bootstrap(&self, config: Config, scan: sources::Scan) -> Bootstrap {
         Bootstrap {
-            sources: scan.reports,
+            candidates: profiles::candidates(&config),
+            profile_defaults: profiles::defaults::editor(&config),
             config,
-            data_dir: path_string(&self.storage.data),
-            installation: scan.installed.remove(CHATGPT),
-            antigravity_installation: scan.installed.remove(ANTIGRAVITY),
-            claude_installation: scan.installed.remove(CLAUDE),
-            candidates,
+            data_dir: platform::windows::paths::path_string(&self.storage.data),
+            inventory: scan.inventory(),
             logs: logging::read(&self.storage.data),
         }
     }

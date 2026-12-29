@@ -9,6 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod metrics;
+
 fn isolated_user_data(profile: &Profile) -> PathBuf {
     Path::new(&profile.root).join("desktop-data")
 }
@@ -415,10 +417,13 @@ pub(crate) fn sample(
         } else {
             "unknown"
         };
-        let mut error = if state == "unknown" {
-            Some("存在归属此实例的残留进程。".into())
+        let (mut error, mut error_code) = if state == "unknown" {
+            (
+                Some("存在归属此实例的残留进程。".into()),
+                Some(RuntimeErrorCode::ResidualProcesses),
+            )
         } else {
-            None
+            (None, None)
         };
         if state == "stopped" && record.phase == "starting" {
             let age = chrono::DateTime::parse_from_rfc3339(&record.requested_at)
@@ -428,18 +433,21 @@ pub(crate) fn sample(
                 state = "starting"
             } else {
                 state = "error";
+                error_code = Some(RuntimeErrorCode::StartTimeout);
                 error = Some("启动超时，未发现实例主进程。".into());
             }
         }
         if state == "stopped" && record.phase == "error" {
             state = "error";
             error = record.error.clone();
+            error_code = error.as_ref().map(|_| RuntimeErrorCode::StartFailed);
         }
         if !apps.is_empty() && record.phase == "stopping" {
             let age = chrono::DateTime::parse_from_rfc3339(&record.requested_at)
                 .map(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds())
                 .unwrap_or(15);
             if age >= 15 {
+                error_code = Some(RuntimeErrorCode::StopTimeout);
                 error = Some("停止超时，实例仍在后台运行。可使用“强制结束”。".into());
             } else {
                 state = "stopping";
@@ -515,14 +523,32 @@ pub(crate) fn sample(
             record.appearance_owned = false;
         }
         storage.write_runtime(&profile.id, &record)?;
+        let (proxy_pending, launch_proxy_mode) = crate::proxy::launch_status(
+            &profile.proxy,
+            profile.source == "default",
+            state == "running",
+            &record,
+        );
         states.push(ProfileRuntime {
             id: profile.id.clone(),
             state: state.into(),
+            metrics: ProfileMetrics::from_app_processes(&apps),
+            capabilities: ProfileCapabilities::from_sample(
+                state,
+                &profile.source,
+                record.appearance_owned,
+            ),
+            started_externally: state == "running"
+                && profile.source == "imported"
+                && !record.appearance_owned,
+            error_code,
             main_pid: main.map(|p| p.pid),
             visible: apps.iter().any(|p| p.visible),
             started_at: main.map(|p| p.created_at.clone()),
             proxy: record.proxy,
             applied_proxy: record.applied_proxy,
+            proxy_pending,
+            launch_proxy_mode,
             appearance_owned: record.appearance_owned,
             appearance_error,
             error,
@@ -626,6 +652,27 @@ mod tests {
             creation_ticks: 0,
         }
     }
+    #[test]
+    fn metrics_preserve_empty_and_partial_samples() {
+        let empty = ProfileMetrics::from_app_processes(&[]);
+        assert_eq!((empty.count, empty.cpu, empty.memory), (0, None, None));
+        let mut a = process();
+        a.cpu = Some(3.25);
+        a.memory = Some(100.);
+        let mut b = a.clone();
+        b.pid += 1;
+        b.cpu = None;
+        let metrics = ProfileMetrics::from_app_processes(&[&a, &b]);
+        assert_eq!(
+            (metrics.count, metrics.cpu, metrics.memory),
+            (2, None, Some(200.))
+        );
+        b.cpu = Some(2.);
+        b.memory = None;
+        let metrics = ProfileMetrics::from_app_processes(&[&a, &b]);
+        assert_eq!((metrics.cpu, metrics.memory), (Some(5.25), None));
+    }
+
     fn previous() -> Snapshot {
         Snapshot {
             config_revision: 1,

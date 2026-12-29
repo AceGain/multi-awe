@@ -1,10 +1,12 @@
 use serde::Serialize;
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(rename = "EngineError")]
 #[serde(rename_all = "camelCase")]
 pub struct Error {
     pub code: String,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub message_key: Option<&'static str>,
     pub backup_available: bool,
 }

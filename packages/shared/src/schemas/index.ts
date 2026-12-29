@@ -1,4 +1,4 @@
-import type { Config, Locale, ProfileInput, Settings } from '../generated/native'
+import { inputLimits, type Config, type Locale, type ProfileInput, type Settings } from '../generated/native.ts'
 import * as v from 'valibot'
 
 export const ThemeSchema = v.picklist(['auto', 'light', 'dark'])
@@ -52,8 +52,9 @@ function validationMessage(key: keyof (typeof validationMessages)['zh-CN']) {
   return ({ lang }: { lang?: string }) => validationMessages[v.is(LocaleSchema, lang) ? lang : defaultLocale][key]
 }
 
+const ProxyShape = v.object({ mode: v.picklist(['system', 'manual', 'direct']), url: v.string() })
 export const ProxySchema = v.pipe(
-  v.object({ mode: v.picklist(['system', 'manual', 'direct']), url: v.string() }),
+  ProxyShape,
   v.check((value) => {
     if (value.mode !== 'manual') return true
     try {
@@ -75,8 +76,8 @@ export const ProxySchema = v.pipe(
 
 export const ProfileInputSchema = v.object({
   app: ProfileAppSchema,
-  name: v.pipe(v.string(), v.trim(), v.minLength(1, validationMessage('nameRequired')), v.maxLength(40, validationMessage('nameLength'))),
-  note: v.pipe(v.string(), v.maxLength(200, validationMessage('noteLength'))),
+  name: v.pipe(v.string(), v.trim(), v.minLength(1, validationMessage('nameRequired')), v.maxLength(inputLimits.profileName, validationMessage('nameLength'))),
+  note: v.pipe(v.string(), v.maxLength(inputLimits.profileNote, validationMessage('noteLength'))),
   color: v.pipe(v.string(), v.regex(/^#[\da-f]{6}$/i, validationMessage('color'))),
   source: v.picklist(['default', 'managed', 'imported']),
   root: v.string(),
@@ -88,6 +89,15 @@ export const ProfileSchema = v.object({
   id: v.pipe(v.string(), v.uuid()),
   createdAt: v.string(),
 })
+// Rust already validated persisted values. Decoding IPC must not trim stored names or
+// reject valid Unicode using the editor's UTF-16 maxlength constraint.
+const StoredProfileSchema = v.object({
+  ...ProfileSchema.entries,
+  name: v.string(),
+  note: v.string(),
+  color: v.string(),
+  proxy: ProxyShape,
+})
 export const SettingsSchema = v.object({
   defaultRoot: v.pipe(v.string(), v.minLength(1, validationMessage('root'))),
   defaultProxy: ProxySchema,
@@ -95,15 +105,20 @@ export const SettingsSchema = v.object({
   theme: ThemeSchema,
   locale: LocaleSchema,
 })
-const StoredSettingsSchema = v.object({
+const SettingsInputSchema = v.object({
   ...SettingsSchema.entries,
   locale: v.optional(LocaleSchema, defaultLocale),
+})
+const StoredSettingsSchema = v.object({
+  ...SettingsInputSchema.entries,
+  defaultRoot: v.string(),
+  defaultProxy: ProxyShape,
 })
 export const ConfigSchema = v.pipe(
   v.object({
     version: v.literal(1),
     revision: v.number(),
-    profiles: v.array(ProfileSchema),
+    profiles: v.array(StoredProfileSchema),
     settings: StoredSettingsSchema,
   }),
   v.check(
@@ -114,4 +129,4 @@ export const ConfigSchema = v.pipe(
 
 export const parseConfig = (input: unknown, lang?: Locale): Config => v.parse(ConfigSchema, input, { lang })
 export const parseProfileInput = (input: unknown, lang?: Locale): ProfileInput => v.parse(ProfileInputSchema, input, { lang })
-export const parseSettings = (input: unknown, lang?: Locale): Settings => v.parse(StoredSettingsSchema, input, { lang })
+export const parseSettings = (input: unknown, lang?: Locale): Settings => v.parse(SettingsInputSchema, input, { lang })

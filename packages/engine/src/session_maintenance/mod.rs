@@ -220,7 +220,7 @@ pub(super) fn load(storage: &Storage, config: &Config) -> Result<SessionMaintena
         Err(e) => return Err(e.into()),
     };
     require(
-        (1..=30).contains(&state.interval_days),
+        (1..=crate::models::MAINTENANCE_DAYS_MAX).contains(&state.interval_days),
         "登录维护间隔须为 1 至 30 天。",
     )?;
     let mut previous: HashMap<_, _> = state
@@ -350,7 +350,10 @@ pub(super) fn configure(
     ids: &[String],
     plan_revision: u32,
 ) -> Result<SessionMaintenance> {
-    require((1..=30).contains(&days), "登录维护间隔须为 1 至 30 天。")?;
+    require(
+        (1..=crate::models::MAINTENANCE_DAYS_MAX).contains(&days),
+        "登录维护间隔须为 1 至 30 天。",
+    )?;
     let mut state = load(storage, config)?;
     require_enabled(&state)?;
     if state.plan_revision != plan_revision {

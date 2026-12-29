@@ -155,11 +155,14 @@ pub fn validate_profile(input: &ProfileInput) -> Result<()> {
     require(PROFILE_APPS.contains(&input.app.as_str()), "应用类型无效。")?;
     require(
         !input.name.trim().is_empty()
-            && input.name.chars().count() <= 40
+            && input.name.chars().count() <= PROFILE_NAME_LIMIT
             && !input.name.chars().any(char::is_control),
         "名称须为 1 到 40 个字符，不能含控制字符。",
     )?;
-    require(input.note.chars().count() <= 200, "备注最多 200 字。")?;
+    require(
+        input.note.chars().count() <= PROFILE_NOTE_LIMIT,
+        "备注最多 200 字。",
+    )?;
     require(
         input.color.len() == 7
             && input.color.starts_with('#')

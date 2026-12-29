@@ -1,32 +1,72 @@
 use crate::platform::windows::ffi::*;
 use crate::{
     error::{Error, Result, require},
-    models::ProxyConfig,
+    models::{ProxyConfig, RuntimeRecord},
 };
 use std::{
     net::{TcpStream, ToSocketAddrs},
     time::Duration,
 };
+fn manual_address(value: &str) -> Result<url::Url> {
+    let url = url::Url::parse(value).map_err(|_| Error::new("手动代理须为无认证的 HTTP 地址。"))?;
+    require(
+        url.scheme() == "http"
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "手动代理须为无认证的 HTTP 地址，例如 http://127.0.0.1:7890。",
+    )?;
+    Ok(url)
+}
+
 pub fn validate(proxy: &ProxyConfig) -> Result<()> {
     require(
         ["system", "manual", "direct"].contains(&proxy.mode.as_str()),
         "代理模式无效。",
     )?;
     if proxy.mode == "manual" {
-        let url = url::Url::parse(&proxy.url)
-            .map_err(|_| Error::new("手动代理须为无认证的 HTTP 地址。"))?;
-        require(
-            url.scheme() == "http"
-                && url.host_str().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.path() == "/"
-                && url.query().is_none()
-                && url.fragment().is_none(),
-            "手动代理须为无认证的 HTTP 地址，例如 http://127.0.0.1:7890。",
-        )?;
+        manual_address(&proxy.url)?;
     }
     Ok(())
+}
+
+/// A profile edit and a monitor sample must compare against the same launch.
+pub(crate) fn restart_pending(
+    configured: &ProxyConfig,
+    source: bool,
+    running: bool,
+    applied: Option<&ProxyConfig>,
+) -> bool {
+    match applied {
+        Some(applied) => {
+            applied.mode != configured.mode
+                || (configured.mode == "manual" && applied.url != configured.url)
+        }
+        None => source && running && configured.mode != "system",
+    }
+}
+
+pub(crate) fn launch_status(
+    configured: &ProxyConfig,
+    source: bool,
+    running: bool,
+    record: &RuntimeRecord,
+) -> (bool, Option<String>) {
+    let pending = restart_pending(configured, source, running, record.applied_proxy.as_ref());
+    let Some(applied) = &record.applied_proxy else {
+        return (pending, None);
+    };
+    let mode = if record.proxy.as_deref().is_some_and(|url| !url.is_empty()) {
+        "manual"
+    } else if source && applied.mode == "system" {
+        "system"
+    } else {
+        "direct"
+    };
+    (pending, Some(mode.into()))
 }
 #[repr(C)]
 struct ProxyInfo {
@@ -117,7 +157,7 @@ pub(crate) fn check_for_app(proxy: &ProxyConfig, app: &str) -> Result<serde_json
     require(crate::models::PROFILE_APPS.contains(&app), "应用类型无效。")?;
     let address = resolve_for_app(proxy, app)?;
     if let Some(url) = &address {
-        let uri = url::Url::parse(url).map_err(|e| Error::new(e.to_string()))?;
+        let uri = manual_address(url)?;
         let addresses = (
             uri.host_str().unwrap(),
             uri.port_or_known_default().unwrap_or(80),
@@ -145,4 +185,72 @@ pub(crate) fn check_for_app(proxy: &ProxyConfig, app: &str) -> Result<serde_json
         )
     };
     Ok(serde_json::json!({ "address": address, "message": message, "messageKey": key }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_proxies_keep_legacy_hosts_and_ipv6_when_resolved() {
+        for address in [
+            "http://proxy.example:7890",
+            "http://[::1]:80",
+            "http://127.0.0.1:65535",
+        ] {
+            let proxy = ProxyConfig {
+                mode: "manual".into(),
+                url: format!("{address}/"),
+            };
+            assert_eq!(resolve(&proxy).unwrap().as_deref(), Some(address));
+        }
+        for address in [
+            "http://[::1]:65536",
+            "http://proxy.example:80?query",
+            "http://proxy.example/#fragment",
+        ] {
+            assert!(manual_address(address).is_err());
+        }
+    }
+
+    #[test]
+    fn launch_status_uses_only_the_saved_launch_and_ignores_unused_urls() {
+        let mut record = RuntimeRecord::default();
+        let mut configured = ProxyConfig {
+            mode: "manual".into(),
+            url: "http://[::1]:80".into(),
+        };
+        assert_eq!(
+            launch_status(&configured, true, true, &record),
+            (true, None)
+        );
+        assert_eq!(
+            launch_status(&configured, true, false, &record),
+            (false, None)
+        );
+        assert_eq!(
+            launch_status(&configured, false, true, &record),
+            (false, None)
+        );
+        record.proxy = Some(configured.url.clone());
+        record.applied_proxy = Some(configured.clone());
+        assert_eq!(
+            launch_status(&configured, false, true, &record),
+            (false, Some("manual".into()))
+        );
+        configured.url = "http://proxy.local".into();
+        assert!(launch_status(&configured, false, true, &record).0);
+        configured.mode = "system".into();
+        record.proxy = None;
+        record.applied_proxy = Some(configured.clone());
+        configured.url.clear();
+        assert_eq!(
+            launch_status(&configured, true, true, &record),
+            (false, Some("system".into()))
+        );
+        assert_eq!(
+            launch_status(&configured, false, true, &record),
+            (false, Some("direct".into()))
+        );
+    }
 }

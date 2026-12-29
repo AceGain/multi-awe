@@ -3,6 +3,7 @@ mod archive;
 mod desktop_data;
 mod desktop_login;
 mod encrypted;
+mod export_session;
 mod identity;
 pub(crate) mod maintenance_backup;
 mod password;
@@ -17,6 +18,7 @@ use crate::{
 };
 use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
 pub(crate) use desktop_login::prepare_antigravity_launch;
+pub use export_session::{ExportReceipt, ExportSessions};
 use hmac::{Hmac, Mac};
 pub use password::generate_password;
 use sha2::{Digest, Sha256};
@@ -96,7 +98,7 @@ impl<'de> serde::Deserialize<'de> for Password {
 impl Password {
     fn bytes(&self) -> Result<&[u8]> {
         require(
-            (6..=1024).contains(&self.0.chars().count()),
+            (IMPORT_PASSWORD_MIN..=MIGRATION_PASSWORD_MAX).contains(&self.0.chars().count()),
             "迁移包密码须为 6 到 1024 个字符。",
         )?;
         Ok(self.0.as_bytes())
@@ -765,7 +767,10 @@ pub fn import(
                 .unwrap_or_default()
         }),
         color: destination.color.clone().unwrap_or_else(|| {
-            metadata.map_or_else(|| "#be185d".into(), |metadata| metadata.color.clone())
+            metadata.map_or_else(
+                || crate::profiles::defaults::DESKTOP_COLOR.into(),
+                |metadata| metadata.color.clone(),
+            )
         }),
         source: "managed".into(),
         root: if destination.root.trim().is_empty() {
@@ -1367,15 +1372,30 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         let file = fixture_file(temp.path());
-        let value = import(
-            &engine,
-            &mut config,
-            &file,
-            &destination_for(Path::new(""), "Default destination"),
-            &password(TEST_PASSWORD),
-            ImportScope::Package,
-        )
-        .unwrap();
+        engine.storage.save(&mut config).unwrap();
+        let import = crate::Request::ImportInstance {
+            path: file.to_string_lossy().into_owned(),
+            destination: destination_for(Path::new(""), "Default destination"),
+            password: password(TEST_PASSWORD),
+            scope: ImportScope::Package,
+        };
+        // A settings write while the import form is open must survive the append.
+        let revision = config.revision;
+        config.settings.close_behavior = "exit".into();
+        engine.storage.save(&mut config).unwrap();
+        let conflict = engine
+            .execute_checked(import.clone(), Some(revision))
+            .unwrap_err();
+        assert_eq!(conflict.code, "CONFLICT");
+        let value = engine
+            .execute_with_launch(import, None, |request| {
+                let crate::Request::Start { id } = request else {
+                    panic!("expected start")
+                };
+                assert_eq!(engine.storage.read().unwrap().profiles[0].id, id);
+                Err(Error::new("unavailable"))
+            })
+            .unwrap();
         let profile: Profile = serde_json::from_value(value["profile"].clone()).unwrap();
         let root = Path::new(&profile.root);
         let target = target_for_home(&root.join("codex-home")).unwrap();
@@ -1385,6 +1405,14 @@ mod tests {
             blob: stored.blob.clone(),
         };
         // Windows may expose TEMP through an 8.3 alias while the saved path uses long names.
+        assert_eq!(value["config"]["settings"]["closeBehavior"], "exit");
+        assert_eq!(value["config"]["profiles"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            value["profileDefaults"]["suggestions"]["chatgpt"]["independent"],
+            "ChatGPT 2"
+        );
+        assert_eq!(value["launch"]["status"], "failed");
+        assert_eq!(value["launch"]["error"]["message"], "unavailable");
         let expected = fs::canonicalize(temp.path().join("isolated-profiles")).unwrap();
         assert_eq!(fs::canonicalize(root).unwrap(), expected.join(&profile.id));
         assert!(root.join("desktop-data").is_dir());

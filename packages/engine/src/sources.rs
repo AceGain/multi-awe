@@ -3,6 +3,7 @@ use crate::{
     error::{Error, Result, require},
     models::*,
     platform::windows::{installation, process},
+    profiles::defaults,
     session_maintenance,
 };
 use std::{collections::HashMap, path::Path};
@@ -13,6 +14,15 @@ pub(super) struct Scan {
 }
 
 impl Scan {
+    pub fn inventory(mut self) -> SourceInventory {
+        SourceInventory {
+            sources: self.reports,
+            installation: self.installed.remove(CHATGPT),
+            antigravity_installation: self.installed.remove(ANTIGRAVITY),
+            claude_installation: self.installed.remove(CLAUDE),
+        }
+    }
+
     pub fn new(config: &Config) -> Self {
         let mut installed = HashMap::new();
         let prefs = config.sources.as_ref();
@@ -60,38 +70,8 @@ fn source_index(config: &Config, app: &str) -> Option<usize> {
         .position(|p| p.app == app && p.source == "default")
 }
 
-fn unique_name(config: &Config, name: &str) -> String {
-    let taken = |s: &str| {
-        config
-            .profiles
-            .iter()
-            .any(|p| p.name.to_lowercase() == s.to_lowercase())
-    };
-    if !taken(name) {
-        return name.into();
-    }
-    for n in 2.. {
-        let suffix = format!(" {n}");
-        let candidate = format!(
-            "{}{}",
-            name.chars().take(40 - suffix.len()).collect::<String>(),
-            suffix
-        );
-        if !taken(&candidate) {
-            return candidate;
-        }
-    }
-    unreachable!()
-}
-
 fn attach(config: &mut Config, app: &str) {
-    let label = match app {
-        CHATGPT => "ChatGPT",
-        CLAUDE => "Claude",
-        ANTIGRAVITY => "Antigravity",
-        _ => unreachable!(),
-    };
-    let name = unique_name(config, &format!("{label} Origin"));
+    let name = defaults::source_name(config, app);
     config.profiles.push(Profile {
         id: uuid::Uuid::new_v4().to_string(),
         created_at: now(),
@@ -99,7 +79,7 @@ fn attach(config: &mut Config, app: &str) {
             app: app.into(),
             name,
             note: String::new(),
-            color: "#be185d".into(),
+            color: defaults::DESKTOP_COLOR.into(),
             source: "default".into(),
             root: String::new(),
             proxy: ProxyConfig {
@@ -153,7 +133,7 @@ fn set_visible(config: &mut Config, app: &str, visible: bool) {
         }
     } else if let Some(pos) = prefs.archived.iter().position(|(_, p)| p.app == app) {
         let (slot, mut profile) = prefs.archived.remove(pos);
-        profile.input.name = unique_name(config, &profile.name);
+        profile.input.name = defaults::unique_name(config, &profile.name);
         config
             .profiles
             .insert(slot.saturating_sub(pos).min(config.profiles.len()), profile);
@@ -341,14 +321,24 @@ mod tests {
                 enabled_ids: vec![config.profiles[0].id.clone(), config.profiles[1].id.clone()],
             })
             .unwrap();
-        for app in [CHATGPT, CLAUDE] {
-            engine
-                .execute(Request::SetSourceVisible {
-                    app: app.into(),
-                    visible: false,
-                })
-                .unwrap();
-        }
+        let removed = engine
+            .execute(Request::RemoveProfile {
+                id: config.profiles[0].id.clone(),
+            })
+            .unwrap();
+        assert!(
+            removed["hiddenSource"]["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|report| report["app"] == CHATGPT && report["hidden"] == true)
+        );
+        engine
+            .execute(Request::SetSourceVisible {
+                app: CLAUDE.into(),
+                visible: false,
+            })
+            .unwrap();
         let hidden = engine.execute(Request::DiscoverSources).unwrap();
         assert_eq!(hidden["config"]["profiles"].as_array().unwrap().len(), 1);
         for app in [CHATGPT, CLAUDE] {

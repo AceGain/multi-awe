@@ -59,7 +59,7 @@ impl Password {
     }
 
     pub(super) fn validate_export(&self) -> Result<()> {
-        if !(15..=1024).contains(&self.0.chars().count()) {
+        if !(15..=crate::models::MIGRATION_PASSWORD_MAX).contains(&self.0.chars().count()) {
             return Err(Error::new("导出密码须为 15 到 1024 个字符。")
                 .with_message_key("migration.exportPasswordHelp"));
         }

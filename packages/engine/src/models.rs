@@ -5,6 +5,25 @@ pub const CHATGPT: &str = "chatgpt";
 pub const ANTIGRAVITY: &str = "antigravity";
 pub const CLAUDE: &str = "claude";
 pub const PROFILE_APPS: [&str; 3] = [CHATGPT, ANTIGRAVITY, CLAUDE];
+pub const PROFILE_NAME_LIMIT: usize = 40;
+pub const PROFILE_NOTE_LIMIT: usize = 200;
+pub const IMPORT_PASSWORD_MIN: usize = 6;
+pub const MIGRATION_PASSWORD_MAX: usize = 1024;
+pub const MAINTENANCE_DAYS_MAX: u8 = 30;
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct ProfileNames {
+    pub independent: String,
+    pub origin: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct ProfileDefaults {
+    #[ts(type = "Record<ProfileInput['app'], ProfileNames>")]
+    pub suggestions: std::collections::BTreeMap<String, ProfileNames>,
+    pub color: String,
+    pub proxy: ProxyConfig,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, TS)]
 pub struct ProxyConfig {
@@ -171,6 +190,39 @@ pub struct Identity {
     pub created_at: String,
     pub role: String,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileMetrics {
+    pub count: usize,
+    pub cpu: Option<f64>,
+    pub memory: Option<f64>,
+}
+
+/// Eligibility from the last sample. Commands still check live state under the engine lock.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileCapabilities {
+    pub can_start: bool,
+    pub can_focus: bool,
+    pub can_stop: bool,
+    pub can_force_stop: bool,
+    pub can_restart: bool,
+    pub can_remove: bool,
+    pub can_export: bool,
+    pub can_update_login: bool,
+    pub can_apply_appearance: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RuntimeErrorCode {
+    StartTimeout,
+    StartFailed,
+    StopTimeout,
+    ResidualProcesses,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileRuntime {
@@ -184,7 +236,18 @@ pub struct ProfileRuntime {
     pub applied_proxy: Option<ProxyConfig>,
     pub appearance_owned: bool,
     pub appearance_error: Option<String>,
+    #[serde(default)]
+    pub proxy_pending: bool,
+    #[ts(type = "'system' | 'direct' | 'manual' | null")]
+    pub launch_proxy_mode: Option<String>,
     pub error: Option<String>,
+    pub error_code: Option<RuntimeErrorCode>,
+    #[serde(default)]
+    pub capabilities: ProfileCapabilities,
+    #[serde(default)]
+    pub metrics: ProfileMetrics,
+    #[serde(default)]
+    pub started_externally: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -219,15 +282,46 @@ pub struct LogEntry {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct Bootstrap {
-    pub config: Config,
-    pub data_dir: String,
+pub struct SourceInventory {
     pub installation: Option<Installation>,
     pub antigravity_installation: Option<Installation>,
     pub claude_installation: Option<Installation>,
-    pub candidates: Vec<Candidate>,
     pub sources: Vec<SourceReport>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    pub config: Config,
+    pub profile_defaults: ProfileDefaults,
+    pub data_dir: String,
+    #[serde(flatten)]
+    pub inventory: SourceInventory,
+    pub candidates: Vec<Candidate>,
     pub logs: Vec<LogEntry>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileRemoval<'a> {
+    // Keep the original top-level Config fields for existing engine consumers.
+    #[serde(flatten)]
+    pub config: &'a Config,
+    pub profile_defaults: ProfileDefaults,
+    pub candidates: Vec<Candidate>,
+    pub hidden_source: Option<SourceInventory>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum LaunchOutcome {
+    Submitted {
+        #[ts(type = "{ message: string; messageKey?: string }")]
+        notice: serde_json::Value,
+    },
+    Failed {
+        error: crate::error::Error,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -326,27 +420,45 @@ mod bindings {
     #[test]
     fn export_types() {
         let declarations = [
+            crate::error::Error::decl(),
+            crate::migration::ExportReceipt::decl(),
             ProxyConfig::decl(),
+            ProfileNames::decl(),
+            ProfileDefaults::decl(),
             ProfileInput::decl(),
             Profile::decl(),
             Locale::decl(),
             Settings::decl(),
             Config::decl(),
             ProcessInfo::decl(),
+            ProfileMetrics::decl(),
+            ProfileCapabilities::decl(),
+            RuntimeErrorCode::decl(),
             ProfileRuntime::decl(),
             Snapshot::decl(),
             Installation::decl(),
             Candidate::decl(),
             LogEntry::decl(),
             SourceReport::decl(),
+            SourceInventory::decl(),
             Bootstrap::decl(),
+            ProfileRemoval::decl(),
+            LaunchOutcome::decl(),
             MaintenanceStatus::decl(),
             MaintenanceTrigger::decl(),
             SessionMaintenanceProfile::decl(),
             SessionMaintenance::decl(),
         ];
+        let limits = serde_json::json!({
+            "profileName": PROFILE_NAME_LIMIT,
+            "profileNote": PROFILE_NOTE_LIMIT,
+            "importPasswordMin": IMPORT_PASSWORD_MIN,
+            "migrationPasswordMax": MIGRATION_PASSWORD_MAX,
+            "maintenanceDaysMax": MAINTENANCE_DAYS_MAX,
+            "portMax": u16::MAX,
+        });
         let output = format!(
-            "// Generated from packages/engine/src/models.rs. Do not edit.\n{}\n",
+            "// Generated from packages/engine/src/models.rs. Do not edit.\nexport const inputLimits = {limits} as const\n{}\n",
             declarations
                 .into_iter()
                 .map(|s| format!("export {s}"))

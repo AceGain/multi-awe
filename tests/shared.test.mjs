@@ -27,6 +27,19 @@ test('profile names normalize and invalid colors are rejected', () => {
   assert.throws(() => parseProfileInput({ ...input, name: '  ' }))
   assert.throws(() => parseProfileInput({ ...input, color: '#fff' }))
 })
+test('editor limits count UTF-16 units and accept an exact-length Unicode draft', () => {
+  const draft = { ...input, name: '😀'.repeat(20), note: '文'.repeat(200) }
+  assert.deepEqual(parseProfileInput(draft), draft)
+  assert.throws(() => parseProfileInput({ ...draft, name: draft.name + 'a' }))
+  assert.throws(() => parseProfileInput({ ...draft, note: draft.note + 'b' }))
+})
+
+test('manual proxy compatibility includes DNS, default HTTP port and IPv6', () => {
+  for (const url of ['http://proxy.local', 'http://127.0.0.1:1', 'http://[::1]:65535']) {
+    const proxy = { mode: 'manual', url }
+    assert.deepEqual(parseProfileInput({ ...input, proxy }).proxy, proxy)
+  }
+})
 test('manual proxies reject credentials, unsupported protocols, paths and invalid URLs', () => {
   for (const url of [
     'http://user:secret@localhost:7890',
@@ -56,6 +69,18 @@ test('unknown config versions and duplicate identities are rejected', () => {
   }
   assert.throws(() => parseConfig({ ...config, version: 2 }))
   assert.throws(() => parseConfig({ ...config, profiles: [profile, profile] }))
+})
+
+test('reading a native config preserves Unicode beyond a form field’s UTF-16 limit', () => {
+  const name = '😀'.repeat(21)
+  const note = '😀'.repeat(101)
+  const profile = { ...input, name, note, id: '7d70c706-8b06-4005-8779-27db1e19bb28', createdAt: '' }
+  const config = parseConfig({
+    version: 1, revision: 1, profiles: [profile],
+    settings: { defaultRoot: 'C:/fixture', defaultProxy: input.proxy, theme: 'auto', closeBehavior: 'tray' },
+  })
+  assert.deepEqual(config.profiles[0], profile)
+  assert.throws(() => parseProfileInput(profile))
 })
 
 test('application types are validated and legacy profiles default to ChatGPT', () => {

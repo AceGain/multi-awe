@@ -14,7 +14,12 @@ use std::{
 };
 
 mod admin_lifecycle;
+mod candidates;
+mod capabilities;
+pub mod defaults;
+mod workflow;
 pub(crate) use admin_lifecycle::{chatgpt_admin_lifecycle, chatgpt_admin_main};
+pub(crate) use candidates::candidates;
 
 pub fn get<'a>(config: &'a Config, id: &str) -> Result<&'a Profile> {
     config
@@ -144,7 +149,24 @@ pub fn save(
             &error.message,
         );
     }
-    Ok(json!({"config":config,"profile":profile}))
+    let mut result = json!({"config":config,"profile":profile});
+    // The sample following a successful edit may be delayed or fail. Include
+    // the badge for the last observed launch without rewriting that sample.
+    if let Some(runtime) = engine
+        .snapshot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|sample| sample.profiles.iter().find(|row| row.id == profile.id))
+    {
+        result["proxyPending"] = json!(crate::proxy::restart_pending(
+            &profile.proxy,
+            profile.source == "default",
+            runtime.state == "running",
+            runtime.applied_proxy.as_ref(),
+        ));
+    }
+    Ok(result)
 }
 fn state(engine: &Engine, config: &Config, id: &str) -> Result<(Snapshot, ProfileRuntime)> {
     get(config, id)?;
@@ -314,7 +336,7 @@ pub fn start(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
         return focus(engine, config, id);
     }
     require(
-        ["stopped", "error"].contains(&runtime.state.as_str()),
+        runtime.capabilities.can_start,
         "实例启动中、停止中或存在残留进程，请先核实状态。",
     )
     .map_err(|error| error.with_message_key("native.instanceBusy"))?;
@@ -677,7 +699,7 @@ pub fn restart(engine: &Engine, config: &Config, id: &str) -> Result<Value> {
     let deadline = Instant::now() + Duration::from_secs(12);
     loop {
         let (_, runtime) = state(engine, config, id)?;
-        if ["stopped", "error"].contains(&runtime.state.as_str()) {
+        if runtime.capabilities.can_start {
             return start(engine, config, id);
         }
         require(
