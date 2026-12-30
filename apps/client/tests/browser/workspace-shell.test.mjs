@@ -5,7 +5,14 @@ test('工作区和设置共用品牌右侧的标题栏开关，点击区域与�
   const page = await openWorkspace()
   const bar = page.locator('.window-titlebar')
   const toggle = page.getByRole('button', { name: '展开或折叠侧栏' })
-  const brand = await bar.getByText('MultiAWE', { exact: true }).boundingBox()
+  const title = bar.getByText('MultiAWE', { exact: true })
+  assert.equal(await title.evaluate(el => getComputedStyle(el).fontSize), '14px')
+  const sizes = await bar.locator('button img, button svg').evaluateAll(icons => icons.map(icon => {
+    const { width, height } = icon.getBoundingClientRect()
+    return [width, height]
+  }))
+  assert.deepEqual(sizes, [[20, 20], [14, 14], [14, 14], [14, 14], [14, 14]])
+  const brand = await title.boundingBox()
   const button = await toggle.boundingBox()
   assert.equal(button.x, brand.x + brand.width)
   assert.equal(button.y, brand.y)

@@ -46,7 +46,7 @@ function SidebarToggle({ collapsed, setCollapsed }: {
 
   return <IconButton className="window-titlebar-toggle" label={t('workspace.toggleSidebar')} tooltip={t('workspace.toggleSidebarShortcut')}
     aria-expanded={isMobile ? isMobileNavOpen : !collapsed} aria-controls={isMobile ? mobileNavId : undefined}
-    variant="ghost" size="sm" icon={<PanelLeft size={16} />} onClick={toggle} />
+    variant="ghost" size="sm" icon={<PanelLeft size={14} />} onClick={toggle} />
 }
 
 function WorkspaceContent({ version, settings }: {

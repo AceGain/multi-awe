@@ -11,14 +11,14 @@ type WindowButton = 'menu' | 'minimize' | 'maximize' | 'close'
 type Interaction = { button: WindowButton; state: 'hovered' | 'pressed' } | null
 
 const captionPaths = {
-  minimize: 'M2 8.5h12',
-  maximize: 'M2.5 2.5h11v11h-11z',
-  restore: 'M5.5 5.5v-3h8v8h-3M2.5 5.5h8v8h-8z',
-  close: 'M3 3l10 10M13 3L3 13',
+  minimize: 'M2 7.5h10',
+  maximize: 'M2.5 2.5h9v9h-9z',
+  restore: 'M5.5 5.5v-3h6v6h-3M2.5 5.5h6v6h-6z',
+  close: 'M2.5 2.5l9 9M11.5 2.5L2.5 11.5',
 }
 
 function CaptionGlyph({ name }: { name: keyof typeof captionPaths }) {
-  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+  return <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" aria-hidden="true">
     <path d={captionPaths[name]} />
   </svg>
 }
@@ -143,7 +143,7 @@ function DesktopTitleBar({ children }: { children: ReactNode }) {
     }}>
     <button type="button" className="window-titlebar-menu" {...buttonState('menu')} aria-label={t('window.systemMenu')}
       aria-keyshortcuts="Alt+Space" title={t('window.systemMenu')} onClick={() => openSystemMenu()} onContextMenu={openSystemMenu}>
-      <img src={appIcon} alt="" width={16} height={16} draggable={false} />
+      <img src={appIcon} alt="" width={20} height={20} draggable={false} />
     </button>
     {children}
     <div className="window-titlebar-controls">
