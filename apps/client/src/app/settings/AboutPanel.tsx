@@ -48,9 +48,6 @@ export default function AboutPanel({ version }: { version: string }) {
         </button>
       </div>)}
     </section>)}
-    <footer className="flex flex-wrap gap-x-4 gap-y-1 border-t pt-4 text-xs leading-5 text-muted-foreground">
-      <span>© 2026 AceGain</span><span>{t('about.independent')}</span>
-    </footer>
     {licensesOpen && <LicenseDialog onOpenChange={setLicensesOpen} />}
   </>
 }

@@ -483,7 +483,6 @@
   "about.licenses": "Licenses and acknowledgments",
   "about.licensesHint": "Read the MIT license and third-party notices",
   "about.component": "Project or component",
-  "about.independent": "MultiAWE is an independent open-source project with no affiliation to the vendors of the apps it manages.",
   "settings.advanced": "Configuration and logs",
   "settings.previousAdvanced": "Advanced",
   "updates.notes": "View release notes",
